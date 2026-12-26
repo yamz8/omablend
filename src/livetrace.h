@@ -21,6 +21,7 @@ struct LiveView {
     QVector3D position;
     QQuaternion rotation;
     float fieldOfView = 50; // Vertical, in degrees.
+    float parallelHeight = 0; // Scene units from top to bottom without perspective (see PathTrace::Eye).
     // The lens, as a camera has it (see depthoffield.h): 0 for the free view,
     // which is sharp all over. A focus of 0 is on what is in the middle.
     float blur = 0, focus = 0;
@@ -31,7 +32,7 @@ struct LiveView {
     PictureView picture; // How the light is made into it.
 
     bool operator==(const LiveView &other) const {
-        return position == other.position && rotation == other.rotation && fieldOfView == other.fieldOfView && blur == other.blur
+        return position == other.position && rotation == other.rotation && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && blur == other.blur
             && focus == other.focus && size == other.size && background == other.background && picture == other.picture;
     }
     bool operator!=(const LiveView &other) const { return !(*this == other); }

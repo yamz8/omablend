@@ -163,9 +163,8 @@ int lookCommand(const QStringList &arguments) {
             views << perspectiveView(box, all, picture);
         } else if (name == "camera") {
             const SceneObject &camera = objects[cameraRow];
-            LookView view = cameraView(camera.position, camera.rotation, camera.fieldOfView,
+            LookView view = cameraView(camera,
                                        double(backend.renderWidth()) / backend.renderHeight(), picture, all);
-            view.cameraName = camera.name;
             views << view;
         } else {
             views << orthographicView(name, box, all, pixelsPerUnit, picture);

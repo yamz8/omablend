@@ -75,6 +75,10 @@ struct SceneObject {
     LightPanel panel;        // What an area light shines from.
     bool castsShadow = true;
     float fieldOfView = 50;  // Vertical, in degrees.
+    // How many scene units a camera without perspective shows from top to
+    // bottom, however far off they are; 0 for a camera with perspective. The
+    // field of view stays beside it, for when the camera has one again.
+    float parallelHeight = 0;
     // A camera's depth of field (see depthoffield.h): the distance along its
     // view that is sharp, 0 for none set, and the lens's width, 0 for off.
     float focus = 0;
@@ -163,7 +167,7 @@ struct SceneObject {
         return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
-            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
+            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
             && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
@@ -438,7 +442,7 @@ public:
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
-                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, BoneLengthRole, ActiveCameraRole,
+                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ParallelHeightRole, BoneLengthRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
@@ -995,6 +999,12 @@ public:
     Q_INVOKABLE void setPanelDisc(const QList<int> &ids, bool disc);
     Q_INVOKABLE void setCastsShadow(const QList<int> &ids, bool casts);
     Q_INVOKABLE void setFieldOfView(const QList<int> &ids, double degrees);
+    // How high the picture of a camera without perspective is, in scene
+    // units; 0 gives it perspective, and what keys the height has then go.
+    Q_INVOKABLE void setParallelHeight(const QList<int> &ids, double height);
+    // Takes a camera's perspective, so that it shows as much as before of what
+    // is in the middle of its picture, or gives it back.
+    Q_INVOKABLE void setParallel(const QList<int> &ids, bool parallel);
     // A camera's depth of field (see depthoffield.h and backendlens.cpp),
     // each keyed like the field of view. A blur turned on with no focus set
     // focuses where autoFocus() does, in the same step. focusOn() focuses
@@ -1467,8 +1477,8 @@ private:
     void restoreRender(const RenderSettings &render);
     // Changes the stored object, given what it shows and the current frame,
     // and says whether it did.
-    using ObjectEdit = bool (*)(SceneObject &object, const SceneObject &shown, double value, int frame);
-    void editObjects(const QList<int> &ids, double value, ObjectEdit edit);
+    using ObjectEdit = std::function<bool(SceneObject &object, const SceneObject &shown, double value, int frame)>;
+    void editObjects(const QList<int> &ids, double value, const ObjectEdit &edit);
     // One object's modifiers changed by edit(), which says whether it did,
     // as one step.
     bool editRecipe(int id, int index, const std::function<bool(Modifier &)> &edit);

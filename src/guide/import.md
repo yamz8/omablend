@@ -1,7 +1,7 @@
 # Importing: glTF, FBX, USD and OBJ
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
-glTF into a new scene: an object for each mesh, its perspective cameras and its lights (those of a `.glb`
+glTF into a new scene: an object for each mesh, its cameras and its lights (those of a `.glb`
 of Omablend's own with their strength, shadows, focus and blur as they were).
 A mesh of several materials is one object: the first is its own, and the others
 are its `parts`, named as in the file, 64 at most. Materials bring

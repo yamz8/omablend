@@ -91,9 +91,9 @@ private:
             Values other = m_values;
             const double range = number.most - number.least, room = range * 0.2;
             other[k] += other[k] + room > number.most ? -room : room;
-            std::array<double, 7> to = m_fitter.eyeOf(other, m_view);
+            std::array<double, 8> to = m_fitter.eyeOf(other, m_view);
             double size = 0;
-            for (size_t c = 0; c < 7; ++c)
+            for (size_t c = 0; c < 8; ++c)
                 to[c] = (to[c] - m_base[c]) / (other[k] - m_values[k]), size += std::abs(to[c]);
             if (size > 0) {
                 m_own.push_back(k), m_does.push_back(to);
@@ -109,8 +109,8 @@ private:
             shift[a] = m_low[a] + (m_high[a] - m_low[a]) * halton(5, 2 + int(a) * 2 + 1);
             other[m_own[a]] += shift[a];
         }
-        const std::array<double, 7> told = eyeFrom(shift), is = m_fitter.eyeOf(other, m_view);
-        for (size_t c = 0; c < 7; ++c)
+        const std::array<double, 8> told = eyeFrom(shift), is = m_fitter.eyeOf(other, m_view);
+        for (size_t c = 0; c < 8; ++c)
             if (std::abs(told[c] - is[c]) > 1e-3 * (1 + std::abs(is[c])))
                 return false;
         return true;
@@ -129,20 +129,21 @@ private:
         return m_edges.size() >= 20;
     }
 
-    std::array<double, 7> eyeFrom(const std::vector<double> &shift) const {
-        std::array<double, 7> eye = m_base;
+    std::array<double, 8> eyeFrom(const std::vector<double> &shift) const {
+        std::array<double, 8> eye = m_base;
         for (size_t a = 0; a < shift.size(); ++a)
-            for (size_t c = 0; c < 7; ++c)
+            for (size_t c = 0; c < 8; ++c)
                 eye[c] += m_does[a][c] * shift[a];
         return eye;
     }
 
     View viewOf(const std::vector<double> &shift) const {
-        const std::array<double, 7> e = eyeFrom(shift);
+        const std::array<double, 8> e = eyeFrom(shift);
         PathTrace::Eye eye;
         eye.position = QVector3D(float(e[0]), float(e[1]), float(e[2]));
         eye.rotation = QQuaternion::fromEulerAngles(float(e[3]), float(e[4]), float(e[5]));
         eye.fieldOfView = float(std::clamp(e[6], 1.0, 170.0));
+        eye.parallelHeight = m_base[7] > 0 ? parallelHeightFrom(std::max(e[7], minParallelHeight)) : 0;
         return View::through(eye, m_size);
     }
 
@@ -454,9 +455,9 @@ private:
     const size_t m_view;
     const Picture &m_picture;
     const QSize m_size;
-    std::array<double, 7> m_base{};
+    std::array<double, 8> m_base{};
     std::vector<size_t> m_own;                 // Its numbers, by their places among all.
-    std::vector<std::array<double, 7>> m_does; // What one of each does to the eye.
+    std::vector<std::array<double, 8>> m_does; // What one of each does to the eye.
     std::vector<double> m_low, m_high, m_unit; // How far each may go, and a four-hundredth of it all.
     QVector<Edge> m_edges;
     std::vector<double> m_share; // What each edge counts for.

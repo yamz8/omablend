@@ -75,6 +75,7 @@
 // A camera has a film 36 mm wide and as high as the render's shape makes it,
 // the lens that gives its field of view, its focus, and an f-number that opens
 // the lens as wide as its blur. One without a focus gets the distance it finds.
+// One without perspective has a film as large as what it shows.
 //
 // Keys become time samples, a time being a frame: the scene's range, a sample
 // for each frame where something changes, as USD has no ease but the straight

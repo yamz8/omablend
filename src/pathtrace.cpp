@@ -932,9 +932,10 @@ public:
         for (int y = 0; y < down; ++y)
             for (int x = 0; x < across; ++x) {
                 const Sight &eye = m_sight;
-                V3 way = unit(eye.right * ((2 * (x + 0.5f) / across - 1) * eye.halfWidth) + eye.up * ((1 - 2 * (y + 0.5f) / down) * eye.halfHeight) + eye.ahead);
+                V3 start, way;
+                eye.ray((2 * (x + 0.5f) / across - 1) * eye.halfWidth, (1 - 2 * (y + 0.5f) / down) * eye.halfHeight, &start, &way);
                 V3 tinted{1, 1, 1};
-                const Hit seen = throughGlass(eye.place, way, theFrame, &tinted);
+                const Hit seen = throughGlass(start, way, theFrame, &tinted);
                 if (seen.body < 0)
                     continue;
                 for (int path = 0; path < paths; ++path) {
@@ -964,15 +965,16 @@ public:
     // itself: the parts of the passes that can't be blended.
     void name(int x, int y, RenderPasses *passes) const {
         const Sight eye = m_sights.empty() ? m_sight : sightAt(theFrame);
-        const V3 way = unit(eye.right * across(eye, x + 0.5f) + eye.up * upwards(eye, y + 0.5f) + eye.ahead);
-        const Hit hit = meet(eye.place, way, theFrame);
+        V3 start, way;
+        eye.ray(across(eye, x + 0.5f), upwards(eye, y + 0.5f), &start, &way);
+        const Hit hit = meet(start, way, theFrame);
         if (hit.body < 0)
             return;
         const Body &body = m_bodies[size_t(hit.body)];
         const qsizetype at = qsizetype(y) * m_settings.size.width() + x;
         passes->object[at] = body.row + 1;
         passes->material[at] = body.material;
-        passes->depth[at] = hit.distance * dot(way, eye.ahead);
+        passes->depth[at] = eye.clear + hit.distance * dot(way, eye.ahead);
         passes->position[3 * at] = hit.point.x, passes->position[3 * at + 1] = hit.point.y, passes->position[3 * at + 2] = hit.point.z;
     }
 
@@ -1001,7 +1003,19 @@ private:
     // From where the picture is taken at one time.
     struct Sight {
         V3 place, right, up, ahead;
+        // Of the picture a step ahead of the eye; or, without perspective, anywhere.
         float halfWidth = 1, halfHeight = 1, lensRadius = 0, focus = 1;
+        bool parallel = false;
+        // How far ahead of it all there is begins. An eye without perspective may
+        // stand any way off and see as much, and from very far a ray no longer
+        // knows closely where it ends, so it starts there.
+        float clear = 0;
+        // The ray through a place so far to the right of the middle and above it.
+        void ray(float px, float py, V3 *start, V3 *way) const {
+            const V3 aside = right * px + up * py;
+            *start = parallel ? place + aside + ahead * clear : place;
+            *way = parallel ? ahead : unit(aside + ahead);
+        }
     };
     Sight sightAt(float time) const {
         const Between now(time, m_sights.size());
@@ -1009,18 +1023,22 @@ private:
         const auto between = [&](float from, float to) { return from + (to - from) * now.on; };
         // The steps are so close that this is a turn at an even speed.
         return {mix(a.place, b.place, now.on), unit(mix(a.right, b.right, now.on)), unit(mix(a.up, b.up, now.on)), unit(mix(a.ahead, b.ahead, now.on)),
-                between(a.halfWidth, b.halfWidth), between(a.halfHeight, b.halfHeight), between(a.lensRadius, b.lensRadius), between(a.focus, b.focus)};
+                between(a.halfWidth, b.halfWidth), between(a.halfHeight, b.halfHeight), between(a.lensRadius, b.lensRadius), between(a.focus, b.focus), a.parallel,
+                std::min(a.clear, b.clear)};
     }
     void see(const Sight &eye, float x, float y, Sampler::Pair lens, float time, Sampler &sampler, Pixel *pixel) const {
-        const float px = across(eye, x), py = upwards(eye, y);
-        const V3 straight = eye.right * px + eye.up * py + eye.ahead;
-        V3 origin = eye.place, way = straight;
+        const V3 aside = eye.right * across(eye, x) + eye.up * upwards(eye, y);
+        const V3 place = eye.parallel ? eye.place + aside : eye.place, straight = eye.parallel ? eye.ahead : aside + eye.ahead;
+        V3 origin = place, way = straight;
         if (eye.lensRadius > 0) {
             const float r = eye.lensRadius * std::sqrt(lens.x), a = 2 * pi * lens.y;
             const V3 shift = eye.right * (r * std::cos(a)) + eye.up * (r * std::sin(a));
-            origin = eye.place + shift, way = straight * eye.focus - shift;
+            origin = place + shift, way = straight * eye.focus - shift;
         }
-        follow(origin, unit(way), time, sampler, pixel);
+        way = unit(way);
+        if (eye.clear > 0)
+            origin += way * (eye.clear / dot(way, eye.ahead));
+        follow(origin, way, time, sampler, pixel);
     }
 
     void addLamp(const SceneCopy::Lamp &object) {
@@ -1619,10 +1637,25 @@ private:
         eye.right = from(turn.rotatedVector({1, 0, 0}));
         eye.up = from(turn.rotatedVector({0, 1, 0}));
         eye.ahead = from(turn.rotatedVector({0, 0, -1}));
-        eye.halfHeight = std::tan(camera.fieldOfView * pi / 360);
+        eye.parallel = camera.parallelHeight > 0;
+        eye.halfHeight = eye.parallel ? camera.parallelHeight / 2 : std::tan(camera.fieldOfView * pi / 360);
         eye.halfWidth = float(eye.halfHeight * m_settings.size.width() / m_settings.size.height() * m_part.height() / m_part.width());
         eye.lensRadius = camera.blur / 2;
         eye.focus = camera.focus;
+        if (eye.parallel) {
+            float nearest = std::numeric_limits<float>::infinity();
+            for (RTCScene scene : {m_embree.scene, m_air ? m_air->scene : nullptr}) {
+                if (!scene)
+                    continue;
+                RTCBounds bounds;
+                rtcGetSceneBounds(scene, &bounds);
+                for (int corner = 0; corner < 8; ++corner)
+                    nearest = std::min(nearest, dot(V3{corner & 1 ? bounds.upper_x : bounds.lower_x, corner & 2 ? bounds.upper_y : bounds.lower_y,
+                                                       corner & 4 ? bounds.upper_z : bounds.lower_z} - eye.place, eye.ahead));
+            }
+            // Nothing at all has no bounds to speak of.
+            eye.clear = std::isfinite(nearest) && std::abs(nearest) < 1e9f ? std::max(0.0f, nearest * 0.999f - 0.01f) : 0;
+        }
         return eye;
     }
 

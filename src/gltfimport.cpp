@@ -275,7 +275,7 @@ private:
         QStringList shadedNear; // Objects with the nearest to their normals.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
         bool colors = false, skins = false, weights = false, morphs = false, motion = false, longMotion = false, compressed = false,
-             lines = false, orthographic = false;
+             lines = false, cameras = false;
         QStringList extensions, clips;
         QString clip; // The motion taken, where there were others.
     } m_left;
@@ -1607,11 +1607,16 @@ bool Reader::addMesh(int index, const QString &where) {
 }
 
 bool Reader::addCamera(const QJsonObject &camera, const QString &name, const Place &place) {
-    if (camera.value("type").toString() != "perspective") {
-        m_left.orthographic = true;
+    const bool level = camera.value("type").toString() == "orthographic";
+    // A height of nothing, or none, shows nothing.
+    const double half = camera.value("orthographic").toObject().value("ymag").toDouble(NAN);
+    if (level ? !(std::abs(half) > 0 && std::isfinite(half)) : camera.value("type").toString() != "perspective") {
+        m_left.cameras = true;
         return true;
     }
     SceneObject object;
+    if (level)
+        object.parallelHeight = parallelHeightFrom(std::round(2 * std::abs(half) * 1e6) / 1e6);
     object.kind = cameraKind;
     object.name = !name.isEmpty() ? name : camera.value("name").toString().trimmed();
     if (object.name.isEmpty())
@@ -1939,8 +1944,8 @@ QStringList Reader::leftOut() const {
         out << "Some of the animation couldn't be read or isn't of places, turns, sizes and shapes, and was left out.";
     if (m_left.longMotion)
         out << "The animation is longer than Omablend takes, and was cut off.";
-    if (m_left.orthographic)
-        out << "Orthographic cameras were left out.";
+    if (m_left.cameras)
+        out << "Cameras of a kind glTF has no word for, or that show nothing, were left out.";
     if (!m_intensities.isEmpty())
         out << "Lights were given Omablend's own strengths, in the file's proportions.";
     if (!m_left.extensions.isEmpty())

@@ -156,7 +156,7 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 *error = channelFromName(it.key().section('.', 0, 0), &channel) && channel != Channel::Active && channelSize(channel) > 1
                     ? QString("drives: %1 is three numbers: say which, as in \"%1.%2\"").arg(it.key().section('.', 0, 0), channel == Channel::Color ? "r" : "x")
                     : QString("drives: \"%1\" isn't something a formula can set; those are position.x, rotation.y, scale.z, color.r and the like, "
-                              "and metallic, roughness, emission, strength, fov, focus, blur, visible and along").arg(it.key());
+                              "and metallic, roughness, emission, strength, fov, height, focus, blur, visible and along").arg(it.key());
                 return false;
             }
             targets.insert(it.key(), target);

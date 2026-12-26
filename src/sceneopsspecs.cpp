@@ -53,10 +53,12 @@ QVector<Field> lookFields() {
         {"angle", Type::Number, minSpotAngle, maxSpotAngle, "spot light's cone in degrees, default 45"},
         {"shape", Type::LightShape, 0, 0, "area light: what it shines from, default rectangle"},
         {"width", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light, in scene units (a disc's from edge to edge), default 1; larger is softer, not brighter"},
-        {"height", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light that is a rectangle, default 1"},
+        {"height", Type::Number, 0, maxParallelHeight,
+         "camera: no perspective, as in a drawing, and so many scene units from the picture's top to its bottom; 0, the default, has perspective. "
+         "Area light that is a rectangle: 0.001 to 1000, default 1"},
         {"shadows", Type::Bool, 0, 0, "light; default true"},
         {"length", Type::Number, minBoneLength, maxBoneLength, "bone: how far it goes along its own Y axis, default 1"},
-        {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
+        {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50; not with a height"},
         {"active", Type::True, 0, 0, "camera: the one renders come from"},
         {"focus", Type::Focus, minFocus, maxFocus,
          "camera: the distance along its view that is sharp; a point or an object is turned into its distance"},
@@ -706,7 +708,7 @@ namespace sceneops {
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds() + QStringList{boneKind}; }
 
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "height", "focus", "blur", "visible", "active", "along"};
 }
 
 QStringList modifierNames() { return {"mirror", "array", "subdivision", "bevel", "solidify", "boolean", "recipe"}; }
@@ -813,7 +815,7 @@ const QHash<QString, Channel> &channelFields() {
         {"onFloor", Channel::Position},  {"rotation", Channel::Rotation},   {"rotate", Channel::Rotation},
         {"lookAt", Channel::Rotation},   {"scale", Channel::Scale},         {"scaleBy", Channel::Scale},
         {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
-        {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView},
+        {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView}, {"height", Channel::Height},
         {"visible", Channel::Visible},   {"brightness", Channel::Strength},
         {"focus", Channel::Focus},       {"blur", Channel::Blur},           {"active", Channel::Active},
     };
@@ -1018,9 +1020,9 @@ QString opsReference() {
 QString opsNotes() {
     QStringList lines;
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
-          << "emission, strength 0 to 1000; fov 5 to 150; visible true or false; active true, a cut to that camera, which holds"
+          << "emission, strength 0 to 1000; fov 5 to 150; height 0.001 to 100000; visible true or false; active true, a cut to that camera, which holds"
           << "until another has one. Channels by kind: position, rotation, visible on all; scale on meshes and bones; color, metallic, roughness,"
-          << "emission on meshes; color, strength on lights; fov, focus, blur, active on cameras."
+          << "emission on meshes; color, strength on lights; fov, height, focus, blur, active on cameras."
           << "Eases, from a key to the next: smooth starts and stops; through passes keys without stopping or overshooting;"
           << "easeIn starts slowly, easeOut ends slowly; overshoot goes a tenth past and back; bounce lands and bounces;"
           << "linear is even; constant stands and jumps."

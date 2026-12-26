@@ -147,9 +147,9 @@ QString cameraText(const QJsonObject &description, const QSet<int> &asked) {
         seen += asked.isEmpty() || asked.contains(one.toObject().value("index").toInt());
     for (const QJsonValue &one : camera.value("misses").toArray())
         missed += asked.isEmpty() || asked.contains(one.toObject().value("index").toInt());
-    QString line = QString("camera %1 at %2 looking %3, field of view %4, sees %5 of %6 objects  (--list view)")
+    QString line = QString("camera %1 at %2 looking %3, %4, sees %5 of %6 objects  (--list view)")
                        .arg(refText(camera), vecText(camera.value("position")), vecText(camera.value("direction")),
-                            num(camera.value("fieldOfView").toDouble()))
+                            lensText(camera))
                        .arg(seen).arg(seen + missed);
     if (const QJsonObject depth = camera.value("depthOfField").toObject(); !depth.isEmpty())
         line += QString("\n  focus %1, blur %2, %3 in focus").arg(num(depth.value("focus").toDouble()), num(depth.value("blur").toDouble()),

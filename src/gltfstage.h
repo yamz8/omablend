@@ -24,7 +24,8 @@
 // three.js, Babylon.js and Blender's "Unitless" import do. One that means real
 // daylight by a lux, as Blender's import does unless told, shows them dark.
 //
-// A camera has its field of view and the shape of the render. What glTF has no
+// A camera has its field of view, or without perspective half of what it shows
+// up and across, and the shape of the render. What glTF has no
 // word for goes in "extras" under "omablend", which other tools pass over, so
 // that our own import has it whole: a light's strength and whether it casts
 // shadows, and a camera's focus, its blur and that it is the one renders use.

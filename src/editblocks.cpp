@@ -232,7 +232,9 @@ void EditBlocks::look() {
     }
     const QVector3D eye = m_camera->position();
     const QQuaternion turn = m_camera->rotation().inverted();
-    const float half = std::tan(qDegreesToRadians(float(m_camera->fieldOfView())) / 2);
+    // Without perspective the view is as wide however far ahead.
+    const bool level = m_camera->parallelHeight() > 0;
+    const float half = level ? float(m_camera->parallelHeight()) / 2 : std::tan(qDegreesToRadians(float(m_camera->fieldOfView())) / 2);
     const float wide = half * float(m_camera->viewWidth() / m_camera->viewHeight());
     const float perPixel = 2 * half / float(m_camera->viewHeight());
     for (QObject *each : std::as_const(m_blocks)) {
@@ -244,8 +246,8 @@ void EditBlocks::look() {
             const QVector3D place(corner & 1 ? block->m_high.x() : block->m_low.x(), corner & 2 ? block->m_high.y() : block->m_low.y(),
                                   corner & 4 ? block->m_high.z() : block->m_low.z());
             const QVector3D seen = turn.rotatedVector(toScene.map(place) - eye);
-            const float ahead = -seen.z();
-            past[0] += ahead <= 0;
+            past[0] += seen.z() >= 0;
+            const float ahead = level ? 1 : -seen.z();
             past[1] += seen.x() > ahead * wide;
             past[2] += seen.x() < -ahead * wide;
             past[3] += seen.y() > ahead * half;
@@ -259,7 +261,7 @@ void EditBlocks::look() {
         }
         // The eye is at the origin here: how far the nearest of it is.
         const QVector3D nearest = most(low, least(high, QVector3D()));
-        const float apart = block->m_length * scale / qMax(1e-9f, perPixel * nearest.length());
+        const float apart = block->m_length * scale / qMax(1e-9f, perPixel * (level ? 1 : nearest.length()));
         block->show(m_always || apart > edgesFrom, vertices && apart > pointsFrom);
     }
 }

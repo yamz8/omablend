@@ -50,9 +50,40 @@ QString kindOf(const SceneObject &object) {
 
 QString nameOf(const SceneObject &object) { return quoted(object.name); }
 
+QString noAngle(const SceneObject &camera) {
+    return QString("%1 has a height of %2 and no perspective, so a field of view would do nothing: set its height, or give \"height\": 0 beside fov for perspective")
+        .arg(nameOf(camera), number(camera.parallelHeight));
+}
+
 } // namespace sceneops
 
 namespace {
+
+// A height is a camera's or an area light's, each with its own range, and only a
+// camera's has keys. Why it can't be so, or empty when it can.
+QString heightRefused(const SceneObject &object, const QJsonObject &op) {
+    const bool given = op.contains("height"), hasFrame = op.contains("frame");
+    const double height = op.value("height").toDouble();
+    if (object.kind == "area" && given) {
+        if (height < LightPanel::minSize || height > LightPanel::maxSize)
+            return QString("height of an area light must be from %1 to %2, not %3").arg(number(LightPanel::minSize), number(LightPanel::maxSize), number(height));
+        if (hasFrame || op.value("rest").toBool())
+            return QString("an area light's height has no keys: it is the same in every frame, so leave out %1").arg(hasFrame ? "frame" : "rest");
+    }
+    if (!object.isCamera())
+        return {};
+    if (given && height > 0 && height < minParallelHeight)
+        return QString("height of a camera must be 0, for perspective, or from %1 to %2, not %3").arg(number(minParallelHeight), number(maxParallelHeight), number(height));
+    if (op.contains("fov") && (given ? height > 0 : object.parallelHeight > 0))
+        return given ? QString("give fov or height, not both: a camera with a height has no perspective, and so no field of view") : noAngle(object);
+    if (given && height <= 0 && hasFrame)
+        return QString("a camera is with or without perspective in all its frames, so no key can have a height of 0: cut to another camera instead, "
+                       "with a key on its active channel");
+    if (given && height <= 0 && trackFor(object.tracks, Channel::Height))
+        return QString("%1 has keys on height, so it has no perspective: take them away first, with {\"op\": \"unkey\", \"object\": %1, \"channel\": \"height\"}")
+            .arg(nameOf(object));
+    return {};
+}
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
@@ -71,8 +102,10 @@ QString misfit(const QString &field, const SceneObject &object) {
         wants = "lights";
     else if (field == "angle" && object.kind != "spot")
         wants = "spot lights";
-    else if ((field == "width" || field == "height" || field == "shape") && object.kind != "area")
+    else if ((field == "width" || field == "shape") && object.kind != "area")
         wants = "area lights";
+    else if (field == "height" && object.kind != "area" && !object.isCamera())
+        wants = "cameras and area lights";
     else if (cameraOnly.contains(field) && !object.isCamera())
         wants = "cameras";
     else if (field == "color" && (object.isCamera() || object.isBone()))
@@ -324,9 +357,13 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                          .arg(nameOf(object), id == lookId ? "look at" : id == restOnId ? "rest on" : "be the parent of");
             return false;
         }
+        if (const QString why = heightRefused(object, op); !why.isEmpty()) {
+            *error = why;
+            return false;
+        }
         QSet<int> checked;
         for (auto it = op.begin(); it != op.end(); ++it) {
-            if (!channelFields().contains(it.key()))
+            if (!channelFields().contains(it.key()) || (it.key() == "height" && !object.isCamera()))
                 continue;
             const Channel channel = channelFields().value(it.key());
             if (const QString why = setRefused(object, channel); !why.isEmpty()) {
@@ -536,6 +573,9 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
         const float lit = brightnessStrength.value(id);
         channel("brightness", "strength", {lit, 0, 0}, [&] { backend.setStrength({id}, lit); });
+        const double height = op.value("height").toDouble();
+        if (run.object(id).isCamera())
+            channel("height", "height", {float(height), 0, 0}, [&] { backend.setParallelHeight({id}, height); });
         const double fov = op.value("fov").toDouble();
         channel("fov", "fov", {float(fov), 0, 0}, [&] { backend.setFieldOfView({id}, fov); });
         // Focus before blur, so a blur turned on doesn't pick a focus of
@@ -570,7 +610,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         for (int id : ids) {
             QSet<int> done;
             for (auto it = op.begin(); it != op.end(); ++it) {
-                if (!channelFields().contains(it.key()))
+                if (!channelFields().contains(it.key()) || (it.key() == "height" && !run.object(id).isCamera()))
                     continue;
                 const Channel c = channelFields().value(it.key());
                 const SceneObject object = run.object(id);

@@ -285,6 +285,18 @@ private slots:
             QVERIFY2(drawn() >= inView() && drawn() < inView() + 60, qPrintable(QString("%1 of %2").arg(drawn()).arg(inView())));
         }
         QVERIFY(drawn() < 401);
+        // Without perspective the picture is as wide everywhere.
+        camera.lookThrough({0, 1, 30}, {-5, 0, 0}, 50, 4.0 / 3, 6);
+        groups.bringUpToDate();
+        {
+            int count = 0;
+            for (const ObjectPlacement &place : places) {
+                const QPointF p = camera.project(place.position);
+                count += camera.distanceTo(place.position) > 0 && p.x() >= 0 && p.x() <= 800 && p.y() >= 0 && p.y() <= 600;
+            }
+            QVERIFY2(count > 0 && drawn() >= count && drawn() < count + 120 && drawn() < 401, qPrintable(QString("%1 of %2").arg(drawn()).arg(count)));
+        }
+        camera.leave();
         groups.setCull(false);
         groups.bringUpToDate();
         QCOMPARE(drawn(), 401);

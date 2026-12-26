@@ -48,7 +48,7 @@
 //
 // Not read, and said in leftOut: animation of anything else, curves, points,
 // volumes and the plain solids (Sphere and the like), vertex colours,
-// subdivision, dome lights, orthographic cameras, prims for guides and
+// subdivision, dome lights, prims for guides and
 // stand-ins, value clips, and materials of other kinds.
 //
 // Refused, with nothing read: a file that can't be read or isn't USD, one past

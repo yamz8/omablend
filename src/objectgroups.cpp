@@ -160,6 +160,9 @@ struct ObjectGroups::Seen {
     QVector3D eye, ahead;
     // The four sides of the view, through the eye, facing in.
     QVector3D sides[4];
+    // Or without perspective, as far out as each says.
+    bool level = false;
+    float out[4] = {};
     // Pixels across for a length at a distance of the same length.
     float pixels = 0;
 };
@@ -486,6 +489,15 @@ void ObjectGroups::bringUpToDate() {
             for (int i = 0; i < 4; ++i)
                 seen.sides[i] = turn.rotatedVector(sides[i].normalized());
             seen.pixels = height / (2 * up) * float(window() ? window()->effectiveDevicePixelRatio() : 1);
+            // Without perspective the sides are upright, each so far out, and
+            // a thing is as large however far off.
+            if (const float tall = number("parallelHeight"); tall > 0) {
+                seen.level = true;
+                const QVector3D ways[4] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+                for (int i = 0; i < 4; ++i)
+                    seen.sides[i] = turn.rotatedVector(ways[i]), seen.out[i] = tall / 2 * (i < 2 ? width / height : 1);
+                seen.pixels = height / tall * float(window() ? window()->effectiveDevicePixelRatio() : 1);
+            }
         }
     }
     for (ObjectGroup *group : std::as_const(m_groups))
@@ -510,12 +522,12 @@ void ObjectGroups::fill(ObjectGroup *group, const Seen &seen) {
             const QVector3D to = item.middle - seen.eye;
             if (seen.cull
                 && std::any_of(std::begin(seen.sides), std::end(seen.sides),
-                               [&](const QVector3D &side) { return QVector3D::dotProduct(to, side) < -item.radius; }))
+                               [&](const QVector3D &side) { return QVector3D::dotProduct(to, side) < -item.radius - seen.out[&side - seen.sides]; }))
                 continue;
             if (shapes) {
                 // Its nearest point, so none of it is too coarse.
                 const float distance = QVector3D::dotProduct(to, seen.ahead) - item.radius;
-                const float across = distance > 0 ? item.size * seen.pixels / distance : 2 * pixelsOf[0];
+                const float across = seen.level ? item.size * seen.pixels : distance > 0 ? item.size * seen.pixels / distance : 2 * pixelsOf[0];
                 while (level < ObjectGroup::levels - 1 && across <= pixelsOf[level])
                     ++level;
             }

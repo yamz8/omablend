@@ -636,7 +636,13 @@ private slots:
     // The material preview through the camera is what a render will be. The floor
     // fills the picture, so neither the grid nor the background is in it. A render
     // darkens creases, and the floor a little, which the view does without.
+    void theViewportDrawsWhatARenderDraws_data() {
+        QTest::addColumn<QByteArray>("lens");
+        QTest::newRow("perspective") << QByteArray("'fov': 50");
+        QTest::newRow("parallel") << QByteArray("'height': 5");
+    }
     void theViewportDrawsWhatARenderDraws() {
+        QFETCH(QByteArray, lens);
         if (!s_draws)
             SKIP_WITHOUT_GPU("No GPU renderer here, so the viewport isn't drawn.");
         Flow w;
@@ -647,7 +653,7 @@ private slots:
                          "{'op': 'add', 'kind': 'sphere', 'position': [0.4, 0.5, 0.4], 'color': '#3060c0', 'roughness': 0.3},"
                          "{'op': 'add', 'kind': 'cylinder', 'position': [2, 0.5, -0.6], 'color': '#d0b040', 'metallic': 0.8},"
                          "{'op': 'add', 'kind': 'sun', 'position': [4, 6, 3], 'rotation': [-55, 35, 0], 'strength': 2},"
-                         "{'op': 'add', 'kind': 'camera', 'position': [0, 6, 6], 'lookAt': [0, 0, 0]},"
+                         "{'op': 'add', 'kind': 'camera', 'position': [0, 6, 6], 'lookAt': [0, 0, 0], " + lens + "},"
                          "{'op': 'scene', 'width': 960, 'height': 540}]";
         QJsonArray results;
         QString error;
@@ -683,14 +689,51 @@ private slots:
                     sum += (std::abs(one.red() - other.red()) + std::abs(one.green() - other.green()) + std::abs(one.blue() - other.blue())) / 3.0;
                 }
             if (!s_out.isEmpty()) {
-                view.save(s_out + "/view-" + mode + ".png");
-                render.save(s_out + "/render.png");
+                view.save(s_out + "/" + QTest::currentDataTag() + "-view-" + mode + ".png");
+                render.save(s_out + "/" + QTest::currentDataTag() + "-render.png");
             }
             return sum / count;
         };
         const double material = apart("material"), solid = apart("solid");
         QVERIFY2(material < 10, qPrintable(QString::number(material)));
         QVERIFY2(solid > 3 * material, qPrintable(QString::number(solid)));
+        // Edit mode's corners and edges are drawn over the ball, and what is
+        // chosen of them in another colour; with the floor away, the grid.
+        const auto grabbed = [&](const QString &what) {
+            QTest::qWait(400);
+            const auto grab = w.viewport()->grabToImage();
+            if (!grab || !QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000))
+                return QImage();
+            if (!s_out.isEmpty())
+                grab->image().save(s_out + "/" + QTest::currentDataTag() + "-" + what + ".png");
+            return grab->image().convertToFormat(QImage::Format_RGB32);
+        };
+        const auto changed = [](const QImage &a, const QImage &b) {
+            int count = 0;
+            for (int y = 0; y < std::min(a.height(), b.height()); ++y)
+                for (int x = 0; x < std::min(a.width(), b.width()); ++x)
+                    count += std::abs(qRed(a.pixel(x, y)) - qRed(b.pixel(x, y))) > 60;
+            return count;
+        };
+        const QImage plain = grabbed("plain");
+        w.backend.select(w.backend.storedObjects()[2].id);
+        grabbed("handles");
+        w.backend.setEditing(true);
+        const int corners = changed(plain, grabbed("corners"));
+        QVERIFY2(corners > 1000, qPrintable(QString::number(corners)));
+        w.backend.setEditing(false);
+        w.backend.setVisible(w.backend.storedObjects()[0].id, false);
+        w.backend.select(-1);
+        QByteArray bone = "[{'op': 'skeleton', 'bones': [{'name': 'Bone', 'head': [-1.4, 0.2, 0], 'tail': [-1.4, 0.8, 0]}]}]";
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(bone.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        w.backend.select(-1);
+        // The red line runs to the left border of the view.
+        const QImage grid = grabbed("grid");
+        int line = 0;
+        for (int y = 0; y < grid.height(); ++y)
+            for (int x = 0; x < 40; ++x)
+                line += qRed(grid.pixel(x, y)) > 40 && qRed(grid.pixel(x, y)) > 1.5 * qGreen(grid.pixel(x, y));
+        QVERIFY2(line > 20, qPrintable(QString::number(line)));
         QVERIFY(w.clean());
     }
 

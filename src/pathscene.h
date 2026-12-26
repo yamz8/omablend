@@ -88,6 +88,10 @@ struct Eye {
     QVector3D position;
     QQuaternion rotation;
     float fieldOfView = 50; // Vertical, in degrees.
+    // The scene units from the picture's top to its bottom, for one without
+    // perspective: its rays all go the same way, each from its own place on
+    // the plane the eye is in. 0 for one with perspective.
+    float parallelHeight = 0;
     // The lens's width, 0 for none, and the distance that is sharp, 0 for
     // that of what is in the middle of the picture.
     float blur = 0, focus = 0;

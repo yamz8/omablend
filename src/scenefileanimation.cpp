@@ -55,6 +55,9 @@ void channelRange(Channel channel, float *low, float *high) {
     case Channel::FieldOfView:
         *low = minFieldOfView, *high = maxFieldOfView;
         break;
+    case Channel::Height:
+        *low = float(minParallelHeight), *high = float(maxParallelHeight);
+        break;
     case Channel::Focus:
         *low = minFocus, *high = maxFocus;
         break;

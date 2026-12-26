@@ -81,6 +81,8 @@ ShadowFit fitShadows(const QVector<SceneObject> &shown, MeshBoxes *boxes) {
         return fit;
     const QVector3D size = high - low;
     const double reach = std::max({size.x(), size.y(), size.z()});
+    fit.middle = (low + high) / 2;
+    fit.radius = size.length() / 2;
     fit.sun = shadowShare(reach);
     fit.sunMargin = shadowMargin(reach);
     double least = 1;

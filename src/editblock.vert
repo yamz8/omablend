@@ -6,9 +6,13 @@ VARYING float strength;
 void MAIN()
 {
     vec3 here = (toScene * vec4(VERTEX, 1.0)).xyz;
-    float apart = spacing / max(1e-9, perPixel * length(CAMERA_POSITION - here));
+    vec3 toEye = CAMERA_POSITION - here;
+    // Without perspective, as if from as far as the view is high.
+    if (PROJECTION_MATRIX[3][3] > 0.5)
+        toEye = normalize(vec3(VIEW_MATRIX[0][2], VIEW_MATRIX[1][2], VIEW_MATRIX[2][2])) * 2.0 / abs(PROJECTION_MATRIX[1][1]);
+    float apart = spacing / max(1e-9, perPixel * length(toEye));
     strength = max(always, clamp(apart / from - 1.0, 0.0, 1.0));
-    here += (CAMERA_POSITION - here) * lift;
+    here += toEye * lift;
     POINT_SIZE = pointSize;
     POSITION = VIEWPROJECTION_MATRIX * vec4(here, 1.0);
 }

@@ -377,7 +377,7 @@ void place(const Picture &picture, const QVector<Edge> &edges, const QVector<int
 
 ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, const QVector<Named> &objects) {
     ViewMatch match;
-    match.camera = view.name;
+    match.camera = view.name, match.view = view;
     match.ground = picture.ground;
     match.size = picture.size(), match.whole = picture.whole;
     const Scene::Seen seen = scene.look(view, 0, view.size.width() > 2600 ? 2 : 1, 240);

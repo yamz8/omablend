@@ -69,7 +69,12 @@ Q3D.View3D {
     readonly property real unit: fit.scale
     Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
 
-    camera: lensOn || inPart ? lensCamera : renderCamera
+    // Without perspective: how many scene units it shows from top to bottom.
+    readonly property real parallelHeight: hasCamera ? cameraObject.parallelHeight || 0 : 0
+    readonly property real eyeBack: parallelHeight > 0 ? parallelCamera.eyeBack : 0
+    readonly property real wholeAspect: width / Math.max(1, height) * region.height / region.width
+
+    camera: parallelHeight > 0 ? parallelCamera.eye : lensOn || inPart ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
         background: view.objects ? view.objects.renderBackground : "#404040"
@@ -103,8 +108,10 @@ Q3D.View3D {
             turn: sceneEnvironment.rotation
             covered: sceneEnvironment.glass ? 1 : 0
             rotation: renderCamera.eulerRotation
-            fieldOfView: renderCamera.fieldOfView
-            aspect: view.width / Math.max(1, view.height) * view.region.height / view.region.width
+            // All of what is behind is as far off as can be, so without
+            // perspective it is the same everywhere in the picture.
+            fieldOfView: view.parallelHeight > 0 ? 0 : renderCamera.fieldOfView
+            aspect: view.wholeAspect
             region: view.region
             shift: view.lensOn ? Qt.vector2d(view.lensShift.x / view.lensFocus, view.lensShift.y / view.lensFocus) : Qt.vector2d(0, 0)
         }
@@ -120,6 +127,19 @@ Q3D.View3D {
         fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
         clipNear: 0.05 * view.unit
         clipFar: 500 * view.unit
+    }
+    ParallelCamera {
+        id: parallelCamera
+        position: renderCamera.position
+        eulerRotation: renderCamera.eulerRotation
+        fit: view.fit
+        height: view.parallelHeight > 0 ? view.parallelHeight * view.region.height : 1
+        pixels: Math.max(1, view.height)
+        middle: Qt.vector2d((2 * view.region.x + view.region.width - 1) / 2 * view.parallelHeight * view.wholeAspect,
+                            (1 - 2 * view.region.y - view.region.height) / 2 * view.parallelHeight)
+        shift: view.lensOn ? view.lensShift : Qt.vector2d(0, 0)
+        focus: view.lensFocus
+        creases: true
     }
     // The eye on the lens: placed and turned as the camera, moved across
     // its view, and its frustum's window at the near plane slid back by as
@@ -155,12 +175,14 @@ Q3D.View3D {
         visible: view.sceneLit
         scene: view.objects
         fine: true
+        eyeBack: view.eyeBack
         shutIn: view.shutIn
     }
     StudioLight {
         visible: view.studioKey && sceneEnvironment.studioLit
         preview: true
         shadows: true
+        eyeBack: view.eyeBack
         strength: sceneEnvironment.strength
         turn: sceneEnvironment.rotation
         shutIn: view.shutIn
@@ -169,6 +191,7 @@ Q3D.View3D {
     EnvironmentSun {
         environment: sceneEnvironment
         shutIn: view.shutIn
+        eyeBack: view.eyeBack
         fit: view.fit
     }
 

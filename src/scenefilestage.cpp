@@ -39,6 +39,8 @@ void writeStaging(const SceneObject &object, QJsonObject *entry) {
         QJsonObject camera;
         if (object.fieldOfView != fresh.fieldOfView)
             camera.insert("fov", shortest(object.fieldOfView));
+        if (object.parallelHeight > 0)
+            camera.insert("height", shortest(object.parallelHeight));
         if (object.activeCamera)
             camera.insert("active", true);
         // Depth of field, only when set (see depthoffield.h).
@@ -104,6 +106,12 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
         if (settings.contains("fov")
             && !numberIn(settings.value("fov"), minFieldOfView, maxFieldOfView, &object->fieldOfView))
             return false;
+        // Compared as written, as focus is below.
+        if (const QJsonValue height = settings.value("height"); settings.contains("height")) {
+            if (!height.isDouble() || (height.toDouble() != 0 && !(height.toDouble() >= minParallelHeight && height.toDouble() <= maxParallelHeight)))
+                return false;
+            object->parallelHeight = float(height.toDouble());
+        }
         if (settings.contains("active") && !settings.value("active").isBool())
             return false;
         object->activeCamera = settings.value("active").toBool(false);

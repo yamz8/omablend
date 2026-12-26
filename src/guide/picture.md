@@ -110,6 +110,8 @@ as a share of the picture's height (fov the vertical field of view):
 
     blur × |d − focus| / (2 × d × focus × tan(fov / 2))
 
+(For a camera without perspective, which has a `height`:
+`blur × |d − focus| / (focus × height)`.)
 With the focus 5 away (where a new camera stands) and fov 50: blur 0.25 is
 gentle, 0.5 blurs what is twice as far over 5.4% of the height (a product
 shot's soft background), 1 is strong. The same blur in a scene built ten
@@ -127,7 +129,7 @@ counts), each about 16 ms at 640x360 and 70 ms at 1920x1080 on a laptop
 GPU, so a strong blur takes about 5 s at 640x360 and 20 s at 1920x1080 (a
 scene that glows, twice that, for the exposure). Try it at `--size 640x360`,
 and render an animation's frames at the final size only once the look is
-settled. `look` never blurs. `focus` and `blur` can be keyed like `fov`, for
+settled. `look` never blurs. `focus` and `blur` can be keyed like `fov` and `height`, for
 a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
 [{"frame": 1, "value": 2.5}, {"frame": 48, "value": 9}]}`.
 

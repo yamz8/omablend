@@ -174,6 +174,8 @@ private slots:
                                                  ", {'op':'add','kind':'cube','name':'Near','position':[1,-0.6,3],'scale':[0.3,0.3,0.3],'color':'#20c040'}"
                                                  ", {'op':'set','object':'Eye','focus':6,'blur':0.6}"
                                 + moves("Eye", "position", "[-2,0,6]", "[2,0,6]") + moves("Eye", "rotation", "[0,-10,0]", "[0,10,0]"));
+        add("moving camera without perspective that shows more and more", room + ", {'op':'add','kind':'cube','name':'Post','scale':[0.4,2,0.4],'color':'#e0d020'}"
+                                + moves("Eye", "height", "2", "9") + moves("Eye", "position", "[-8,0,6]", "[8,0,6]"));
         add("child on a parent", room + ", {'op':'add','kind':'cube','name':'Hub','scale':[0.5,0.5,0.5],'color':'#404040'}"
                                         ", {'op':'add','kind':'cube','name':'Seat','parent':'Hub','position':[1.8,0,0],'scale':[0.6,0.6,0.6],'color':'#30c0c0'}"
                                 + moves("Hub", "rotation", "[0,0,0]", "[0,0,300]"));
@@ -303,6 +305,7 @@ private slots:
         QVERIFY(same(ball + steps("Ball", "visible", "true", "false"), ball + ", {'op':'set','object':'Ball','visible':false}"));
         QVERIFY(same(ball + steps("Eye", "position", "[-3,0,6]", "[0.5,0,5]"), ball + ", {'op':'set','object':'Eye','position':[0.5,0,5]}"));
         QVERIFY(same(ball + steps("Eye", "fov", "20", "50"), ball + ", {'op':'set','object':'Eye','fov':50}"));
+        QVERIFY(same(ball + steps("Eye", "height", "2", "4"), ball + ", {'op':'set','object':'Eye','height':4}"));
         // A formula may jump between frames.
         QVERIFY(same(ball + ", {'op':'drive','object':'Ball','drives':{'position.x':'floor((frame - 0.3) / 12)'}}", ball + ", {'op':'set','object':'Ball','position':[1,0,0]}"));
         // A cut is to the other camera, for all of the frame.

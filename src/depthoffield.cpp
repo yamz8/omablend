@@ -57,8 +57,9 @@ QVector<std::array<QVector3D, 8>> visibleBoxes(const QVector<SceneObject> &objec
 
 // The nearest and farthest depth of the part of a box inside the camera's
 // view, or false when none of it is: each face of the box cut by the near
-// plane and the four sides of the view.
-bool depthsInView(const std::array<QVector3D, 8> &corners, const SceneObject &camera, double tanV, double tanH,
+// plane and the four sides of the view. Without perspective those are as far
+// apart at every depth, which level says.
+bool depthsInView(const std::array<QVector3D, 8> &corners, const SceneObject &camera, double tanV, double tanH, bool level,
                   double *nearest, double *farthest) {
     static const int faces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
     std::array<QVector3D, 8> local;
@@ -67,10 +68,10 @@ bool depthsInView(const std::array<QVector3D, 8> &corners, const SceneObject &ca
     // Each plane keeps where its function is at least 0; depth is -z.
     const std::array<std::function<float(const QVector3D &)>, 5> planes{
         [](const QVector3D &p) { return float(-p.z() - clipNear); },
-        [=](const QVector3D &p) { return float(-p.z() * tanH - p.x()); },
-        [=](const QVector3D &p) { return float(-p.z() * tanH + p.x()); },
-        [=](const QVector3D &p) { return float(-p.z() * tanV - p.y()); },
-        [=](const QVector3D &p) { return float(-p.z() * tanV + p.y()); },
+        [=](const QVector3D &p) { return float((level ? 1 : -p.z()) * tanH - p.x()); },
+        [=](const QVector3D &p) { return float((level ? 1 : -p.z()) * tanH + p.x()); },
+        [=](const QVector3D &p) { return float((level ? 1 : -p.z()) * tanV - p.y()); },
+        [=](const QVector3D &p) { return float((level ? 1 : -p.z()) * tanV + p.y()); },
     };
     bool any = false;
     for (const auto &face : faces) {
@@ -125,6 +126,22 @@ double circleOfConfusion(double blur, double focus, double fieldOfView, double d
     if (blur <= 0 || focus <= 0 || depth <= 0)
         return 0;
     return blur * std::abs(depth - focus) / (2 * depth * focus * tanHalf(fieldOfView));
+}
+
+double circleOfConfusion(const SceneObject &camera, double focus, double depth) {
+    if (camera.parallelHeight <= 0)
+        return circleOfConfusion(camera.blur, focus, camera.fieldOfView, depth);
+    if (camera.blur <= 0 || focus <= 0 || depth <= 0)
+        return 0;
+    return camera.blur * std::abs(depth - focus) / (focus * camera.parallelHeight);
+}
+
+SharpRange sharpRange(const SceneObject &camera, double focus, double circle) {
+    if (camera.parallelHeight <= 0)
+        return sharpRange(camera.blur, focus, camera.fieldOfView, circle);
+    // As much before the focus as behind it.
+    const double each = camera.blur > 0 ? circle * focus * camera.parallelHeight / camera.blur : std::numeric_limits<double>::infinity();
+    return {std::max(0.0, focus - each), focus + each};
 }
 
 SharpRange sharpRange(double blur, double focus, double fieldOfView, double circle) {
@@ -222,19 +239,19 @@ int samplesFor(double pixels) {
 }
 
 double widestBlur(const QVector<SceneObject> &objects, const SceneObject &camera, double focus, int height) {
-    const double tanV = tanHalf(camera.fieldOfView);
+    const bool level = camera.parallelHeight > 0;
+    const double tanV = level ? camera.parallelHeight / 2.0 : tanHalf(camera.fieldOfView);
     // The render's aspect isn't the camera's; the widest it may be is used,
     // as a box just out of view costs a few samples at most.
     const double tanH = tanV * 4;
     double widest = 0;
     for (const auto &corners : visibleBoxes(objects)) {
         double nearest = 0, farthest = 0;
-        if (!depthsInView(corners, camera, tanV, tanH, &nearest, &farthest))
+        if (!depthsInView(corners, camera, tanV, tanH, level, &nearest, &farthest))
             continue;
         nearest = std::max(nearest, focus / 10);
         farthest = std::max(farthest, nearest);
-        widest = std::max({widest, circleOfConfusion(camera.blur, focus, camera.fieldOfView, nearest),
-                           circleOfConfusion(camera.blur, focus, camera.fieldOfView, farthest)});
+        widest = std::max({widest, circleOfConfusion(camera, focus, nearest), circleOfConfusion(camera, focus, farthest)});
     }
     return widest * height;
 }

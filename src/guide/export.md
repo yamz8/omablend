@@ -26,7 +26,7 @@ in one collection alone:
   images are embedded, with the coordinates they are drawn by. Y up, metres,
   as the scene is. An object of several materials is one mesh with a
   primitive for each, so it is one object in the next program too.
-  Cameras go along, and lights but area lights as `KHR_lights_punctual`
+  Cameras go along, with perspective or without, and lights but area lights as `KHR_lights_punctual`
   (`lights` and `cameras` in `--json` count them). Their strength suits viewers where a
   brightness of 1 is white, as three.js; lamps fade by the square of the
   distance there, so they are as bright as here some 3.2 units away.

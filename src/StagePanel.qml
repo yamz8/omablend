@@ -16,6 +16,7 @@ ColumnLayout {
     readonly property bool light: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
                                   || selected.kind === "area"
     readonly property bool camera: selected.kind === "camera"
+    readonly property bool parallel: camera && selected.parallelHeight > 0
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
     readonly property bool bone: selected.kind === "bone"
@@ -195,9 +196,38 @@ ColumnLayout {
     }
 
     // The camera: how wide it sees, and whether renders come from it.
+    PanelSwitch {
+        objectName: "perspectiveSwitch"
+        visible: stage.camera
+        text: qsTr("Perspective")
+        checked: stage.camera && !stage.parallel
+        onToggled: {
+            stage.keyHome.forceActiveFocus()
+            backend.setParallel(backend.selectedIds, !checked)
+        }
+    }
+    // Without it, how many scene units it shows from top to bottom.
     ColumnLayout {
         Layout.fillWidth: true
-        visible: stage.camera
+        visible: stage.camera && stage.parallel
+        spacing: 4
+        KeyedCaption { text: qsTr("Height in view"); channel: "height" }
+        PropertyField {
+            id: parallelHeightField
+            objectName: "parallelHeightField"
+            Layout.fillWidth: true
+            keyHome: stage.keyHome
+            shown: stage.parallel ? stage.format(stage.selected.parallelHeight, 3, translator.language) : ""
+            onCommit: (id, text) => {
+                const number = stage.parse(text)
+                if (!isNaN(number) && number > 0)
+                    backend.setParallelHeight(parallelHeightField.editIds, number)
+            }
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: stage.camera && !stage.parallel
         spacing: 4
         KeyedCaption { text: qsTr("Field of view (degrees)"); channel: "fov" }
         PropertyField {

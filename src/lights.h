@@ -41,6 +41,12 @@ bool isCameraKind(const QString &kind);
 constexpr float maxStrength = 1000;
 constexpr float minSpotAngle = 1, maxSpotAngle = 170;
 constexpr float minFieldOfView = 5, maxFieldOfView = 150;
+// How many scene units a camera without perspective shows from top to bottom.
+// Doubles, so that 0.001 as someone writes it is in the range.
+constexpr double minParallelHeight = 0.001, maxParallelHeight = 100000;
+// The one a number asks for: 0, a camera with perspective, for 0, less, or no
+// number at all, and the nearest there can be for any other.
+float parallelHeightFrom(double height);
 
 // What a new light or camera starts with, where the pointer put it: the
 // point on the ground the add menu was opened over, raised half a unit. A
@@ -100,7 +106,8 @@ struct RenderSettings {
 // Gizmos: how lights and cameras are drawn in the viewport, as line
 // segments (pairs of points) in their own space. A gizmo keeps its size on
 // screen whatever the distance: one of its units is gizmoPixels on screen.
-// A camera's frustum takes its field of view and the render's aspect.
+// A camera's frustum takes its field of view and the render's aspect; one
+// without perspective is a box, the same however much it shows.
 constexpr double gizmoPixels = 32;
 // Picking a gizmo: the pointer within this many pixels of its middle, or of
 // one of its lines.
@@ -109,6 +116,6 @@ constexpr double gizmoLineTolerance = 6;
 // An area light's is its own surface, in scene units, so it is as large as
 // what it shines from.
 // A bone's is as long as the bone, drawn here one unit long, up its Y axis.
-QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel = {});
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel = {}, bool parallel = false);
 // The scene units one of the gizmo's is, where that many go to a pixel.
 double gizmoScale(const QString &kind, double unitsPerPixel);

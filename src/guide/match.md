@@ -25,6 +25,15 @@ photo.png from Camera, 1280 × 960
   with a red line to where the picture has it, pink found nothing; shadows are
   dotted. Below are the worst places, larger. If all is off the same way, the
   camera is. The large part is the picture as it is, up to 1600 pixels wide.
+- Below it, side by side: **the picture and the scene's forms** drawn from the
+  same place in the picture's own light and colours. Edges say where things
+  end; this says how they are formed between. Where the shade differs the
+  surface faces another way than it should: too flat, too round, a hollow
+  missing. For a plain material there is a third, the difference: grey is alike,
+  orange is where the scene is lighter, blue where it is darker, yellow what
+  the scene has too much and purple what it lacks. An even, faint colour is
+  nothing; a patch with a clear border is a form to mend. Of a thing with a
+  pattern go by the first two.
 - A picture over 2560 pixels a side, as a phone's, is matched at that size. It
   says so, and the pixels it tells are then of that.
 - The scene needs a camera about where the picture was taken from (`--camera`
@@ -111,8 +120,12 @@ omablend match jug.omablend --view front.png=front --view side.png=right --view 
 to the eye, are views with no perspective. How large such a drawing is and what
 is in its middle is found by itself where it is on a plain or clear background;
 otherwise say it: `"side.png=right height=2 at=0,0.75,0"`, the scene units from
-its top to its bottom, and the point in its middle. Cameras in a scene always
-have perspective; to render such a view use one far off with a small `fov`.
+its top to its bottom, and the point in its middle. A camera in the scene with
+a `height` (`omablend guide lights`) is such a view as well, for `--view
+side.png=Side` and to render it.
+
+The sheet then has a row for each drawing: the scene's edges over it, the drawing,
+the scene's forms, the difference. For one of them larger give that `--view` alone.
 
 On a plain or clear background the outlines are matched with the outline of what
 the picture shows, so begin with something of about the right size and form.

@@ -63,6 +63,16 @@ QJsonObject gltfCamera(const SceneObject &camera, float aspect) {
         kept.insert("focus", shortest(camera.focus));
     if (camera.blur > 0)
         kept.insert("blur", shortest(camera.blur));
+    if (camera.parallelHeight > 0) {
+        if (camera.fieldOfView != SceneObject().fieldOfView)
+            kept.insert("fov", shortest(camera.fieldOfView));
+        // Half of what it shows, across and up.
+        const double half = shortest(camera.parallelHeight) / 2;
+        return {{"name", camera.name},
+                {"type", "orthographic"},
+                {"orthographic", QJsonObject{{"xmag", half * shortest(aspect)}, {"ymag", half}, {"znear", 0.05}, {"zfar", 10000}}},
+                {"extras", QJsonObject{{"omablend", kept}}}};
+    }
     return {{"name", camera.name},
             {"type", "perspective"},
             {"perspective", QJsonObject{{"yfov", qDegreesToRadians(double(camera.fieldOfView))},
@@ -85,6 +95,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
     const QJsonObject kept = own(entry);
     if (kept.isEmpty())
         return false;
+    take(kept, "fov", minFieldOfView, maxFieldOfView, &camera->fieldOfView);
     take(kept, "focus", minFocus, maxFocus, &camera->focus);
     take(kept, "blur", 0, maxBlur, &camera->blur);
     camera->activeCamera = kept.value("active").toBool(false);
@@ -151,7 +162,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
         // Place, turn and size are baked, and with them how far along a path
         // a thing is and the numbers its formulas have.
         for (const Channel channel : {Channel::Color, Channel::Metallic, Channel::Roughness, Channel::Emission, Channel::Strength,
-                                      Channel::FieldOfView, Channel::Focus, Channel::Blur})
+                                      Channel::FieldOfView, Channel::Height, Channel::Focus, Channel::Blur})
             if (changes(channel))
                 keyed << channelName(channel);
         if (!keyed.isEmpty())

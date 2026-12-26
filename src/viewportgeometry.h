@@ -206,6 +206,8 @@ class GizmoGeometry : public QQuick3DGeometry {
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY changed)
     Q_PROPERTY(double spotAngle READ spotAngle WRITE setSpotAngle NOTIFY changed)
     Q_PROPERTY(double fieldOfView READ fieldOfView WRITE setFieldOfView NOTIFY changed)
+    // A camera without perspective.
+    Q_PROPERTY(bool parallel MEMBER m_parallel WRITE setParallel NOTIFY changed)
     Q_PROPERTY(double aspect READ aspect WRITE setAspect NOTIFY changed)
     // What an area light shines from.
     Q_PROPERTY(double panelWidth MEMBER m_panelWidth WRITE setPanelWidth NOTIFY changed)
@@ -223,6 +225,7 @@ public:
     void setSpotAngle(double degrees);
     double fieldOfView() const { return m_fieldOfView; }
     void setFieldOfView(double degrees);
+    void setParallel(bool parallel);
     double aspect() const { return m_aspect; }
     void setAspect(double aspect);
     void setPanelWidth(double width);
@@ -239,6 +242,6 @@ private:
     QString m_kind;
     double m_spotAngle = 45, m_fieldOfView = 50, m_aspect = 16.0 / 9;
     double m_panelWidth = 1, m_panelHeight = 1;
-    bool m_panelDisc = false;
+    bool m_panelDisc = false, m_parallel = false;
     int m_lines = 0;
 };

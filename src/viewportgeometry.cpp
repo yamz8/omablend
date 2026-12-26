@@ -524,6 +524,11 @@ void GizmoGeometry::setFieldOfView(double degrees) {
     rebuild();
 }
 
+void GizmoGeometry::setParallel(bool parallel) {
+    if (std::exchange(m_parallel, parallel) != parallel)
+        rebuild();
+}
+
 void GizmoGeometry::setAspect(double aspect) {
     if (qFuzzyCompare(aspect, m_aspect))
         return;
@@ -548,7 +553,7 @@ void GizmoGeometry::setPanelDisc(bool disc) {
 
 void GizmoGeometry::rebuild() {
     const QVector<QVector3D> lines = gizmoLines(m_kind, float(m_spotAngle), float(m_fieldOfView), float(m_aspect),
-                                                {float(m_panelWidth), float(m_panelHeight), m_panelDisc});
+                                                {float(m_panelWidth), float(m_panelHeight), m_panelDisc}, m_parallel);
     setLines(this, lines);
     m_lines = int(lines.size() / 2);
     emit changed();

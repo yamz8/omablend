@@ -6,7 +6,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPainter>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <cstdio>
@@ -17,6 +16,7 @@
 #include "match.h"
 #include "matchfit.h"
 #include "matchview.h"
+#include "sceneops.h"
 #include "shownscene.h"
 
 // omablend match: see agentcommands.h for the contract, and match.h for how a
@@ -26,22 +26,12 @@ namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
-// Several sheets, one below the other.
-QImage stacked(const QVector<QImage> &sheets) {
-    if (sheets.size() == 1)
-        return sheets.first();
-    int wide = 0, high = 0;
-    for (const QImage &sheet : sheets)
-        wide = std::max(wide, sheet.width()), high += sheet.height();
-    QImage all(wide, high, QImage::Format_RGB32);
-    all.fill(QColor("#16181d"));
-    QPainter painter(&all);
-    int y = 0;
-    for (const QImage &sheet : sheets) {
-        painter.drawImage(0, y, sheet);
-        y += sheet.height();
-    }
-    return all;
+// The sheet of all the pictures, of the scene they were compared with.
+bool drawSheet(const Match::Scene &scene, const QVector<Match::ViewMatch> &matches, const std::vector<Match::Sight> &sights, const QString &file) {
+    QVector<Match::Compared> views;
+    for (qsizetype v = 0; v < matches.size(); ++v)
+        views << Match::Compared{&matches[v], &sights[size_t(v)].picture};
+    return Match::sheet(scene, views).save(file);
 }
 
 void printLeftOut(const QVector<SceneObject> &objects) {
@@ -69,10 +59,16 @@ int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const
         return failWith(error, {{"failedAt", failedAt >= 0 ? QJsonValue(failedAt) : QJsonValue()}});
 
     if (parser.isSet("out")) {
-        QVector<QImage> sheets;
-        for (qsizetype v = 0; v < fitted.after.size(); ++v)
-            sheets << Match::sheet(fitted.after[v], sights[size_t(v)].picture);
-        if (!stacked(sheets).save(parser.value("out")))
+        // The scene as it was found, whether or not it is kept.
+        Backend found;
+        found.keepNoHistory();
+        found.startFrom(backend);
+        QJsonArray results;
+        if (!applyOps(found, fitted.ops, &results, &error, &failedAt))
+            return failWith(error);
+        Match::Shapes shapes;
+        const Match::Scene scene(PathTrace::SceneCopy::of(found.shownAt(backend.currentFrame()), found.environment()), shapes);
+        if (!drawSheet(scene, fitted.after, sights, parser.value("out")))
             return failWith(QString("%1 could not be written.").arg(parser.value("out")));
     }
     if (parser.isSet("ops-out")) {
@@ -151,7 +147,7 @@ int matchCommand(const QStringList &arguments) {
     parser.addOption({"effort", "With --fit: how much work it may do before it ends with the best so far, 1 being the usual, some half a minute for fifty numbers", "times"});
     parser.addOption({"dry-run", "With --fit: say what was found, but write nothing"});
     parser.addOption({"ops-out", "With --fit: write the operations with the numbers found in them", "ops.json"});
-    parser.addOption({"out", "Draw the scene's edges over the picture, and the worst places larger", "sheet.png"});
+    parser.addOption({"out", "Draw the scene's edges over the picture, the picture and the scene's forms side by side, and the worst places larger", "sheet.png"});
     parser.addOption({"frame", "The frame of the animation the picture shows (default: the first)", "N"});
     parser.addOption({"all", "List every object, however many"});
     parser.addOption({"json", "Print the result as JSON"});
@@ -228,7 +224,6 @@ int matchCommand(const QStringList &arguments) {
     if (!scene.problem().isEmpty())
         return failWith(scene.problem());
     QVector<Match::ViewMatch> matches;
-    QVector<QImage> sheets;
     for (Match::Sight &sight : sights) {
         Match::View view;
         if (!sight.resolve(objects, scene, &view, &error))
@@ -236,11 +231,9 @@ int matchCommand(const QStringList &arguments) {
         sight.fillWhenCovered(scene, view);
         Match::ViewMatch match = Match::compare(scene, view, sight.picture, Match::named(objects));
         match.picture = sight.file;
-        if (parser.isSet("out"))
-            sheets << Match::sheet(match, sight.picture);
         matches << match;
     }
-    if (parser.isSet("out") && !stacked(sheets).save(parser.value("out")))
+    if (parser.isSet("out") && !drawSheet(scene, matches, sights, parser.value("out")))
         return failWith(QString("%1 could not be written.").arg(parser.value("out")));
 
     if (json) {

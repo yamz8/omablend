@@ -280,6 +280,9 @@ QString refText(const QJsonValue &value);
 // more when it is small, as a hair's breadth is what matters on something
 // modelled in metres.
 QString num(double value);
+// How much a camera's entry says it sees: "field of view 50", or of one without
+// perspective "no perspective, height 2".
+QString lensText(const QJsonObject &camera);
 QString gapText(double value);
 QString vecText(const QJsonValue &value);
 QString sizeText(const QJsonValue &value);

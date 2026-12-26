@@ -91,6 +91,7 @@ void place(const Picture &picture, const QVector<Edge> &edges, const QVector<int
 
 struct ViewMatch {
     QString picture, camera;
+    View view;
     QSize size, whole; // Of the picture as it was matched, which all pixels here are of, and as it is.
     Picture::Ground ground = Picture::Full;
     QVector<ObjectMatch> objects;
@@ -131,8 +132,35 @@ QJsonObject toJson(const ViewMatch &match);
 // A line for each object, those that are off first.
 QStringList toText(const ViewMatch &match, bool all);
 
-// The scene's edges over the picture, and below it the places where they are
-// farthest off, larger.
-QImage sheet(const ViewMatch &match, const Picture &picture);
+// The scene drawn from where the picture is seen, to lay beside it: edges say
+// where things end, and this how they are formed between.
+//
+// It is drawn in the picture's own light. What a surface looks like in soft light
+// goes by the way it faces alone, and smoothly, so for each object the few numbers
+// (spherical harmonics of the second order) are found that give its surface, as
+// the scene has it, the colours the picture has in the same places. Then a
+// form that is right looks the same in both, and where one is wrong the shade
+// is, whatever the scene's own lights and colours are.
+struct Forms {
+    QImage scene; // Clear where nothing is.
+    // Grey where both are as light, orange where the scene's is lighter, blue
+    // where it is darker, yellow for what only the scene has there and purple for
+    // what only the picture has. Null for a picture whose light and dark is mostly
+    // something else than form: patterns, sharp shadows.
+    QImage difference;
+    double told = 0; // How much of the picture's light and dark the forms tell, 0 to 1.
+};
+Forms formsOf(const Scene &scene, const View &view, const Picture &picture, const QSize &size);
+
+// The scene's edges over the picture, the picture and the scene's forms side by
+// side, and the places where edges are farthest off, larger. Of one picture the
+// first is as large as the picture is; several are a row each, so small that all
+// can be looked at together.
+struct Compared {
+    const ViewMatch *match = nullptr;
+    const Picture *picture = nullptr;
+};
+QImage sheet(const Scene &scene, const QVector<Compared> &views);
+constexpr int widestSheet = 1800, tallestSheet = 2000; // Of several; larger is shrunk by who looks.
 
 } // namespace Match

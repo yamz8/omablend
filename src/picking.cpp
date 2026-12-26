@@ -238,7 +238,7 @@ bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect);
 // The gizmo's lines on screen, those wholly in front of the camera.
 QVector<QLineF> gizmoOnScreen(const SceneObject &object, const OrbitCamera &camera, float aspect) {
     const QMatrix4x4 transform = gizmoTransform(object, camera);
-    const QVector<QVector3D> lines = gizmoLines(object.kind, object.spotAngle, object.fieldOfView, aspect, object.panel);
+    const QVector<QVector3D> lines = gizmoLines(object.kind, object.spotAngle, object.fieldOfView, aspect, object.panel, object.parallelHeight > 0);
     QVector<QLineF> projected;
     for (qsizetype i = 0; i + 1 < lines.size(); i += 2) {
         bool a = false, b = false;
@@ -279,7 +279,7 @@ int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, c
         if (!gizmoUnder(object, camera, pixel, aspect))
             continue;
         // A bone is inside what it shapes, and drawn in front of it.
-        const float distance = (object.position - camera.position()).length() * (object.isBone() ? 1 - boneLift : 1);
+        const float distance = camera.distanceTo(object.position) * (object.isBone() ? 1 - boneLift : 1);
         if (nearest < 0 || distance < nearest)
             nearest = distance, picked = object.id;
     }
@@ -294,11 +294,10 @@ namespace {
 // The point's own faces meet the ray right at it, so only a hit clearly
 // nearer hides it.
 bool unhidden(const QVector3D &point, const Mesh &mesh, const QMatrix4x4 &transform, const OrbitCamera &camera) {
-    const QVector3D toPoint = point - camera.position();
-    const float distance = toPoint.length();
+    const float distance = camera.distanceTo(point);
     if (distance < 1e-6f)
         return true;
-    const float hit = rayHitsMesh({camera.position(), toPoint / distance}, mesh, transform);
+    const float hit = rayHitsMesh(camera.rayTo(point), mesh, transform);
     return hit < 0 || hit >= distance * (1 - 1e-3f) - 1e-4f;
 }
 

@@ -118,6 +118,7 @@ QString resolveCollection(const Collections &collections, const QString &referen
 //   },
 //   "camera": null | {"index": 5, "name": "Camera", "position": [..], "rotation": [..], "fieldOfView": 50,
 //                     "sees": [{"index":..,"name":..}], "misses": [{..}]},
+//             (without perspective "height" and "width" in scene units in place of the two fields of view)
 //   "lights": [{"index": 6, "name": "Key", "kind": "sun", "strength": 1}],
 //   "animation": {"first": 1, "last": 120, "fps": 24, "animatedObjects": 0},
 //   "reading": the short reading below, as readingJson() has it
@@ -180,7 +181,8 @@ int lookCommand(const QStringList &arguments);
 // ## omablend match <scene> <picture> [--camera ref] [--view picture=camera]... [--out sheet.png] [--json]
 //
 // How the scene lies against a picture of what it should be, object by object
-// (see match.h). Exits 0 also when it lies badly, and writes nothing.
+// (see match.h). Exits 0 also when it lies badly, and writes nothing. The sheet
+// has the scene's edges over each picture, and the scene's forms beside it.
 //
 // With --fit <ops.json | -> it finds the open numbers in a batch of edit's
 // operations that lay the scene on the pictures (see matchfit.h), and saves

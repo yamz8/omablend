@@ -28,7 +28,7 @@ bool near(const QVector3D &a, const QVector3D &b) {
 
 bool samePose(const Pose &a, const Pose &b) {
     for (Channel channel : {Channel::Position, Channel::Rotation, Channel::Scale, Channel::Color, Channel::Metallic, Channel::Roughness,
-                            Channel::Emission, Channel::Strength, Channel::FieldOfView, Channel::Focus, Channel::Blur, Channel::Visible})
+                            Channel::Emission, Channel::Strength, Channel::FieldOfView, Channel::Height, Channel::Focus, Channel::Blur, Channel::Visible})
         if (!near(channelValue(a, channel), channelValue(b, channel)))
             return false;
     return true;
@@ -230,7 +230,7 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
     const Rig &rig = *node.rig;
     pose->along = float(along);
     for (Channel channel : {Channel::Position, Channel::Rotation, Channel::Scale, Channel::Color, Channel::Metallic, Channel::Roughness,
-                            Channel::Emission, Channel::Strength, Channel::FieldOfView, Channel::Focus, Channel::Blur, Channel::Visible}) {
+                            Channel::Emission, Channel::Strength, Channel::FieldOfView, Channel::Height, Channel::Focus, Channel::Blur, Channel::Visible}) {
         if (!rig.drivesChannel(channel))
             continue;
         const QQuaternion parent = parentRest ? turned(parentRest->rotation) : QQuaternion();
@@ -260,6 +260,8 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
             value.setX(std::max(value.x(), 0.0f));
         else if (channel == Channel::FieldOfView)
             value.setX(std::clamp(value.x(), minFieldOfView, maxFieldOfView));
+        else if (channel == Channel::Height)
+            value.setX(std::clamp(value.x(), float(minParallelHeight), float(maxParallelHeight)));
         setChannelValue(pose, channel, value);
     }
 

@@ -87,6 +87,9 @@ struct LookView {
     QVector3D right() const { return rotation.rotatedVector({1, 0, 0}); }
     QVector3D up() const { return rotation.rotatedVector({0, 1, 0}); }
     QVector3D forward() const { return rotation.rotatedVector({0, 0, -1}); }
+    // Whether it is seen from its place, and what is behind that isn't: a side
+    // view shows all there is.
+    bool hasBehind() const { return !orthographic || name == "camera"; }
 };
 
 // The pixels per scene unit every orthographic view in the list shares, the
@@ -105,9 +108,11 @@ bool parseTile(const QString &text, QSize *tile, QString *error);
 // The scene's camera as `render` draws it, at a place and turning (Euler
 // degrees) with its vertical field of view, its picture as large as fits
 // the drawing area at the render's aspect, centred; with a region, that part of
-// its picture instead.
+// its picture instead. One without perspective, which has a height for that, is
+// orthographic, but has things behind it as any camera has.
+LookView cameraView(const SceneObject &camera, double renderAspect, const QSize &picture, const LookBox &scene, const QRectF &region = {0, 0, 1, 1});
 LookView cameraView(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double renderAspect,
-                    const QSize &picture, const LookBox &scene, const QRectF &region = {0, 0, 1, 1});
+                    const QSize &picture, const LookBox &scene, const QRectF &region = {0, 0, 1, 1}, double parallelHeight = 0);
 
 // Where a scene point lands in the tile's drawing area, in pixels; inFront
 // is false for a point behind a perspective eye.

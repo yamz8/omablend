@@ -92,7 +92,7 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
 }
 
 Eye Eye::of(const SceneObject &camera, const QVector<SceneObject> &shown) {
-    return {camera.position, QQuaternion::fromEulerAngles(camera.rotation), camera.fieldOfView, camera.blur,
+    return {camera.position, QQuaternion::fromEulerAngles(camera.rotation), camera.fieldOfView, camera.parallelHeight, camera.blur,
             camera.blur > 0 ? float(focusOf(shown, camera)) : 0, {0, 0, 1, 1}, {}};
 }
 

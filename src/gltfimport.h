@@ -21,8 +21,8 @@
 // several materials is one object with a part for each (see materialparts.h),
 // named after the material, but for the first, which is the object's own. In a
 // file of Omablend's own what was a part is one again. Colours, metallic and roughness come from each
-// material, and its glow with KHR_materials_emissive_strength. Perspective
-// cameras come in too, and KHR_lights_punctual's lights, whose units mean
+// material, and its glow with KHR_materials_emissive_strength. Cameras
+// come in too, and KHR_lights_punctual's lights, whose units mean
 // nothing here: the brightest of a kind gets the strength a new one starts
 // with, and the others theirs in proportion.
 //

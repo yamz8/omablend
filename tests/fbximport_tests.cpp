@@ -739,6 +739,26 @@ private slots:
         QVERIFY(!said);
     }
 
+    // One without perspective: Blender's scale is the picture's longer side, and
+    // others' the side the film is fitted to.
+    void camerasWithoutPerspective() {
+        const auto height = [&](const QByteArray &creator, int wide, int high) {
+            Fbx fbx;
+            fbx.creator = creator;
+            fbx.node(10, "Tile", "Mesh", 0);
+            fbx.square(20, 10);
+            fbx.node(11, "View", "Camera", 0);
+            fbx.attribute(21, "Camera", 11, Fbx::prop("CameraProjectionType", "enum", "1") + Fbx::prop("GateFit", "enum", "2") + number("OrthoZoom", 6)
+                          + Fbx::prop("AspectRatioMode", "enum", "2") + number("AspectWidth", wide) + number("AspectHeight", high));
+            const ObjImport model = import(fbx);
+            return model.ok() ? model.objects.last().parallelHeight : -1;
+        };
+        const float wide = height("Blender (stable FBX IO) - 5.3.1 - 5.13.4", 1920, 1080), tall = height("Blender (stable FBX IO) - 5.3.1 - 5.13.4", 1080, 1920);
+        QVERIFY2(std::abs(tall / wide - 16 / 9.0) < 1e-3, qPrintable(QString("%1 %2").arg(wide).arg(tall)));
+        QVERIFY(wide > 0);
+        QVERIFY(height("Some Tool", 1920, 1080) > 0);
+    }
+
     void lightsAndCameras() {
         Fbx fbx;
         fbx.node(10, "Tile", "Mesh", 0);

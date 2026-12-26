@@ -28,6 +28,10 @@ class OrbitCamera : public QObject {
     // Looking through a scene camera it is wider than the camera's own, so
     // the render's frame fits in the view with a margin.
     Q_PROPERTY(double fieldOfView READ fieldOfView NOTIFY changed)
+    // Looking through a scene camera without perspective: how many scene units
+    // the view shows from top to bottom, as much more than the camera's own as
+    // the margin is. 0 in any view with perspective.
+    Q_PROPERTY(double parallelHeight READ parallelHeight NOTIFY changed)
     // The size of the view in logical pixels, which rays and panning need.
     Q_PROPERTY(double viewWidth READ viewWidth WRITE setViewWidth NOTIFY viewSizeChanged)
     Q_PROPERTY(double viewHeight READ viewHeight WRITE setViewHeight NOTIFY viewSizeChanged)
@@ -57,6 +61,7 @@ public:
     double distance() const { return m_distance; }
     void setDistance(double distance);
     double fieldOfView() const;
+    double parallelHeight() const;
     double viewWidth() const { return m_width; }
     void setViewWidth(double width);
     double viewHeight() const { return m_height; }
@@ -68,6 +73,12 @@ public:
     QVector3D forward() const { return rotation().rotatedVector({0, 0, -1}); }
     QVector3D right() const { return rotation().rotatedVector({1, 0, 0}); }
     QVector3D up() const { return rotation().rotatedVector({0, 1, 0}); }
+
+    // How far off a point is along the line of sight to it, and the ray that
+    // goes along that: from the eye, or without perspective from the plane it
+    // is in, square to it.
+    float distanceTo(const QVector3D &point) const;
+    Ray rayTo(const QVector3D &point) const;
 
     // The ray from the camera through a point of the view, in logical pixels
     // from its top left corner.
@@ -96,8 +107,13 @@ public:
     // width over height. Called again as the camera moves. Anything that
     // moves the view (orbit, pan, zoom, the views, framing) leaves it, and
     // the free view carries on from where the camera was, looking the same
-    // way at a point as far off as the free view's target was.
-    Q_INVOKABLE void lookThrough(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double aspect);
+    // way at a point as far off as the free view's target was. The free view
+    // always has perspective: after a camera without it, it stands as far from
+    // what the free view last looked at as shows as much of it.
+    // parallelHeight is the scene units such a camera shows from top to
+    // bottom, or 0.
+    Q_INVOKABLE void lookThrough(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double aspect,
+                                 double parallelHeight = 0);
     Q_INVOKABLE void leave();
     bool lookingThrough() const { return m_looking; }
     QRectF frameRect() const;
@@ -123,6 +139,11 @@ private:
     QQuaternion m_lookRotation;
     double m_lookFieldOfView = freeFieldOfView;
     double m_lookAspect = 16.0 / 9;
+    double m_lookHeight = 0; // Without perspective.
+    // How much larger the view is than the camera's frame, up and down.
+    double viewOverFrame() const;
+    // Half as high as the view is at that depth, in scene units.
+    double halfHeightAt(double depth) const;
     // The tangent of half the camera's own vertical field of view, and of
     // the view's, which is wider when the frame needs room.
     double lookHalfTangent() const;

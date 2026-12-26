@@ -1,4 +1,5 @@
 #include "backendparts.h"
+#include "depthoffield.h"
 #include "roomlight.h"
 #include "shownscene.h"
 #include "studiokey.h"
@@ -10,6 +11,7 @@
 #include <QMap>
 #include <QSaveFile>
 #include <QThread>
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -30,7 +32,7 @@ QVariantMap Backend::shadowFit() const {
         QVariantMap lamps;
         for (auto it = fit.lamps.cbegin(); it != fit.lamps.cend(); ++it)
             lamps.insert(QString::number(it.key()), it.value());
-        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"sunMargin", fit.sunMargin}, {"lamps", lamps}};
+        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"sunMargin", fit.sunMargin}, {"lamps", lamps}, {"middle", fit.middle}, {"radius", fit.radius}};
         m_shadowFitValid = true;
     }
     return m_shadowFit;
@@ -111,7 +113,7 @@ void Backend::lookFrom(int cameraId) {
 
 // One setting applied to every listed object it means something to, as one
 // step. edit() changes the object and says whether it did.
-void Backend::editObjects(const QList<int> &ids, double value, ObjectEdit edit) {
+void Backend::editObjects(const QList<int> &ids, double value, const ObjectEdit &edit) {
     if (!std::isfinite(value))
         return;
     if (m_pendingDrag)
@@ -205,6 +207,33 @@ void Backend::setFieldOfView(const QList<int> &ids, double degrees) {
         if (!object.isCamera() || shown.fieldOfView == clamped)
             return false;
         return keyOrRest(&object, Channel::FieldOfView, frame, {clamped, 0, 0}, [&] { object.fieldOfView = clamped; });
+    });
+}
+
+void Backend::setParallelHeight(const QList<int> &ids, double height) {
+    editObjects(ids, height, [](SceneObject &object, const SceneObject &shown, double value, int frame) {
+        const float wanted = parallelHeightFrom(value);
+        if (!object.isCamera() || shown.parallelHeight == wanted)
+            return false;
+        if (wanted > 0)
+            return keyOrRest(&object, Channel::Height, frame, {wanted, 0, 0}, [&] { object.parallelHeight = wanted; });
+        // Under keys it would have one still.
+        object.tracks.removeIf([](const Track &track) { return track.channel == Channel::Height; });
+        object.parallelHeight = 0;
+        return true;
+    });
+}
+
+void Backend::setParallel(const QList<int> &ids, bool parallel) {
+    if (!parallel)
+        return setParallelHeight(ids, 0);
+    // Each has a height of its own, all in one step.
+    const QVector<SceneObject> shown = objects();
+    editObjects(ids, 0, [&](SceneObject &object, const SceneObject &now, double, int) {
+        if (!object.isCamera() || now.parallelHeight > 0)
+            return false;
+        object.parallelHeight = parallelHeightFrom(2 * autoFocus(shown, now) * std::tan(qDegreesToRadians(double(now.fieldOfView)) / 2));
+        return true;
     });
 }
 

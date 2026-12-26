@@ -26,7 +26,8 @@ View View::through(const PathTrace::Eye &eye, const QSize &size) {
     view.right = from(eye.rotation.rotatedVector({1, 0, 0}));
     view.up = from(eye.rotation.rotatedVector({0, 1, 0}));
     view.ahead = from(eye.rotation.rotatedVector({0, 0, -1}));
-    view.halfHeight = std::tan(double(eye.fieldOfView) * M_PI / 360);
+    view.parallel = eye.parallelHeight > 0;
+    view.halfHeight = view.parallel ? double(eye.parallelHeight) / 2 : std::tan(double(eye.fieldOfView) * M_PI / 360);
     return view;
 }
 
