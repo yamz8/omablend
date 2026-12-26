@@ -148,7 +148,7 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     fitted->ops = open.with(fitter.ownOf(best));
     const std::vector<double> off = fitter.pins(best);
     for (qsizetype i = 0; i < open.pins().size(); ++i)
-        fitted->pins << FittedPin{open.pins()[i].text, std::hypot(off[size_t(2 * i)], off[size_t(2 * i + 1)])};
+        fitted->pins << FittedPin{open.pins()[i].text, std::hypot(off[size_t(2 * i)], off[size_t(2 * i + 1)]) / fitter.pinnedIn(i).smaller};
     // What lies on edges, but far from every place where somebody saw its
     // corners, may well lie on another thing's.
     for (ViewMatch &match : fitted->after)
@@ -156,7 +156,7 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
             int pinnedAt = 0, near = 0;
             for (qsizetype i = 0; i < open.pins().size(); ++i)
                 if (open.pins()[i].who == object.name)
-                    ++pinnedAt, near += fitted->pins[i].off < sights[0].picture.size().width() / 40.0;
+                    ++pinnedAt, near += fitted->pins[i].off < fitter.pinnedIn(i).whole.width() / 40.0;
             if (object.verdict == ObjectMatch::Fits && pinnedAt >= 2 && near == 0)
                 object.verdict = ObjectMatch::Doubtful;
         }

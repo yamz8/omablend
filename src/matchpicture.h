@@ -45,7 +45,12 @@ private:
 };
 
 struct Picture {
+    // As it is matched: one larger than mostMatched is made smaller, as its
+    // edges are soft over many pixels, which tells no more and takes a lot of
+    // memory. Pins are in pixels of the file, `whole` in size.
     QImage image;
+    QSize whole;
+    double smaller = 1; // Pixels of `image` to one of the file.
     std::unique_ptr<Relief> colours;
     // Only for a picture that shows what is nothing: by being clear there, or
     // one plain colour all round. Then what its things cover, 0 to 1.
@@ -64,6 +69,6 @@ struct Picture {
     void fill();
 };
 
-constexpr int leastPicture = 64, mostPicture = 8192;
+constexpr int leastPicture = 64, mostPicture = 8192, mostMatched = 2560;
 
 } // namespace Match

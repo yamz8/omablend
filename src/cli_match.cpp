@@ -251,8 +251,7 @@ int matchCommand(const QStringList &arguments) {
         return 0;
     }
     for (const Match::ViewMatch &match : std::as_const(matches)) {
-        print(stdout, QString("%1 from %2, %3 × %4").arg(match.picture, match.camera).arg(sights[size_t(&match - matches.constData())].picture.size().width())
-                          .arg(sights[size_t(&match - matches.constData())].picture.size().height()));
+        print(stdout, QString("%1 from %2, %3 × %4").arg(match.picture, match.camera).arg(match.whole.width()).arg(match.whole.height()));
         for (const QString &line : Match::toText(match, parser.isSet("all")))
             print(stdout, line);
     }

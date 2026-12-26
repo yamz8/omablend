@@ -379,6 +379,7 @@ ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, 
     ViewMatch match;
     match.camera = view.name;
     match.ground = picture.ground;
+    match.size = picture.size(), match.whole = picture.whole;
     const Scene::Seen seen = scene.look(view, 0, view.size.width() > 2600 ? 2 : 1, 240);
     match.edges = seen.edges;
     match.pulls.resize(size_t(seen.edges.size()));
@@ -572,7 +573,7 @@ QJsonObject toJson(const ViewMatch &match) {
         }
         objects << json;
     }
-    QJsonObject json{{"picture", match.picture}, {"camera", match.camera}, {"objects", objects}, {"all", one(match.all)},
+    QJsonObject json{{"picture", match.picture}, {"size", QJsonArray{match.whole.width(), match.whole.height()}}, {"matchedAt", QJsonArray{match.size.width(), match.size.height()}}, {"camera", match.camera}, {"objects", objects}, {"all", one(match.all)},
                      {"background", match.ground == Picture::Clear ? "clear" : match.ground == Picture::Plain ? "plain" : "none"}};
     if (match.shared >= 0)
         json.insert("cover", QJsonObject{{"shared", tidy(match.shared, 4)}, {"onlyPicture", tidy(match.onlyPicture, 4)}, {"onlyScene", tidy(match.onlyScene, 4)},
@@ -582,6 +583,8 @@ QJsonObject toJson(const ViewMatch &match) {
 
 QStringList toText(const ViewMatch &match, bool all) {
     QStringList lines;
+    if (match.size != match.whole)
+        lines << QString("  matched at %1 × %2, which the pixels here are of").arg(match.size.width()).arg(match.size.height());
     const auto percent = [](double share) { return QString::number(share * 100, 'f', share > 0.995 || share < 0.005 ? 1 : 0) + "%"; };
     QVector<const ObjectMatch *> sorted;
     for (const ObjectMatch &object : match.objects)

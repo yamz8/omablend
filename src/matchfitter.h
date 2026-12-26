@@ -84,6 +84,8 @@ public:
 
     const QVector<OpenNumber> &numbers() const { return m_numbers; }
     qsizetype own() const { return m_open.numbers().size(); }
+    // The picture a pin is in.
+    const Picture &pinnedIn(qsizetype pin) const { return m_sights[size_t(m_pinned[pin])].picture; }
     QVector<double> ownOf(const Values &values) const { return {values.cbegin(), values.cbegin() + own()}; }
     const QVector<Named> &named() const { return m_named; }
 

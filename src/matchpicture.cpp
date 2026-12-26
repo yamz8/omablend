@@ -261,7 +261,10 @@ bool Picture::take(const QImage &picture, QString *error) {
         *error = QString("is %1 × %2; a picture to match is %3 to %4 pixels a side.").arg(picture.width()).arg(picture.height()).arg(leastPicture).arg(mostPicture);
         return false;
     }
-    image = picture.convertToFormat(QImage::Format_RGBA8888);
+    whole = picture.size();
+    const bool large = std::max(whole.width(), whole.height()) > mostMatched;
+    image = (large ? picture.scaled(mostMatched, mostMatched, Qt::KeepAspectRatio, Qt::SmoothTransformation) : picture).convertToFormat(QImage::Format_RGBA8888);
+    smaller = double(image.width()) / whole.width();
     ground = Full;
     outline.reset();
     const int wide = image.width(), high = image.height();

@@ -281,8 +281,17 @@ private slots:
     }
 
     // Named by where it is in the picture, a camera from quite elsewhere is
-    // found, though the places are some pixels wrong.
+    // found, though the places are some pixels wrong. So it is by a picture too
+    // large to be matched as it is, whose pins are in its own pixels.
+    void pinsSayWhereToBegin_data() {
+        QTest::addColumn<int>("larger");
+        QTest::newRow("as it is") << 1;
+        QTest::newRow("a phone's") << 3 * Match::mostMatched / 2 / m_photo.width();
+    }
     void pinsSayWhereToBegin() {
+        QFETCH(int, larger);
+        const QImage photo = larger == 1 ? m_photo : m_photo.scaled(m_photo.size() * larger, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QCOMPARE(std::max(photo.width(), photo.height()) > Match::mostMatched, larger > 1);
         Backend scene;
         scene.startFrom(m_table);
         QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [-1.2, 2.4, 3.4], 'rotation': [-32, -20, 0], 'fov': 52}]"));
@@ -292,13 +301,13 @@ private slots:
         for (const SceneObject &object : real)
             if (object.isCamera())
                 camera = object;
-        const Match::View view = Match::View::through(PathTrace::Eye::of(camera, real), m_photo.size());
+        const Match::View view = Match::View::through(PathTrace::Eye::of(camera, real), photo.size());
         QByteArray ops = "[{'op': 'set', 'object': 'Camera', 'position': {'fit': 3}, 'rotation': {'fit': [30, 60, 0]}, 'fov': {'fit': 20}}";
         const auto pin = [&](const char *name, const QVector3D &middle, const QVector3D &size, const QVector3D &corner, int wrong) {
             const QVector3D point = middle + size * corner / 2;
             double x = 0, y = 0;
             QVERIFY(view.project({point.x(), point.y(), point.z()}, &x, &y));
-            ops += QString(",{'op': 'pin', 'object': '%1', 'point': [%2, %3, %4], 'at': [%5, %6]}").arg(name).arg(corner.x()).arg(corner.y()).arg(corner.z()).arg(int(x) + wrong).arg(int(y) - wrong).toUtf8();
+            ops += QString(",{'op': 'pin', 'object': '%1', 'point': [%2, %3, %4], 'at': [%5, %6]}").arg(name).arg(corner.x()).arg(corner.y()).arg(corner.z()).arg(int(x) + wrong * larger).arg(int(y) - wrong * larger).toUtf8();
         };
         const QVector3D rug(0, 0.005f, 0.1f), rugSize(2.4f, 0.01f, 1.6f);
         pin("Rug", rug, rugSize, {-1, 1, 1}, 4);
@@ -306,15 +315,16 @@ private slots:
         pin("Rug", rug, rugSize, {-1, 1, -1}, 3);
         pin("Shelf", {0.2f, 1.05f, -1.4f}, {1.3f, 0.06f, 0.3f}, {1, 1, 1}, -3);
         pin("Shelf", {0.2f, 1.05f, -1.4f}, {1.3f, 0.06f, 0.3f}, {-1, 1, 1}, 5);
-        const Outcome outcome = fitted(scene, ops + "]", m_photo);
+        const Outcome outcome = fitted(scene, ops + "]", photo);
         QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
         NEAR(outcome, "Camera.position.x", 0.9, 0.012);
         NEAR(outcome, "Camera.position.y", 1.5, 0.012);
         NEAR(outcome, "Camera.position.z", 3.0, 0.03);
         NEAR(outcome, "Camera.fov", 40, 0.4);
+        QCOMPARE(outcome.fitted.after.first().whole, photo.size());
         QCOMPARE(outcome.fitted.pins.size(), 5);
         for (const Match::FittedPin &one : outcome.fitted.pins)
-            QVERIFY2(one.off > 1 && one.off < 12, outcome.text().constData());
+            QVERIFY2(one.off > larger && one.off < 12 * larger, outcome.text().constData());
     }
 
     // What can't be told is said not to be, and what is let go no farther is too.

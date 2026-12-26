@@ -25,6 +25,8 @@ photo.png from Camera, 1280 × 960
   with a red line to where the picture has it, pink found nothing; shadows are
   dotted. Below are the worst places, larger. If all is off the same way, the
   camera is. The large part is the picture as it is, up to 1600 pixels wide.
+- A picture over 2560 pixels a side, as a phone's, is matched at that size. It
+  says so, and the pixels it tells are then of that.
 - The scene needs a camera about where the picture was taken from (`--camera`
   names another than the active one). The picture's shape is the view's shape.
 

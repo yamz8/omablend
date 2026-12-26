@@ -172,8 +172,8 @@ std::vector<double> Fitter::pins(const Values &values) {
         V3 point;
         if (!good || !eyeAt(objects, values, v, &view) || !pinnedPoint(objects, pin, &point) || !view.project(point, &x, &y))
             x = y = NAN;
-        off.push_back(std::isnan(x) ? nowhere : std::clamp(x - pin.x, -nowhere, nowhere));
-        off.push_back(std::isnan(y) ? nowhere : std::clamp(y - pin.y, -nowhere, nowhere));
+        off.push_back(std::isnan(x) ? nowhere : std::clamp(x - pin.x * m_sights[v].picture.smaller, -nowhere, nowhere));
+        off.push_back(std::isnan(y) ? nowhere : std::clamp(y - pin.y * m_sights[v].picture.smaller, -nowhere, nowhere));
     }
     return off;
 }

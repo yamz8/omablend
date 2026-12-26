@@ -370,7 +370,7 @@ private:
         std::vector<Seen> places;
         for (qsizetype i = 0; i < m_fitter.m_pinned.size(); ++i)
             if (V3 point; size_t(m_fitter.m_pinned[i]) == m_view && Fitter::pinnedPoint(objects, m_fitter.m_open.pins()[i], &point))
-                places.push_back({point, m_fitter.m_open.pins()[i].x, m_fitter.m_open.pins()[i].y});
+                places.push_back({point, m_fitter.m_open.pins()[i].x * m_picture.smaller, m_fitter.m_open.pins()[i].y * m_picture.smaller});
         const size_t n = m_own.size();
         const double rough = m_size.width() / 50.0;
         std::vector<Found> guessed(240);

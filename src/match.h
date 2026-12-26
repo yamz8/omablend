@@ -91,6 +91,7 @@ void place(const Picture &picture, const QVector<Edge> &edges, const QVector<int
 
 struct ViewMatch {
     QString picture, camera;
+    QSize size, whole; // Of the picture as it was matched, which all pixels here are of, and as it is.
     Picture::Ground ground = Picture::Full;
     QVector<ObjectMatch> objects;
     ObjectMatch all; // Every edge together: what moving the camera would mend.
