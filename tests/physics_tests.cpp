@@ -170,6 +170,67 @@ std::vector<Vec> surfaceOfBox(const Vec &half) {
                 corners.push_back(shape.centre + shape.points[size_t(v)] - shape.centre);
     return corners;
 }
+
+Cloth moved(Cloth cloth, const Vec &by) {
+    for (Vec &p : cloth.points)
+        p += by;
+    return cloth;
+}
+// Tipped about x by so many degrees, about its middle.
+Cloth tipped(Cloth cloth, double degrees) {
+    const Vec middle = cloth.points[cloth.points.size() / 2];
+    const double s = std::sin(degrees * M_PI / 180), c = std::cos(degrees * M_PI / 180);
+    for (Vec &p : cloth.points) {
+        const Vec d = p - middle;
+        p = middle + Vec{d.x, d.y * c - d.z * s, d.y * s + d.z * c};
+    }
+    return cloth;
+}
+struct Together {
+    std::vector<Flowed> done;
+    std::vector<Met> met;
+    std::vector<std::vector<Vec>> points; // At the end.
+};
+// Cloths over surfaces that stand still. What is pinned is held where it is, or has gone so far by a frame.
+Together flowTogether(const std::vector<Cloth> &cloths, const std::vector<std::vector<Vec>> &surfaces, int frames, const std::function<Vec(size_t, int)> &gone = {}) {
+    Together all;
+    all.points.resize(cloths.size());
+    std::vector<Flow> flows(cloths.size());
+    std::vector<Falling> falling;
+    for (size_t i = 0; i < cloths.size(); ++i) {
+        flows[i].frames = frames;
+        flows[i].at = [&, i](int frame, std::vector<std::vector<Vec>> *next, std::vector<Vec> *pinned) {
+            *next = surfaces;
+            for (int p : cloths[i].pinned)
+                pinned->push_back(cloths[i].points[size_t(p)] + (gone ? gone(i, frame) : Vec{}));
+        };
+        flows[i].done = [&, i](int, const std::vector<Vec> &points) {
+            all.points[i] = points;
+            return true;
+        };
+        falling.push_back({&cloths[i], &surfaces, &flows[i]});
+    }
+    all.done = flow(falling, {0, -9.81, 0}, &all.met);
+    return all;
+}
+bool same(const std::vector<Vec> &a, const std::vector<Vec> &b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Vec &p, const Vec &q) { return p.x == q.x && p.y == q.y && p.z == q.z; });
+}
+std::pair<double, double> heights(const std::vector<Vec> &points) {
+    double low = 1e9, high = -1e9;
+    for (const Vec &p : points)
+        low = std::min(low, p.y), high = std::max(high, p.y);
+    return {low, high};
+}
+// Two that begin in each other, over a ball: all that is looked for in threads, and one number of it.
+double tangle() {
+    const Together all = flowTogether({sheet(20, 1.2, 0.6), tipped(moved(sheet(16, 0.7, 0.65), {0.2, 0, 0.1}), 30)}, {fineBall({}, 0.4, 24)}, 14);
+    double sum = 0;
+    for (const auto &points : all.points)
+        for (const Vec &p : points)
+            sum = 1.01 * sum + p.x + 2 * p.y + 3 * p.z;
+    return sum;
+}
 } // namespace
 
 class PhysicsTests : public QObject {
@@ -288,7 +349,12 @@ private slots:
         QProcess other;
         other.start(QCoreApplication::applicationFilePath(), {"--on-one-processor"});
         QVERIFY(other.waitForFinished(120000));
-        QCOMPARE(other.readAllStandardOutput().toDouble(), here);
+        const QList<QByteArray> said = other.readAllStandardOutput().split(' ');
+        QCOMPARE(said.size(), 2);
+        QCOMPARE(said[0].toDouble(), here);
+        const double tangled = tangle();
+        QCOMPARE(tangle(), tangled);
+        QCOMPARE(said[1].toDouble(), tangled);
     }
 
     void clothEndsClearOfABall() {
@@ -798,6 +864,234 @@ private slots:
         QCOMPARE(done.lostAt, last + 1);
     }
 
+    // Where cloths don't meet, each is as it would be by itself, to the last bit; and one that never
+    // gets tangled is as it was before cloths could meet.
+    void clothThatMeetsNothingIsAsEver() {
+        const std::vector<std::vector<Vec>> ball{fineBall({}, 0.4, 24)};
+        const Cloth one = sheet(16, 1, 0.45), other = moved(sheet(12, 0.6, 0.45), {0, 1.5, 0});
+        const Together alone = flowTogether({one}, ball, 12), above = flowTogether({other}, ball, 12), both = flowTogether({one, other}, ball, 12);
+        QVERIFY(same(alone.points[0], both.points[0]));
+        QVERIFY(same(above.points[0], both.points[1]));
+        QCOMPARE(both.met.size(), size_t(1));
+        QCOMPARE(both.met[0].crossedFrom, -1);
+        // Taken with the solver of before.
+        const std::vector<std::pair<int, Vec>> before{{0, {-0.323996440931, -0.0551250839529, -0.333858711485}}, {40, {-0.32750234959, 0.235938837303, -0.0886638289535}},
+            {200, {0.160159005856, 0.254839781871, 0.280259722632}}, {288, {0.333007801916, -0.0625338346364, 0.313648295059}}};
+        for (const auto &[i, p] : before)
+            QVERIFY2(length(alone.points[0][size_t(i)] - p) < 1e-7, qPrintable(QString("%1: %2 %3 %4").arg(i).arg(alone.points[0][size_t(i)].x, 0, 'g', 12).arg(alone.points[0][size_t(i)].y, 0, 'g', 12).arg(alone.points[0][size_t(i)].z, 0, 'g', 12)));
+    }
+
+    // Five sheets lie on a table as far from each other as they are thick, and don't stir or creep.
+    void manyLayersLieStill() {
+        std::vector<Cloth> cloths;
+        for (int i = 0; i < 5; ++i) {
+            cloths.push_back(moved(sheet(12, 0.6, 0.13 + 0.03 * i), {0.01 * i, 0, 0.007 * i}));
+            cloths.back().thickness = 0.01;
+        }
+        const Together all = flowTogether(cloths, {surfaceOfBox({0.5, 0.1, 0.5})}, 48);
+        for (size_t i = 0; i < 5; ++i) {
+            const auto [low, high] = heights(all.points[i]);
+            const double wanted = 0.105 + 0.01 * double(i);
+            QVERIFY2(std::abs(low - wanted) < 1e-3 && std::abs(high - wanted) < 1e-3, qPrintable(QString("%1: %2 to %3").arg(i).arg(low).arg(high)));
+            QVERIFY2(all.done[i].fastest < 0.02, qPrintable(QString("%1 goes %2").arg(i).arg(all.done[i].fastest)));
+            QVERIFY(length(all.points[i][84] - cloths[i].points[84] - Vec{0, all.points[i][84].y - cloths[i].points[84].y, 0}) < 1e-3);
+        }
+        for (const Met &one : all.met)
+            QCOMPARE(one.crossed, 0);
+    }
+
+    // The second falls on the first where that lies in folds, and neither goes through the other at any frame.
+    void clothFallsOnClothOverABall() {
+        std::vector<Vec> floor = surfaceOfBox({2, 0.1, 2});
+        for (Vec &p : floor)
+            p.y -= 0.55;
+        const Together fell = flowTogether({sheet(20, 1.4, 0.45), moved(sheet(20, 1.4, 0.7), {0.07, 0, 0.03})}, {fineBall({}, 0.4, 24), floor}, 36);
+        QCOMPARE(fell.met[0].crossed, 0);
+        for (const Flowed &one : fell.done)
+            QVERIFY2(one.crossed == 0 && one.through == 0 && one.stretched < 0.1, qPrintable(QString("%1 %2 %3").arg(one.crossed).arg(one.through).arg(one.stretched)));
+        QVERIFY(heights(fell.points[1]).second > 0.405);
+    }
+
+    void clothsFromTheVerySamePlaceComeApart() {
+        const Together all = flowTogether({sheet(16, 0.8, 0.15), sheet(16, 0.8, 0.15)}, {surfaceOfBox({0.3, 0.1, 0.3})}, 36);
+        QCOMPARE(all.met[0].crossedAtEnd, 0);
+        // The later one is on top of the earlier.
+        QVERIFY(all.points[1][144].y > all.points[0][144].y + 0.008);
+        for (const Flowed &one : all.done)
+            QVERIFY2(!one.lost && one.fastest < 0.5, qPrintable(QString::number(one.fastest)));
+    }
+
+    void tangledClothComesOut() {
+        // Two sheets through each other in the air.
+        const std::vector<Vec> table = surfaceOfBox({0.3, 0.1, 0.3});
+        const Together two = flowTogether({sheet(20, 1, 0.55), tipped(moved(sheet(14, 0.5, 0.6), {0.15, 0, 0.05}), 30)}, {table}, 36);
+        QCOMPARE(two.met[0].crossedFrom, 0);
+        QCOMPARE(two.met[0].crossedAtEnd, 0);
+        // One whose end comes back over it and goes down through it.
+        Cloth roll = sheet(24, 1, 0.6);
+        for (Vec &p : roll.points)
+            if (const double along = p.x; along > 0.25)
+                p = {0.4 - 0.8 * along, 0.85 - 0.6 * along, p.z};
+            else if (along > 0.15)
+                p = {0.15 + 0.5 * (along - 0.15), 0.6 + along - 0.15, p.z};
+        const Together own = flowTogether({roll}, {table}, 48);
+        QVERIFY(own.done[0].crossedFrom >= 0);
+        QCOMPARE(own.done[0].crossedAtEnd, 0);
+        // And one that begins in a ball.
+        const std::vector<Vec> ball = fineBall({}, 0.4, 24);
+        const Together in = flowTogether({sheet(12, 0.3, 0.05)}, {ball}, 36);
+        for (const Vec &p : in.points[0])
+            QVERIFY2(length(p) > 0.39, qPrintable(QString::number(length(p))));
+        QVERIFY(!in.done[0].lost);
+    }
+
+    // Two curtains hung through each other can't come out: they hang still, and it is told.
+    void whatIsHeldInATangleDoesNotShake() {
+        Cloth one = tipped(sheet(16, 0.8, 1), 90), other = one;
+        for (Vec &p : other.points)
+            p = {p.z + 0.02, p.y + 0.05, p.x + 0.03};
+        for (int i = 0; i < int(one.points.size()); ++i)
+            if (one.points[size_t(i)].y > 1.39)
+                one.pinned.push_back(i), other.pinned.push_back(i);
+        QCOMPARE(one.pinned.size(), size_t(17));
+        const Together all = flowTogether({one, other}, {}, 60);
+        QVERIFY(all.met[0].crossedAtEnd > 0);
+        for (const Flowed &done : all.done)
+            QVERIFY2(!done.lost && done.fastest < 0.02 && done.stretched < 0.1, qPrintable(QString("%1 %2").arg(done.fastest).arg(done.stretched)));
+    }
+
+    void whatIsPushedHardStaysWhole() {
+        const auto held = [](Cloth cloth) {
+            for (int i = 0; i < int(cloth.points.size()); ++i)
+                cloth.pinned.push_back(i);
+            return cloth;
+        };
+        const auto hung = [](int across) {
+            Cloth cloth = tipped(sheet(across, 0.8, 0.4), 90);
+            for (int i = 0; i < int(cloth.points.size()); ++i)
+                if (cloth.points[size_t(i)].y > 0.79)
+                    cloth.pinned.push_back(i);
+            return cloth;
+        };
+        // A stiff board swung at a curtain at five metres a second doesn't go through it.
+        const Together swung = flowTogether({hung(16), held(tipped(moved(sheet(8, 0.3, 0.35), {0.05, 0, -0.2}), 46))}, {}, 16,
+                                            [](size_t i, int frame) { return Vec{0, 0, i ? std::min(0.2 * frame, 0.4) : 0}; });
+        QCOMPARE(swung.met[0].crossed, 0);
+        // One pressed down on a cloth over a ball folds it, and pushes it neither through itself nor away.
+        const Together pressed = flowTogether({sheet(24, 1, 0.45), held(sheet(8, 0.2, 0.6))}, {fineBall({0, 0.2, 0}, 0.15, 24), surfaceOfBox({2, 0.001, 2})}, 20,
+                                              [](size_t i, int frame) { return Vec{0, i ? -0.02 * std::min(frame, 16) : 0, 0}; });
+        QCOMPARE(pressed.met[0].crossedAtEnd, 0);
+        QCOMPARE(pressed.done[0].crossedAtEnd, 0);
+        // One that pushes close beneath the pins doesn't tear at the threads there.
+        const Together beside = flowTogether({hung(16), held(tipped(moved(sheet(6, 0.3, 0.79), {0, 0, -0.1}), 90))}, {}, 36,
+                                             [](size_t i, int frame) { return Vec{0, 0, i ? 0.02 * std::min(frame, 6) : 0}; });
+        QVERIFY2(beside.done[0].stretched < 0.6, qPrintable(QString::number(beside.done[0].stretched)));
+    }
+
+    void oddClothsMeetToo() {
+        const std::vector<Vec> table = surfaceOfBox({0.5, 0.1, 0.5});
+        // A stamp on a sheet twenty times as large.
+        Cloth stamp = moved(sheet(8, 0.05, 0.16), {0.11, 0, 0.07});
+        stamp.thickness = 0.001;
+        const Together sizes = flowTogether({sheet(16, 1, 0.12), stamp}, {table}, 30);
+        QCOMPARE(sizes.met[0].crossed, 0);
+        const auto [low, high] = heights(sizes.points[1]);
+        QVERIFY2(low > 0.108 && high < 0.125, qPrintable(QString("%1 to %2").arg(low).arg(high)));
+        // One held at every point: it stays, and carries the other.
+        Cloth held = sheet(12, 0.8, 0.3);
+        for (int i = 0; i < int(held.points.size()); ++i)
+            held.pinned.push_back(i);
+        const Together carried = flowTogether({held, moved(sheet(12, 0.5, 0.35), {0.02, 0, 0.01})}, {table}, 30);
+        QVERIFY(same(carried.points[0], held.points));
+        QVERIFY(heights(carried.points[1]).first > 0.305);
+        // One with no area, and one that is only a line.
+        Cloth spot = sheet(6, 0.5, 0.2), line = spot;
+        for (Vec &p : spot.points)
+            p = {0, 0.2, 0};
+        for (Vec &p : line.points)
+            p.z = 0;
+        for (const Cloth &none : {spot, line}) {
+            const Together odd = flowTogether({sheet(12, 0.8, 0.15), none, none}, {table}, 12);
+            QVERIFY(!odd.done[0].lost && !odd.done[1].lost);
+            for (const auto &points : odd.points)
+                for (const Vec &p : points)
+                    QVERIFY(std::isfinite(p.x + p.y + p.z) && length(p) < 2);
+        }
+    }
+
+    void clothsDrapedTogetherLieOnEachOther() {
+        const auto draped = [](const char *order) {
+            Backend backend;
+            apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.45, 0], 'scale': [0.8, 0.1, 0.8]},
+                {'op': 'add', 'kind': 'plane', 'name': 'Tablecloth', 'position': [0, 0.52, 0], 'scale': [1.2, 1, 1.2]},
+                {'op': 'add', 'kind': 'plane', 'name': 'Napkin', 'position': [0.1, 0.56, 0.05], 'scale': [0.3, 1, 0.3]}])");
+            const QJsonArray results = apply(backend, QString("[{'op': 'drape', 'objects': %1, 'detail': 20, 'made': {'Napkin': 'silk', 'all': 'wool'}}]").arg(order));
+            return std::make_pair(results.last().toObject(), std::make_pair(pointsAt(backend, "Tablecloth", 1), pointsAt(backend, "Napkin", 1)));
+        };
+        const auto [said, points] = draped("['Tablecloth', 'Napkin']");
+        const QJsonArray all = said.value("draped").toArray();
+        QCOMPARE(all.size(), 2);
+        for (const QJsonValue &one : all)
+            QVERIFY2(one.toObject().value("atRest").toBool() && !one.toObject().contains("throughCloth"), QJsonDocument(all).toJson().constData());
+        // Each point of the napkin lies over what is under it there, and close to it.
+        QVERIFY(points.second.size() > 100);
+        for (const QVector3D &over : points.second) {
+            QVector3D under = points.first.first();
+            for (const QVector3D &p : points.first)
+                if (p.y() > 0.49f && std::hypot(p.x() - over.x(), p.z() - over.z()) < std::hypot(under.x() - over.x(), under.z() - over.z()))
+                    under = p;
+            QVERIFY2(over.y() > under.y() && over.y() < under.y() + 0.03f, qPrintable(QString("%1 on %2").arg(over.y()).arg(under.y())));
+        }
+        // The order they are named in is nothing to the result.
+        const auto turned = draped("['Napkin', 'Tablecloth']");
+        QCOMPARE(turned.second.first, points.first);
+        QCOMPARE(turned.second.second, points.second);
+    }
+
+    void clothsOfOneOperationPushEachOther() {
+        Backend backend;
+        // The skirt hangs from the cape's object as its child, and each is pinned by its own points.
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Outer', 'position': [0, 1, 0], 'rotation': [90, 0, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Inner', 'position': [0, 1, -0.05], 'rotation': [90, 0, 0]},
+            {'op': 'parent', 'object': 'Inner', 'parent': 'Outer'},
+            {'op': 'key', 'object': 'Outer', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 1, 0]}, {'frame': 24, 'value': [0, 1, 0.3]}]},
+            {'op': 'scene', 'first': 1, 'last': 30}])");
+        QString error;
+        const QJsonArray results = apply(backend, R"([{'op': 'cloth', 'objects': ['Outer', 'Inner'], 'detail': 12, 'wind': [0, 0, 5],
+            'pins': {'Outer': [[[-0.5, 1.5, 0], [0.5, 1.5, 0]]], 'Inner': [[[-0.5, 1.5, -0.05], [0.5, 1.5, -0.05]]]}, 'pinnedTo': {'Inner': 'Outer'}, 'made': {'Inner': 'silk'}}])", &error);
+        QVERIFY2(!results.isEmpty(), qPrintable(error));
+        const QJsonArray all = results.last().toObject().value("cloth").toArray();
+        QCOMPARE(all.size(), 2);
+        for (const QJsonValue &one : all) {
+            QVERIFY(one.toObject().value("pinned").toInt() > 3);
+            QVERIFY2(!one.toObject().contains("throughCloth"), QJsonDocument(all).toJson().constData());
+        }
+        // The light one behind is blown against the heavier, and stays behind it.
+        const QVector<QVector3D> outer = pointsAt(backend, "Outer", 30), inner = pointsAt(backend, "Inner", 30);
+        QCOMPARE(outer.size(), inner.size());
+        for (int i = 0; i < outer.size(); ++i)
+            QVERIFY2(inner[i].z() < outer[i].z() + 0.02f, qPrintable(QString("%1: %2 before %3").arg(i).arg(inner[i].z()).arg(outer[i].z())));
+    }
+
+    // What begins in each other is told of: since when, where it was worst, and whether it came out.
+    void tangledClothIsToldOf() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Low', 'position': [0, 1, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Aslant', 'position': [0.2, 1.05, 0.1], 'rotation': [30, 0, 0], 'scale': [0.5, 1, 0.5]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0], 'scale': [0.6, 0.2, 0.6]},
+            {'op': 'scene', 'first': 1, 'last': 40}])");
+        const QJsonArray results = apply(backend, "[{'op': 'cloth', 'objects': ['Aslant', 'Low'], 'detail': 16}]");
+        const QJsonObject said = results.last().toObject();
+        for (const QJsonValue &one : said.value("cloth").toArray()) {
+            const QJsonObject through = one.toObject().value("throughCloth").toArray().first().toObject();
+            QCOMPARE(through.value("object").toString(), one.toObject().value("object").toString() == "Low" ? "Aslant" : "Low");
+            QVERIFY(through.value("threads").toInt() > 0);
+            QCOMPARE(through.value("from").toInt(), 1);
+            QCOMPARE(through.value("atEnd").toInt(), 0);
+        }
+        QVERIFY2(QJsonDocument(said.value("said").toArray()).toJson().contains("has come out by the end"), QJsonDocument(said).toJson().constData());
+    }
+
     void clothSaysWhatIsWrong() {
         Backend backend;
         apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Sheet'}, {'op': 'add', 'kind': 'sun', 'name': 'Sun'}]");
@@ -811,6 +1105,13 @@ private slots:
         QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'from': 1, 'to': 4000}]").contains("frames are more"));
         QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pinnedTo': 'Sun'}]").contains("with pins"));
         QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': [[[5, 5, 5], [6, 5, 5]]]}]").contains("no point of"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'made': {'Sheet': 'silc'}}]").contains("Sheet: \"silc\" is none of"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': {'Sheet': 'top'}}]").contains("Sheet: a list of points"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': {'Sun': [1]}}]").contains("none of the cloths"));
+        QVERIFY(why("[{'op': 'add', 'kind': 'plane', 'name': 'Other'}, {'op': 'cloth', 'objects': ['Sheet', 'Other'], 'detail': 200, 'to': 200}]").contains("too much to work out"));
+        // So thick that each point touches half of the other cloth: that ends, and says where.
+        const QString thick = why("[{'op': 'add', 'kind': 'plane', 'name': 'Upper', 'position': [0, 3, 0]}, {'op': 'add', 'kind': 'plane', 'name': 'Under', 'position': [0, 2.9, 0]}, {'op': 'cloth', 'objects': ['Upper', 'Under'], 'detail': 60, 'to': 3, 'thickness': 0.8}]");
+        QVERIFY2(thick.contains("more places than can be followed, by frame ") && (thick.contains("Upper") || thick.contains("Under")), qPrintable(thick));
         QVERIFY(why("[{'op': 'shape', 'object': 'Sheet', 'name': 'Bulge'}, {'op': 'cloth', 'object': 'Sheet'}]").contains("shapes of its own"));
     }
 };
@@ -827,7 +1128,7 @@ int main(int argc, char **argv) {
                 break;
             }
         sched_setaffinity(0, sizeof one, &one);
-        printf("%.17g", heap());
+        printf("%.17g %.17g", heap(), tangle());
         return 0;
     }
     QCoreApplication app(argc, argv);
