@@ -60,4 +60,5 @@ Pictures go to `textures` beside the scene (`--pictures` for elsewhere), as
 numbered, unless `--replace`. `--dry-run` says the layout, the reach and the names
 and bakes nothing. Not in any picture: glass, a clear coat, sheen and light under
 the skin, which are carried over only when all that is baked has them alike, and
-hair. A 2048 picture of all the maps takes a minute or two.
+hair. At 2048 the maps take a minute or two together, `light` and `look` several
+minutes each; try it at 512 first.

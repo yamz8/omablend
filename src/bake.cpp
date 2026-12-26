@@ -784,6 +784,10 @@ Baked bake(const Job &job, const Progress &progress) {
                 grey.texels[i].z = std::clamp(plane.texels[i].x, 0.0f, 1.0f);
         }
         baked.denoised = all;
+        if (progress && !progress(1)) {
+            baked.stopped = true;
+            return baked;
+        }
     }
 
     for (Map map : job.maps) {
