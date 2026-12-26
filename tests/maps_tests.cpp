@@ -140,6 +140,7 @@ private slots:
         QVERIFY(halves(QColor(255, 255, 255, 128), QColor(255, 255, 255, 128)).save(path("soft.png")));
         QVERIFY(halves(Qt::red, Qt::blue).save(path("red.png")));
         QVERIFY(halves(Qt::black, QColor(0, 255, 0)).save(path("glow.png")));
+        QVERIFY(halves(Qt::black, QColor(0, 255, 0), 256).save(path("fine.png")));
     }
 
     // In the file as it was given, and no more than was given.
@@ -479,12 +480,13 @@ private slots:
             const float beside = mean(halo, 0.45, 0.4, 0.48, 0.6)[1] - mean(none, 0.45, 0.4, 0.48, 0.6)[1], far = mean(halo, 0.03, 0.4, 0.06, 0.6)[1] - mean(none, 0.03, 0.4, 0.06, 0.6)[1];
             QVERIFY2(beside > 0.05 && beside > 5 * std::abs(far), qPrintable(QString("%1 %2 %3").arg(texture).arg(beside).arg(far)));
             // And the same in a traced render that is asked for one: in the dark, as
-            // the two light a surface unlike.
+            // the two light a surface unlike, and with a picture as fine as the
+            // render, as they blend the pixels of a coarse one unlike.
             if (!PathTrace::available())
                 continue;
-            const QString dark = "'emission': 4, 'color': '#ffffff'";
-            const float quick = mean(drawn("q-dark", texture, dark), 0.45, 0.4, 0.48, 0.6)[1],
-                        traced = mean(drawn("t-dark", texture, dark, {"--traced", "--samples", "64"}), 0.45, 0.4, 0.48, 0.6)[1];
+            const QString dark = "'emission': 4, 'color': '#ffffff'", fine = QString(texture).replace("glow.png", "fine.png");
+            const float quick = mean(drawn("q-dark", fine, dark), 0.45, 0.4, 0.48, 0.6)[1],
+                        traced = mean(drawn("t-dark", fine, dark, {"--traced", "--samples", "64"}), 0.45, 0.4, 0.48, 0.6)[1];
             QVERIFY2(quick > 0.05f && std::abs(traced - quick) < 0.3f * quick, qPrintable(QString("%1 traced %2 drawn %3").arg(texture).arg(traced).arg(quick)));
         }
         const QImage lamp = drawn("q-lamp", "'normal': 'missing.png'", "'emission': 4, 'color': '#ffffff', 'scale': [1, 1, 1]");
