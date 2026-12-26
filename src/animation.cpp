@@ -1,11 +1,16 @@
 #include "animation.h"
 
+#include <QJsonArray>
+#include <QLocale>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <utility>
 
 #include "lights.h"
+#include "rig.h"
+#include "shapekeys.h"
 
 namespace {
 
@@ -23,13 +28,14 @@ const ChannelEntry channelNames[] = {
 };
 
 struct EaseEntry {
-    Ease ease;
+    Ease::Kind ease;
     const char *name;
 };
 
 const EaseEntry easeEntries[] = {
     {Ease::Constant, "constant"}, {Ease::Linear, "linear"},   {Ease::Smooth, "smooth"},       {Ease::Through, "through"},
     {Ease::EaseIn, "easeIn"},     {Ease::EaseOut, "easeOut"}, {Ease::Overshoot, "overshoot"}, {Ease::Bounce, "bounce"},
+    {Ease::Anticipate, "anticipate"}, {Ease::AnticipateOvershoot, "anticipateOvershoot"}, {Ease::Elastic, "elastic"},
 };
 
 bool finite(const QVector3D &v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); }
@@ -125,25 +131,65 @@ double bounce(double t) {
     return t < 2 / spans ? arc(1.5, 0.75) : t < 2.5 / spans ? arc(2.25, 0.9375) : arc(2.625, 0.984375);
 }
 
-// The share of the way gone at a share of the time, for every ease that has
-// a shape of its own.
-double shareAt(Ease ease, double t) {
-    switch (ease) {
-    case Ease::Constant: return 0;
-    case Ease::Linear: return t;
-    case Ease::Smooth:
-    case Ease::Through: return smooth(t);
-    case Ease::EaseIn: return t * t;
-    case Ease::EaseOut: return t * (2 - t);
-    case Ease::Overshoot: return overshoot(t);
-    case Ease::Bounce: return bounce(t);
-    }
-    return t;
+// Back and forth by a tenth: each half of it an Overshoot, pulled harder as it
+// has half the way.
+double anticipateOvershoot(double t) {
+    constexpr double by = overshootBy * 1.525;
+    const auto half = [](double u) { return u * u * ((by + 1) * u - by) / 2; };
+    return t < 0.5 ? half(2 * t) : 1 - half(2 - 2 * t);
 }
 
-// How fast such an ease starts and ends, 1 being as fast as Linear.
-double startSpeed(Ease ease) { return ease == Ease::Linear ? 1 : ease == Ease::EaseOut ? 2 : ease == Ease::Overshoot ? overshootBy + 3 : 0; }
-double endSpeed(Ease ease) { return ease == Ease::Linear ? 1 : ease == Ease::EaseIn ? 2 : 0; }
+// A spring let go of at rest. It turns at every sixth of the time, each time a
+// third as far from the key; the last turn is at the key, where it stands still.
+double elastic(double t) {
+    constexpr double pi = 3.14159265358979323846, turns = 6;
+    const double fade = std::log(3.0), angle = turns * pi * t;
+    const double off = std::exp(-fade * turns * t) * (std::cos(angle) + fade / pi * std::sin(angle));
+    return (1 - off) / (1 - std::pow(3.0, -turns));
+}
+
+// One coordinate of a curve from 0 to 1 with two points to pull it.
+double along(double first, double second, double s) {
+    const double left = 1 - s;
+    return 3 * left * left * s * first + 3 * left * s * s * second + s * s * s;
+}
+
+// How far along a curve a time is. The curve never goes back in time, so there
+// is one place, and halving finds it where Newton's steps would leave it.
+double placeOnCurve(double x1, double x2, double time) {
+    double low = 0, high = 1, s = time, last = 1;
+    for (int i = 0; i < 100; ++i) {
+        const double off = along(x1, x2, s) - time;
+        if (off == 0)
+            break;
+        (off < 0 ? low : high) = s;
+        const double left = 1 - s, slope = 3 * left * left * x1 + 6 * left * s * (x2 - x1) + 3 * s * s * (1 - x2);
+        // Newton's step has to stay inside and be at most half the last one,
+        // which it isn't where the curve is so flat that the steps only creep.
+        double next = s - off / slope;
+        if (!(next > low && next < high && std::abs(next - s) <= last / 2))
+            next = (low + high) / 2;
+        last = std::abs(next - s);
+        s = next;
+        if (last < 1e-15)
+            break;
+    }
+    return s;
+}
+
+// A number a float can hold, or none at all. Adding 0 makes -0 a plain 0, which
+// is how it is to be written.
+float finiteFloat(const QJsonValue &value) {
+    const double read = value.isDouble() ? value.toDouble() : std::numeric_limits<double>::quiet_NaN();
+    return std::abs(read) <= double(std::numeric_limits<float>::max()) ? float(read) + 0.0f : std::numeric_limits<float>::quiet_NaN();
+}
+
+// A number as it was written, not as the float it is kept as.
+double shortest(float value) {
+    char buffer[32];
+    const auto end = std::to_chars(buffer, buffer + sizeof buffer, value).ptr;
+    return QByteArray(buffer, end - buffer).toDouble();
+}
 
 // How much one number of the value changes per frame from a key to the next.
 double slope(const QVector<Key> &keys, qsizetype from, int part) {
@@ -160,7 +206,7 @@ double speedThrough(const QVector<Key> &keys, qsizetype at, int part, bool befor
     // Where it stands still or turns round, it stops.
     if (in * out <= 0)
         return 0;
-    const Ease other = keys[before ? at : at - 1].ease;
+    const Ease &other = keys[before ? at : at - 1].ease;
     if (other == Ease::Through) {
         // Fritsch and Butland's mean of the two slopes, nearer the one of the
         // shorter side. It is never over three times the lesser, which is
@@ -172,7 +218,11 @@ double speedThrough(const QVector<Key> &keys, qsizetype at, int part, bool befor
     // Another ease goes its own way, and this one takes up its speed, as far
     // as it can without passing its ends.
     const double own = before ? in : out;
-    const double speed = before ? startSpeed(other) * out : endSpeed(other) * in;
+    const double share = before ? other.startSpeed() : other.endSpeed();
+    // One that goes the other way at the key turns round there.
+    if (share <= 0)
+        return 0;
+    const double speed = share * (before ? out : in);
     return std::abs(speed) > 3 * std::abs(own) ? 3 * own : speed;
 }
 
@@ -186,7 +236,7 @@ double through(const QVector<Key> &keys, qsizetype from, int part, double t) {
     return a + (b - a) * smooth(t) + start * t * left * left - end * t * t * left;
 }
 
-// What Overshoot may not pass, for one number of a channel's value between
+// What an ease that passes its keys may not, for one number of a channel's value between
 // two keys: the channel's own range, and for a scale nothing, as past it the
 // shape is inside out.
 std::pair<double, double> reachOf(Channel channel, double from, double to) {
@@ -201,6 +251,9 @@ std::pair<double, double> reachOf(Channel channel, double from, double to) {
     case Channel::Height: return {minParallelHeight, maxParallelHeight};
     case Channel::Focus: return {0.05, 10000};
     case Channel::Blur: return {0, 10};
+    case Channel::Along:
+    case Channel::Number: return {-maxAlong, maxAlong};
+    case Channel::Shape: return {-maxShapeWeight, maxShapeWeight};
     case Channel::Scale: return {from >= 0 && to >= 0 ? 0 : -most, from <= 0 && to <= 0 ? 0 : most};
     default: return {-most, most};
     }
@@ -265,9 +318,66 @@ bool keyedFromName(const QString &name, Keyed *keyed) {
     return !keyed->number.isEmpty();
 }
 
-QString easeName(Ease ease) {
+double Ease::shareAt(double t) const {
+    switch (kind) {
+    case Constant: return 0;
+    case Linear: return t;
+    case Smooth:
+    case Through: return smooth(t);
+    case EaseIn: return t * t;
+    case EaseOut: return t * (2 - t);
+    case Overshoot: return overshoot(t);
+    case Bounce: return bounce(t);
+    case Anticipate: return 1 - overshoot(1 - t);
+    case AnticipateOvershoot: return anticipateOvershoot(t);
+    case Elastic: return elastic(t);
+    case Curve: return t <= 0 ? 0 : t >= 1 ? 1 : along(y1, y2, placeOnCurve(x1, x2, t));
+    }
+    return t;
+}
+
+double Ease::startSpeed() const {
+    switch (kind) {
+    case Linear: return 1;
+    case EaseOut: return 2;
+    case Overshoot: return overshootBy + 3;
+    // The way to the first point that isn't where it starts.
+    case Curve: return x1 != 0 || y1 != 0 ? double(y1) / x1 : x2 != 0 || y2 != 0 ? double(y2) / x2 : 1;
+    default: return 0;
+    }
+}
+
+double Ease::endSpeed() const {
+    switch (kind) {
+    case Linear: return 1;
+    case EaseIn: return 2;
+    case Anticipate: return overshootBy + 3;
+    case Curve: return x2 != 1 || y2 != 1 ? (1 - double(y2)) / (1 - double(x2)) : x1 != 1 || y1 != 1 ? (1 - double(y1)) / (1 - double(x1)) : 1;
+    default: return 0;
+    }
+}
+
+bool Ease::passesKeys() const {
+    switch (kind) {
+    case Overshoot:
+    case Anticipate:
+    case AnticipateOvershoot:
+    case Elastic: return true;
+    // With both points between the keys, so is all of the curve.
+    case Curve: return std::min(y1, y2) < 0 || std::max(y1, y2) > 1;
+    default: return false;
+    }
+}
+
+QString easeName(const Ease &ease) {
+    if (ease.kind == Ease::Curve) {
+        QStringList numbers;
+        for (float number : {ease.x1, ease.y1, ease.x2, ease.y2})
+            numbers << QString::number(shortest(number), 'g', QLocale::FloatingPointShortest);
+        return '[' + numbers.join(", ") + ']';
+    }
     for (const EaseEntry &entry : easeEntries)
-        if (entry.ease == ease)
+        if (entry.ease == ease.kind)
             return entry.name;
     return {};
 }
@@ -286,6 +396,43 @@ QStringList easeNames() {
     for (const EaseEntry &entry : easeEntries)
         names << entry.name;
     return names;
+}
+
+QJsonValue easeToJson(const Ease &ease) {
+    if (ease.kind != Ease::Curve)
+        return easeName(ease);
+    return QJsonArray{shortest(ease.x1), shortest(ease.y1), shortest(ease.x2), shortest(ease.y2)};
+}
+
+bool easeFromJson(const QJsonValue &json, Ease *ease, QString *why) {
+    const auto wrong = [why](const QString &text) {
+        if (why)
+            *why = text;
+        return false;
+    };
+    if (json.isString()) {
+        const QString name = json.toString();
+        return easeFromName(name, ease) || wrong(QString("ease must be one of %1, or a curve of its own as four numbers, [x1, y1, x2, y2], not \"%2\"")
+                                                     .arg(easeNames().join(", "), name));
+    }
+    if (!json.isArray())
+        return wrong(QString("ease must be a name, one of %1, or a curve of its own as four numbers, [x1, y1, x2, y2], like [0.3, 0, 0.1, 1]")
+                         .arg(easeNames().join(", ")));
+    const QJsonArray list = json.toArray();
+    if (list.size() != 4)
+        return wrong(QString("ease as a curve is four numbers, [x1, y1, x2, y2], like [0.3, 0, 0.1, 1], and this has %1").arg(list.size()));
+    float read[4];
+    const char *const names[] = {"x1", "y1", "x2", "y2"};
+    for (int i = 0; i < 4; ++i)
+        if (read[i] = finiteFloat(list[i]); std::isnan(read[i]))
+            return wrong(QString("ease as a curve is four numbers, [x1, y1, x2, y2], like [0.3, 0, 0.1, 1], and its %1 is no number that can be used").arg(names[i]));
+    for (int i : {0, 2})
+        if (const double x = list[i].toDouble(); x < 0 || x > 1)
+            return wrong(QString("ease: %1 is %2 and must be from 0 to 1, as x is a share of the time; only y1 and y2, shares of the way, "
+                                 "may go below 0, to draw back, or over 1, to go too far")
+                             .arg(names[i], QString::number(x)));
+    *ease = Ease(read[0], read[1], read[2], read[3]);
+    return true;
 }
 
 int channelSize(Channel channel) {
@@ -353,16 +500,16 @@ bool valueAt(const Track &track, double frame, QVector3D *value) {
         *value = a.value;
         return true;
     }
-    const double s = shareAt(a.ease, t);
+    const double s = a.ease.shareAt(t);
     QVector3D result;
     for (int i = 0; i < 3; ++i) {
         const double from = a.value[i], to = b.value[i];
         // Worked in double and kept between the two keys, so rounding can
-        // never carry the value past either of them; only an overshoot is
-        // meant to, as far as the channel goes.
+        // never carry the value past either of them; only an ease
+        // that is meant to does, as far as the channel goes.
         const double v = a.ease == Ease::Through ? through(keys, &a - keys.constData(), i, t) : from + (to - from) * s;
         double low = std::min(from, to), high = std::max(from, to);
-        if (a.ease == Ease::Overshoot && from != to) {
+        if (from != to && a.ease.passesKeys()) {
             const auto [least, most] = reachOf(track.channel, from, to);
             low = std::min(low, least);
             high = std::max(high, most);

@@ -250,6 +250,7 @@ struct SceneError {
         BadTrack,         // file, object number, track number, field
         BadKey,           // file, object number, track number, key number, field
         UnknownEase,      // file, object number, track number, key number, ease
+        BadCurve,         // file, object number, track number, key number: an ease of its own that isn't four numbers.
         UnsortedKeys,     // file, object number, track number, key number
         TooManyKeys,      // file, object number, track number, the limit
     };
@@ -1177,7 +1178,8 @@ public:
     Q_INVOKABLE bool deleteKeys(const QList<int> &frames);
     Q_INVOKABLE bool setKeyEase(const QList<int> &frames, const QString &ease);
     // The ease the selected objects' keys at these frames share, or "" when
-    // they differ or there are none: the timeline's `ease`.
+    // they differ or there are none: the timeline's `ease`. One of a key's own
+    // is given by its four numbers, "[0.3, 0, 0.1, 1]".
     Q_INVOKABLE QString keyEase(const QList<int> &frames) const;
     // Jumps to the selected objects' nearest key after or before the
     // current frame; false, staying, when there is none.
@@ -1207,7 +1209,7 @@ public:
     // isn't whole. addMesh() adds an object of importedKind with this mesh
     // (named "Mesh", selected), returning its id or -1. setKeyAt() sets one
     // key, its value as the file stores it (where it is in the scene before
-    // any parent's carry), with this ease, or what easeFor() says when it is empty.
+    // any parent's carry), with this ease (see easeFromJson()), or what easeFor() says when it is empty.
     // removeKeyAt() removes one. setRestValue() sets a channel's rest value
     // whether or not it has a track, the value underneath the keys; a rest
     // move of position, rotation or scale carries the descendants' rest
@@ -1323,7 +1325,7 @@ public:
     // are nobody's, so that they go where it goes.
     Q_INVOKABLE bool cutSelected(const QString &how);
     void hangOn(int id, int parent);
-    bool setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease = {});
+    bool setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QJsonValue &ease = QString());
     bool removeKeyAt(int id, const QString &channel, int frame);
     bool setRestValue(int id, const QString &channel, const QVector3D &value);
 

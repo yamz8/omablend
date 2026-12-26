@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QJsonValue>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -37,7 +38,40 @@ enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emis
 // the last. Each of a vector's three numbers is worked out by itself. Next to
 // another ease it takes up that one's speed, so EaseIn, Through, EaseOut is one
 // move, and next to one that stands still it comes to rest.
-enum class Ease { Constant, Linear, Smooth, Through, EaseIn, EaseOut, Overshoot, Bounce };
+//
+// Anticipate is Overshoot the other way round: a tenth back, and then off, so
+// that it arrives at speed. AnticipateOvershoot does both and is at rest at both
+// ends. Elastic goes as on a spring let go: a third too far, and each swing a
+// third of the one before.
+//
+// Curve is one of the key's own: the cubic from 0, 0 to 1, 1 with these two
+// points to pull it, x being the share of the time and y the share of the way,
+// as cubic-bezier() in CSS. The xs lie in 0..1, so that there is one place for
+// each time; the ys go where they like.
+struct Ease {
+    enum Kind { Constant, Linear, Smooth, Through, EaseIn, EaseOut, Overshoot, Bounce, Anticipate, AnticipateOvershoot, Elastic, Curve };
+    Kind kind = Smooth;
+    // Only a Curve has any; they are 0 in the rest, so that equal eases are equal.
+    float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+
+    // Meant to be taken for one another: a kind is an ease, but for Curve.
+    constexpr Ease(Kind which = Smooth) : kind(which) {}
+    constexpr Ease(float ax, float ay, float bx, float by) : kind(Curve), x1(ax), y1(ay), x2(bx), y2(by) {}
+    bool operator==(const Ease &other) const {
+        return kind == other.kind && x1 == other.x1 && y1 == other.y1 && x2 == other.x2 && y2 == other.y2;
+    }
+    bool operator!=(const Ease &other) const { return !(*this == other); }
+
+    // The share of the way gone at a share of the time, both 0 to 1 but where it
+    // goes too far. Through has no such shape by itself, and gives Smooth's.
+    double shareAt(double time) const;
+    // How fast it starts and ends, 1 being as fast as Linear: below 0 is the
+    // wrong way, and a Curve may be infinitely fast.
+    double startSpeed() const;
+    double endSpeed() const;
+    // Whether it may go outside what is between the two keys.
+    bool passesKeys() const;
+};
 
 struct Key {
     int frame = 1;
@@ -109,17 +143,25 @@ struct Pose {
 
 // File and UI names: "position", "rotation", "scale", "color", "metallic",
 // "roughness", "emission", "strength", "fov", "height", "focus", "blur", "visible", "active"; "constant",
-// "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce".
+// "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce",
+// "anticipate", "anticipateOvershoot", "elastic".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
 // The same with the numbers and shapes among them: "number.width", "shape.smile".
 // Whether an object has one of that name is for the caller to see.
 QString keyedName(const Keyed &keyed);
 bool keyedFromName(const QString &name, Keyed *keyed);
-QString easeName(Ease ease);
+// A curve has no name: easeName() gives its numbers, "[0.3, 0, 0.1, 1]", to be
+// shown and not read back.
+QString easeName(const Ease &ease);
 bool easeFromName(const QString &name, Ease *ease);
 // Every ease's name, in the order they are offered.
 QStringList easeNames();
+// An ease as files and operations have it: its name, or a curve's four numbers,
+// [x1, y1, x2, y2]. What is neither leaves the ease alone and says in `why`, in
+// English, what would be right.
+QJsonValue easeToJson(const Ease &ease);
+bool easeFromJson(const QJsonValue &json, Ease *ease, QString *why = nullptr);
 // 3 for position, rotation, scale and color; 1 for the rest.
 int channelSize(Channel channel);
 // Which kinds of object have the channel: every object has position,
@@ -129,8 +171,8 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera);
 
 // The track's value at a frame, which may be between whole frames. Before the
 // first key it is the first key's value, after the last the last's. An
-// Overshoot stops where the channel's own range does (a roughness of 1), and
-// never turns a scale inside out. False when the track has no keys.
+// ease that passes its keys stops where the channel's own range does (a
+// roughness of 1), and never turns a scale inside out. False when the track has no keys.
 bool valueAt(const Track &track, double frame, QVector3D *value);
 // The pose with every track's value at the frame written over it.
 Pose posed(const Pose &rest, const QVector<Track> &tracks, double frame);

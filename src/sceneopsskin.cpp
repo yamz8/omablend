@@ -210,7 +210,7 @@ bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
         if (vec3(both.value("move")))
             pose.moved = true, pose.move = vec(both.value("move"));
     }
-    const QString ease = op.value("ease").toString();
+    const QJsonValue ease = op.value("ease");
     for (auto it = poses.cbegin(); it != poses.cend(); ++it) {
         const SceneObject bone = run.object(it.key());
         if (it->turned) {
