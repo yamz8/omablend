@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "attribute.h"
+#include "blend.h"
 #include "curve.h"
 #include "facelist.h"
 #include "shapekeys.h"
@@ -34,19 +35,22 @@ struct PolyMesh {
     std::shared_ptr<const Curve> curve;
     // Or the text (see text.h), in just the same way.
     std::shared_ptr<const Text> text;
+    // Or the blend (see blend.h).
+    std::shared_ptr<const Blend> blend;
     // Where its points are when nothing bends it, for one that is drawn bent:
     // a texture is laid by those, so that it stays on its spot of the surface
     // (see drawnMesh()). Empty for any other mesh.
     QVector<QVector3D> unbent;
 
     // Forgets what it was made from, as it is changed by hand or for good.
-    void makePlain() { curve = nullptr, text = nullptr; }
+    void makePlain() { curve = nullptr, text = nullptr, blend = nullptr; }
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const {
         return vertices == other.vertices && faces == other.faces && attributes == other.attributes && shapes == other.shapes
             && (curve == other.curve || (curve && other.curve && *curve == *other.curve))
-            && (text == other.text || (text && other.text && *text == *other.text)) && unbent == other.unbent;
+            && (text == other.text || (text && other.text && *text == *other.text))
+            && (blend == other.blend || (blend && other.blend && *blend == *other.blend)) && unbent == other.unbent;
     }
     bool operator!=(const PolyMesh &other) const { return !(*this == other); }
 };

@@ -75,6 +75,9 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - Boxes, balls, rods: `add`. Turned about an axis (vases, wheels, knobs):
   `lathe`. A flat outline made thick, with holes (brackets, gears, walls with
   windows): `extrude`. Pipes, cables, rails: `curve`. Words: `text`.
+- What grows or flows, animals, hands, roots, a handle out of a mug: `blend`, balls
+  and limbs with a `soft` radius where they meet, each a named part to change
+  later. Don't `boolean` and `remesh` for that.
 - Holes and cuts: `boolean`, both solid, the cutter passing a little beyond the
   surface; `"live": true` when it may move later.
 - Many of one thing: `duplicate` with `"linked": true`, or an `array` modifier.
@@ -151,6 +154,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `animation`: channels, eases, cuts between cameras, changing the timing
 - `characters`: bones, skins, poses, feet that stay put
 - `shapes`: smiles, blinks, joints that keep their form
+- `blend`: animals, hands, handles, roots: parts that flow into one another
 - `sculpt`: rocks, faces, anything soft
 - `physics`: things that fall and stack, cloth laid over things,
   and cloth that moves: flags, capes, curtains

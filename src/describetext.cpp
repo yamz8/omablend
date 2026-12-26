@@ -42,6 +42,39 @@ QString sizeText(const QJsonValue &value) {
 
 namespace {
 
+// A blend's parts by name, and what each is as long as they are few: that is
+// what a change to one begins from.
+QString blendText(const QJsonObject &blend) {
+    const QJsonArray parts = blend.value("parts").toArray();
+    constexpr int inFull = 12, most = 60;
+    QStringList each;
+    for (const QJsonValue &value : parts) {
+        if (each.size() >= most) {
+            each << QString("and %1 more").arg(parts.size() - most);
+            break;
+        }
+        const QJsonObject part = value.toObject();
+        QString text = part.value("name").toString();
+        if (part.contains("hidden"))
+            text += " (can't be seen)";
+        for (const char *field : {"cut", "flat"})
+            if (part.contains(field))
+                text += QString(" ") + field;
+        if (parts.size() <= inFull) {
+            for (const char *field : {"ball", "box", "from", "to", "points", "radius", "round", "at", "rotation", "soft", "mirror"}) {
+                const QJsonValue number = part.value(field);
+                if (QString(field) == "points" && number.isArray())
+                    text += QString(" through %1 points").arg(number.toArray().size());
+                else if (!number.isUndefined())
+                    text += QString(" %1 %2").arg(field, number.isArray() ? vecText(number) : number.isString() ? number.toString() : num(number.toDouble()));
+            }
+        }
+        each << text;
+    }
+    return QString("blend, soft %1, detail %2, of %3 part%4: %5")
+        .arg(num(blend.value("soft").toDouble())).arg(blend.value("detail").toDouble()).arg(parts.size()).arg(parts.size() == 1 ? "" : "s", each.join("; "));
+}
+
 QVector3D toVector(const QJsonValue &value) {
     const QJsonArray a = value.toArray();
     return QVector3D(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
@@ -338,6 +371,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                                num(text.value("depth").toDouble()),
                                text.contains("font") ? ", in " + text.value("font").toString() : QString());
         }
+        if (o.contains("blend"))
+            detail << blendText(o.value("blend").toObject());
         const QJsonArray attributes = o.value("attributes").toArray();
         if (o.contains("onlyEmits"))
             line += "  only gives off particles";
@@ -422,7 +457,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve") || o.contains("hair") || o.contains("particles")))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve") || o.contains("blend") || o.contains("hair") || o.contains("particles")))
             lines << "   " + detail.join("  ");
     }
 

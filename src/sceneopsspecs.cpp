@@ -7,6 +7,7 @@
 
 #include "curve.h"
 #include "text.h"
+#include "blend.h"
 #include "attributes.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -189,6 +190,28 @@ const QVector<OpSpec> &specs() {
                        {"letterSpacing", Type::Number, -1, 10, "more between letters, as a share of the size; default 0"},
                        {"steps", Type::Whole, 1, Text::maxSteps, "pieces each bend is drawn with; default 6"}},
                       "{\"op\": \"editText\", \"object\": \"Sign\", \"string\": \"CLOSED\"}"};
+        ops << OpSpec{"blend", "Add a solid of balls, limbs and boxes that flow softly into one another, which keeps its parts, or change a part of one: animals, handles, roots, hands.",
+                      QVector<Field>{{"object", Type::Ref, 0, 0, "the blend to change; left out, one is made"}} + making({
+                       {"parts", Type::BlendParts, 0, 0, "required to make one: its parts, joined in this order, each with a name and the fields below that are a part's"},
+                       {"soft", Type::Number, 0, Blend::most, "the radius of the fillet where a part meets those before it, in the object's own units; the whole's, or a part's own; "
+                        "chosen when left out"},
+                       {"detail", Type::Number, Blend::least, Blend::most, "about how wide its faces are; thinner than that is lost; chosen when left out"},
+                       {"part", Type::Text, 0, 0, "with object: the part to change by the fields below, or, if it has none of that name, to add"},
+                       {"remove", Type::True, 0, 0, "take the part away"},
+                       {"before", Type::Text, 0, 0, "put the part before this one, as a cut only cuts those before it"},
+                       {"ball", Type::Scale, 0, 0, "a part's: a ball's radius, or one along each axis"},
+                       {"box", Type::Scale, 0, 0, "a part's: a box's size edge to edge, or one along each axis"},
+                       {"from", Type::Vec3, 0, 0, "a part's: where a limb begins, its end round"},
+                       {"to", Type::Vec3, 0, 0, "and where it ends"},
+                       {"points", Type::Points3, 2, 0, "a part's: a limb that goes smoothly through these instead"},
+                       {"radius", Type::Radii, 0, 0, "a limb's: one, or one for each end or point"},
+                       {"flat", Type::Bool, 0, 0, "a limb's: its ends cut straight, as a cylinder's; not with points"},
+                       {"round", Type::Number, 0, Blend::most, "how far a box's or a flat limb's edges are rounded; default a tenth of its shortest side"},
+                       {"at", Type::Vec3, 0, 0, "a part's: how far it is moved, so a ball's or a box's middle"},
+                       {"cut", Type::Bool, 0, 0, "a part's: carve it out of the parts before it"},
+                       {"mirror", Type::Sides, 0, 0, "a part's: have it on both sides of the object's own middle across these axes"}}),
+                      "{\"op\": \"blend\", \"name\": \"Bird\", \"soft\": 0.08, \"detail\": 0.02, \"parts\": [{\"name\": \"body\", \"ball\": [0.5, 0.35, 0.3]}, "
+                      "{\"name\": \"neck\", \"from\": [0.3, 0.1, 0], \"to\": [0.45, 0.45, 0], \"radius\": [0.14, 0.08]}]}"};
         ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX, USD or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
@@ -733,6 +756,9 @@ QString typeText(const Field &field) {
     case Type::TextAlign: return "left, center or right";
     case Type::Turns: return "{\"Thigh.L\": [30, 0, 0], \"Hips\": {\"turn\": [0, 5, 0], \"move\": [0, -0.02, 0]}}";
     case Type::Bones: return "[{\"name\", \"head\", \"tail\", \"parent\", \"roll\"}, ...]";
+    case Type::BlendParts: return "[{\"name\", and ball, box, from and to, or points, ...}, ...]";
+    case Type::Radii: return "number or [number, ...]";
+    case Type::Sides: return "x, y, z, several, like \"xz\", or \"\" for none";
     case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
     case Type::Sizes: return "[number, ...]";
@@ -819,7 +845,7 @@ bool normalise(QJsonObject *op, QString *why) {
     return true;
 }
 
-bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
+bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text" || op == "blend"; }
 
 bool needsObjects(const QString &op) { return op != "add" && op != "skeleton" && op != "pose" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
 
@@ -922,7 +948,7 @@ static QString operationFor(const QString &name) {
         {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
-        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
+        {"metaball", "blend"}, {"metaballs", "blend"}, {"smoothunion", "blend"}, {"fillet", "blend"}, {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
         {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"sparks", "particles"}, {"rain", "particles"}, {"snow", "particles"}, {"dust", "particles"}, {"smoke", "particles"},
         {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
     return meant.value(name.toLower());

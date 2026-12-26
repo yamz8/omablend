@@ -189,6 +189,7 @@ ColumnLayout {
                 : modelData === "skin" ? qsTr("It is shown as it is before its bones move it.")
                 : modelData === "curve" ? qsTr("The first stroke makes a plain mesh of this curve.")
                 : modelData === "text" ? qsTr("The first stroke makes a plain mesh of these words.")
+                : modelData === "blend" ? qsTr("The first stroke makes a plain mesh of these parts.")
                 : modelData === "parts" ? qsTr("It is shown in its first material while you sculpt.")
                 : modelData === "shapes" ? (backend.sculptShape === "" ? qsTr("Its shapes are hidden: strokes change the mesh they all start from.")
                     : qsTr("All of \"%1\" shows, and strokes go into it alone.").arg(backend.sculptShape))

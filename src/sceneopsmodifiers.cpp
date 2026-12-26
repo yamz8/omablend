@@ -1,5 +1,7 @@
 #include "sceneopsparts.h"
 
+#include "blendops.h"
+
 #include <QHash>
 #include <QJsonObject>
 
@@ -34,7 +36,7 @@ bool canCutBy(const Run &run, int id, int with, QString *error) {
 
 // What each boolean among these objects' modifiers that does nothing has
 // wrong with it, for the result: later operations may yet put it right. And
-// what of a text isn't drawn as it was asked for.
+// what of a text or a blend isn't drawn as it was asked for.
 void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
     QVector<int> rows;
     for (int id : ids)
@@ -46,6 +48,9 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
         if (object.mesh.text)
             if (const QString wrong = textWarning(*object.mesh.text); !wrong.isEmpty())
                 list << nameOf(object) + "'s text: " + wrong;
+        if (object.mesh.blend)
+            if (const QString wrong = blendTrouble(*object.mesh.blend); !wrong.isEmpty())
+                list << nameOf(object) + "'s blend: " + wrong;
         const QStringList said = recipeTroubles(object);
         for (qsizetype i = 0; i < said.size(); ++i)
             if (!said[i].isEmpty())

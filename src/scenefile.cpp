@@ -84,6 +84,15 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         *mesh = textMesh(text, why);
         return !mesh->isEmpty();
     }
+    if (object.contains("blend")) {
+        if (object.size() > 1)
+            return fail("a blend makes its own mesh, so it stands alone, with no vertices or faces");
+        Blend blend;
+        if (!blendFromJson(object.value("blend"), &blend, why))
+            return false;
+        *mesh = blendMesh(blend, why);
+        return !mesh->isEmpty();
+    }
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
         return fail("it needs vertices and faces, each a list");
     PolyMesh read;
@@ -193,6 +202,8 @@ private:
             return QJsonObject{{"curve", curveToJson(*mesh.curve)}};
         if (mesh.text)
             return QJsonObject{{"text", textToJson(*mesh.text)}};
+        if (mesh.blend)
+            return QJsonObject{{"blend", blendToJson(*mesh.blend)}};
         m_marked << QPair<PolyMesh, int>{mesh, indent};
         return m_mark + QString::number(m_marked.size() - 1);
     }

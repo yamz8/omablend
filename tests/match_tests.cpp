@@ -394,6 +394,47 @@ private slots:
         NEAR(outcome, "foot", 0.9, 0.012);
     }
 
+    // Parts that flow into one another, whose mesh is made anew for each try:
+    // seen from two sides, with where one part is pointed at. The wing begins
+    // too far out: within the body nothing would be seen of it.
+    void aBlendsPartsAreFound() {
+        const QByteArray bird = "{'op': 'blend', 'name': 'Bird', 'soft': 0.08, 'detail': 0.04, 'color': '#777777', 'parts': ["
+                                "{'name': 'body', 'ball': [%1, 0.33, 0.3], 'at': [0, 0.5, 0], 'rotation': [0, 0, 15]},"
+                                "{'name': 'neck', 'from': [0.3, 0.6, 0], 'to': [%2, %3, 0], 'radius': [0.14, 0.1]},"
+                                "{'name': 'wing', 'ball': [0.35, 0.18, 0.06], 'at': [-0.05, 0.55, %4], 'soft': 0.03, 'mirror': 'z'}]}";
+        const auto with = [&](const char *a, const char *b, const char *c, const char *d) { return QByteArray(bird).replace("%1", a).replace("%2", b).replace("%3", c).replace("%4", d); };
+        const QByteArray cameras = "{'op': 'add', 'kind': 'camera', 'name': 'Side', 'position': [0, 0.6, 4], 'lookAt': [0, 0.6, 0], 'fov': 24},"
+                                   "{'op': 'add', 'kind': 'camera', 'name': 'Front', 'position': [4, 0.6, 0], 'lookAt': [0, 0.6, 0], 'fov': 24}";
+        Backend real, scene;
+        QVERIFY(apply(real, "[" + with("0.5", "0.45", "0.95", "0.27") + "," + cameras + "]"));
+        QVERIFY(apply(scene, "[" + with("0.42", "0.36", "0.84", "0.34") + "," + cameras + "]"));
+        std::vector<Match::Sight> sights;
+        for (const QString &name : {QString("Side"), QString("Front")}) {
+            SceneObject camera;
+            for (const SceneObject &object : real.objects())
+                if (object.name == name)
+                    camera = object;
+            PathTrace::Settings settings;
+            settings.size = {320, 320}, settings.samples = 24, settings.transparent = true;
+            sights.push_back(sightOf(PathTrace::render(real.objects(), camera, real.environment(), settings).image, name));
+            sights.back().file = name.toUtf8() + ".png";
+        }
+        // Half the picture is 4 tan 12 degrees; the neck's box reaches from its
+        // lower ball to its upper one.
+        const double scale = 160 / (4 * std::tan(12 * M_PI / 180));
+        const double x = (0.16 + 0.55) / 2, y = (0.46 + 1.05) / 2;
+        const QByteArray pin = QString(",{'op': 'pin', 'object': 'Bird', 'part': 'neck', 'at': [%1, %2], 'view': 'Side.png'}").arg(160 + x * scale, 0, 'f', 1).arg(160 - (y - 0.6) * scale, 0, 'f', 1).toUtf8();
+        const Outcome outcome = fitted(scene, "[{'op': 'blend', 'object': 'Bird', 'part': 'body', 'ball': [{'fit': 0.15, 'name': 'long'}, 0.33, 0.3]},"
+                                              "{'op': 'blend', 'object': 'Bird', 'part': 'neck', 'to': [{'fit': 0.2, 'name': 'ahead'}, {'fit': 0.2, 'name': 'up'}, 0]},"
+                                              "{'op': 'blend', 'object': 'Bird', 'part': 'wing', 'at': [-0.05, 0.55, {'fit': 0.12, 'name': 'out'}]}" + pin + "]", std::move(sights));
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        QCOMPARE(outcome.fitted.pins.size(), 1);
+        NEAR(outcome, "long", 0.5, 0.006);
+        NEAR(outcome, "ahead", 0.45, 0.006);
+        NEAR(outcome, "up", 0.95, 0.006);
+        NEAR(outcome, "out", 0.27, 0.006);
+    }
+
     // Numbers a scene is made from, seen only by what follows them; and an
     // object with a point in its name.
     void numbersThatOthersFollowAreFound() {
@@ -445,6 +486,7 @@ private slots:
         QTest::newRow("no such field") << QByteArray("[{'op': 'set', 'object': 'Camera', 'fov': {'fit': 5, 'to': 3}}]") << "\"to\"" << 0;
         QTest::newRow("as nothing") << QByteArray("[{'op': 'set', 'object': 'Ball', 'position': [{'as': 'x'}, 0, 0]}]") << "has that name" << 0;
         QTest::newRow("whole steps") << QByteArray("[{'op': 'set', 'object': 'Ball', 'scaleBy': {'fit': 0.1}}, {'op': 'add', 'kind': 'sphere', 'segments': {'fit': [8, 20]}}]") << "" << 1;
+        QTest::newRow("a pin on no part") << QByteArray("[{'op': 'set', 'object': 'Ball', 'scaleBy': {'fit': 0.1}}, {'op': 'pin', 'object': 'Ball', 'part': 'neck', 'at': [1, 2]}]") << "part" << 1;
         QTest::newRow("a pin on nothing") << QByteArray("[{'op': 'set', 'object': 'Ball', 'scaleBy': {'fit': 0.1}}, {'op': 'pin', 'object': 'Ball', 'at': [1, 2]}]") << "\"point\"" << 1;
     }
     void whatIsWrittenWrongIsSaid() {

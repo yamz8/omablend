@@ -36,8 +36,9 @@ to a point in the scene. A list of places is a smooth line through them.
 ```
 
 Look after every few strokes, from two sides at least, and mend with small ones.
-Pulled far, a surface gets long faces: `remesh` again. To grow a neck or a limb,
-join a solid with `boolean`, `remesh` the two into one skin and `smooth` where
-they met. `remesh` keeps materials, weights and texture coordinates as near as
+Pulled far, a surface gets long faces: `remesh` again. For a body with a
+neck and limbs begin with a `blend`, whose parts flow into one another, and sculpt
+that. To grow one on a mesh there is, join a solid with `boolean`, `remesh` the two
+into one skin and `smooth` where they met. `remesh` keeps materials, weights and texture coordinates as near as
 it can, but values on edges are lost (told in `lost`) and hard edges come out
 rounded. When the shape is done, `simplify` it to the `faces` it needs.
