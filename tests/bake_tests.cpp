@@ -19,6 +19,7 @@
 #include "livesession.h"
 #include "materialparts.h"
 #include "pathtrace.h"
+#include "picking.h"
 #include "sceneops.h"
 #include "studiokey.h"
 #include "texcoords.h"
@@ -157,15 +158,16 @@ private slots:
     void normalsAreTangentSpace() {
         Backend backend;
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Low'}, " + covering("Low") + ", "
-                               "{'op': 'add', 'kind': 'plane', 'name': 'Slope', 'rotation': [0, 0, 20], 'scale': 1.2}]"));
+                               "{'op': 'add', 'kind': 'plane', 'name': 'Slope', 'rotation': [15, 0, 20], 'scale': 1.2}]"));
         Bake::Job job = jobOf(backend, {0}, {1}, {Map::Normal});
         job.reach = 0.5;
         const Bake::Baked baked = Bake::bake(job, {});
         const Bake::Picture &normal = pictureOf(baked, Map::Normal);
         // The same all over, and still not flat.
         QVERIFY(!normal.image.isNull());
-        // Turned about Z, up leans to -X.
-        const QVector3D up(-std::sin(20 * M_PI / 180), std::cos(20 * M_PI / 180), 0);
+        // It leans both ways, so that neither red nor green can be the wrong way round.
+        const QVector3D up = objectTransform(backend.objects()[1]).mapVector(QVector3D(0, 1, 0)).normalized();
+        QVERIFY(std::abs(up.x()) > 0.2f && std::abs(up.z()) > 0.2f);
         const Spots at(backend.objects()[0]);
         const QVector3D u = (at.corners[1] - at.corners[0]).normalized(), v = (at.corners[3] - at.corners[0]).normalized();
         const QVector3D want(QVector3D::dotProduct(up, u), QVector3D::dotProduct(up, v), up.y());
