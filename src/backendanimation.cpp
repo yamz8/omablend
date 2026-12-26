@@ -350,8 +350,10 @@ bool Backend::editSelectedTracks(const std::function<bool(SceneObject &object)> 
     QVector<SceneObject> scene = m_objects;
     QList<int> rows;
     for (int row = 0; row < count(); ++row)
-        if (m_selected.contains(scene[row].id) && edit(scene[row]))
+        if (m_selected.contains(scene[row].id) && edit(scene[row])) {
+            forgetGround(&scene[row]);
             rows << row;
+        }
     if (rows.isEmpty())
         return false;
     const Snapshot before = snapshot();
@@ -404,7 +406,14 @@ bool Backend::removeKey(const QString &channel) {
 }
 
 bool Backend::moveKeys(const QList<int> &frames, int delta) {
-    return editSelectedTracks([&](SceneObject &object) { return shiftKeys(&object.tracks, frames, delta, false); });
+    return editSelectedTracks([&](SceneObject &object) {
+        if (!shiftKeys(&object.tracks, frames, delta, false))
+            return false;
+        // What the ground made of them comes along, and what they were before that.
+        shiftKeys(&object.ground.flat, frames, delta, false);
+        shiftKeys(&object.ground.made, frames, delta, false);
+        return true;
+    });
 }
 
 bool Backend::copyKeys(const QList<int> &frames, int delta) {
@@ -457,8 +466,37 @@ bool Backend::retime(const QList<int> &ids, const Retime &how, bool keepLast, Re
     if (tracks == was && timing == m_timing)
         return true;
     QVector<SceneObject> scene = m_objects;
-    for (qsizetype i = 0; i < rows.size(); ++i)
-        scene[rows[i]].tracks = tracks[i];
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        SceneObject &object = scene[rows[i]];
+        object.tracks = tracks[i];
+        if (!object.ground.isSet())
+            continue;
+        // What the ground made of them comes along, and what they were before that.
+        // Where that can't be, as with a key in the way that is there no more, it is
+        // no longer theirs.
+        QVector<QVector<Track>> memory{object.ground.flat, object.ground.made};
+        RetimeReport unsaid;
+        RetimeProblem why;
+        const auto cut = [&](int which) {
+            // A move that was under way at an edge, by where, as that is stretched or held.
+            QSet<QPair<int, QPair<int, int>>> edges;
+            for (const RetimeNote &note : std::as_const(unsaid.longer))
+                if (note.object == which)
+                    edges << qMakePair(int(note.channel.channel), qMakePair(note.first, note.last));
+            for (const RetimeHeld &note : std::as_const(unsaid.held))
+                if (note.object == which)
+                    edges << qMakePair(int(note.channel.channel), qMakePair(note.frame, note.under ? -2 : -1));
+            return edges;
+        };
+        // The ground adds keys, and with one of those at the edge the one motion waits
+        // where the other goes on slowly: they are no longer the same but for the ground.
+        if (::retime(&memory, how, &unsaid, &why) && cut(0) == cut(1)) {
+            object.ground.flat = memory[0], object.ground.made = memory[1];
+        } else if (why.kind != RetimeProblem::NoKeys) {
+            object.ground = {};
+            report->ungrounded << int(i);
+        }
+    }
     const Snapshot before = snapshot();
     writeScene(scene, rows);
     restoreTiming(timing);
@@ -490,7 +528,8 @@ QVariantMap Backend::retimeKeys(const QString &what, int from, int to, double am
     RetimeReport report;
     RetimeProblem problem;
     if (retime(ids, how, false, &report, &problem))
-        return say(true, tr("%n keys moved; the last frame is %1", "", report.keys).arg(m_timing.last));
+        return say(true, tr("%n keys moved; the last frame is %1", "", report.keys).arg(m_timing.last)
+                             + (report.ungrounded.isEmpty() ? QString() : ". " + tr("%n objects can't be taken off the ground again", "", int(report.ungrounded.size()))));
     const int row = rowOf(ids.value(problem.object, -1));
     const QString name = row < 0 ? QString() : m_objects.at(row).name;
     switch (problem.kind) {
@@ -557,6 +596,7 @@ bool Backend::clearAnimation() {
             continue;
         setPose(&object, ownPose(object, m_frame));
         object.tracks.clear();
+        forgetGround(&object);
         rows << row;
         placed.insert(object.id);
     }
@@ -612,6 +652,7 @@ bool Backend::removeKeyAt(int id, const QString &channel, int frame) {
     SceneObject object = m_objects[row];
     if (!::removeKey(&object.tracks, named, frame))
         return false;
+    forgetGround(&object);
     const Snapshot before = snapshot();
     m_objects[row] = object;
     changed(row);

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "skin.h"
 
 namespace {
 bool isCut(const Modifier &modifier) { return modifier.type == Modifier::Boolean; }
@@ -223,6 +224,27 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
         (*objects)[row].modifiers = kept;
         uses.insert(std::as_const(*objects)[row].key, cutBy(std::as_const(*objects)[row]));
         rows << row;
+    }
+    return rows;
+}
+
+QVector<bool> reshapedRows(const QVector<SceneObject> &objects, const QVector<bool> &animated) {
+    QVector<bool> rows = bentRows(objects, animated);
+    if (!hasCuts(objects))
+        return rows;
+    QHash<QString, int> byKey;
+    for (int row = 0; row < objects.size(); ++row)
+        byKey.insert(objects[row].key, row);
+    // One that is cut may cut another.
+    for (bool more = true; more;) {
+        more = false;
+        for (int row = 0; row < objects.size(); ++row) {
+            if (rows[row])
+                continue;
+            for (const QString &key : cutBy(objects[row]))
+                if (const int other = byKey.value(key, -1); other >= 0 && (animated[other] || rows[other]))
+                    rows[row] = more = true;
+        }
     }
     return rows;
 }

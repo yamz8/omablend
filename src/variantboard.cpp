@@ -161,7 +161,7 @@ QVariantMap VariantBoard::take(int index, const QStringList &keys, const QString
         options.only << "#" + key;
     QJsonObject result;
     if (takeInWindow(m_shown[index].read->variant, m_scene, options, &result))
-        return {{"ok", true}};
+        return {{"ok", true}, {"ungrounded", int(result.value("ungrounded").toArray().size())}};
     QStringList both, rules;
     if (prefer.isEmpty())
         for (const QJsonValue &one : result.value("conflicts").toArray())

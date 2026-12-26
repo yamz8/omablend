@@ -64,7 +64,16 @@ positions in scene units, Y up; angles in degrees):
   faces there, to aim cameras and lights), `restOn` (an object; moves it
   along Y so its bottom touches that object's top), `onFloor: true` (its
   bottom touches y = 0). Bounds include modifiers, and the bottom is that of
-  the object and its visible children together.
+  the object and its visible children together. On a hillside use `onSurface`
+  (an object or a collection) instead of `restOn`: it goes by the height under
+  the thing, not by the highest point of what it stands on, and sets it in so
+  far that no gap shows on the lower side. With `"lean": 30` it is turned square
+  to the slope too, by 30 degrees at most; a rock wants that, a tree doesn't.
+  All at once: `{"op": "set", "objects": [{"collection": "Trees"}], "onSurface": "Hill"}`.
+  What has no ground under it is named, and nothing is changed. Leaning takes
+  the thing's most upright axis for its up, so one that was tipped on purpose is
+  set straight first. The height is that seen from above, so nothing can be stood
+  under a roof that is part of it.
 - Shapes no primitive has, each a new object that takes `add`'s fields too
   (name, position, color, modifiers, onFloor, ...):
   - `lathe`: `profile` [[radius, height], ...] turned about Y; `segments`,

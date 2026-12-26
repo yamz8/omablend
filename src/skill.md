@@ -62,7 +62,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   `"objects": [...]` takes several, and `{"collection": "Kitchen"}` all in one.
   Later operations can name what earlier ones added.
 - `position` is the middle of a primitive. `onFloor: true` puts a thing's bottom
-  on y = 0 and `restOn` on top of another, so heights needn't be worked out.
+  on y = 0, `restOn` on top of another and `onSurface` on a hillside under it, so
+  heights needn't be worked out.
 - `lookAt` turns a camera or a light to a point or an object. They look along
   their own -Z.
 - A rotation `[x, y, z]` turns about the scene's axes: Z first, then X, then Y.
@@ -157,7 +158,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
   brightness worked out, softboxes
 - `picture`: exposure, environment, sky, depth of field, motion blur
 - `animation`: channels, eases, cuts between cameras, changing the timing
-- `characters`: bones, skins, poses, feet that stay put
+- `characters`: bones, skins, poses, feet that stay put, walks over hills and stairs
 - `shapes`: smiles, blinks, joints that keep their form
 - `blend`: animals, hands, handles, roots: parts that flow into one another
 - `sculpt`: rocks, faces, anything soft

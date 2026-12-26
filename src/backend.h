@@ -50,6 +50,25 @@ using SceneSink = std::function<bool(QByteArrayView)>;
 // lights.h) has no mesh, nor has a bone (see bones.h); its kind says which it
 // is for good.
 struct SceneState;
+// What a motion was before `ground` put it on the ground, and what that made of it,
+// so that it can be done again when the ground has changed, or be undone.
+inline constexpr Channel groundedChannels[] = {Channel::Position, Channel::Rotation};
+struct GroundMemory {
+    QVector<Track> flat, made;
+    // Whether it is what the legs carry rather than what stands, and what was put
+    // on the ground with it, by lasting ids: of a foot the bodies that went with it,
+    // of a body the feet. Two that no body is over have nothing to do with each other.
+    bool body = false;
+    QVector<QString> with;
+    bool isSet() const { return !made.isEmpty(); }
+    // As all the keys for its place were.
+    void move(const QVector3D &by);
+    // Of a copy: it goes with the copies of what its original went with, and with
+    // none of the others.
+    void goWith(const QVector<QString> &originals, const QHash<QString, QString> &copies);
+    bool operator==(const GroundMemory &other) const { return flat == other.flat && made == other.made && body == other.body && with == other.with; }
+};
+
 struct SceneObject {
     int id = 0;
     // Its lasting id, kept in the file, where `id` is only the running app's
@@ -140,6 +159,7 @@ struct SceneObject {
     // world-space values like the rest pose; see shownscene.h for how a
     // frame is shown.
     QVector<Track> tracks;
+    GroundMemory ground;
     // Fields of its entry in the file that Omablend doesn't know (a newer
     // version's, another tool's notes, a typo), kept so that saving never
     // drops them; see unknownFields() in scenefile.h.
@@ -170,7 +190,7 @@ struct SceneObject {
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && rig == other.rig && extra == other.extra;
+            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && ground == other.ground && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);

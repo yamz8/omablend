@@ -606,6 +606,10 @@
     "one": "%n nøgle flyttet; det sidste billede er %1",
     "other": "%n nøgler flyttet; det sidste billede er %1"
   },
+  "%n objects can't be taken off the ground again": {
+    "one": "%n objekt kan ikke længere tages af jorden igen",
+    "other": "%n objekter kan ikke længere tages af jorden igen"
+  },
   "The last frame has to be after the first": "Det sidste billede skal være efter det første",
   "%1 has a key in the way at frame %2": "%1 har en nøgle i vejen i billede %2",
   "A key of %1 would go to frame %2, where there is none": "En nøgle på %1 ville komme til billede %2, som ikke findes",

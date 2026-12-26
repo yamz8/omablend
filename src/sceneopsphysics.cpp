@@ -9,6 +9,7 @@
 
 #include "backend.h"
 #include "cuts.h"
+#include "ground.h"
 #include "meshedit.h"
 #include "meshes.h"
 #include "modifiers.h"
@@ -176,28 +177,6 @@ private:
     FaceList m_faces;
     std::vector<std::array<int, 3>> m_triangles;
 };
-
-// The rows whose shape may change with the frame: by bones or shapes, or by what cuts them.
-QVector<bool> reshapedRows(const QVector<SceneObject> &objects, const QVector<bool> &animated) {
-    QVector<bool> rows = bentRows(objects, animated);
-    if (!hasCuts(objects))
-        return rows;
-    QHash<QString, int> byKey;
-    for (int row = 0; row < objects.size(); ++row)
-        byKey.insert(objects[row].key, row);
-    // One that is cut may cut another.
-    for (bool more = true; more;) {
-        more = false;
-        for (int row = 0; row < objects.size(); ++row) {
-            if (rows[row])
-                continue;
-            for (const QString &key : cutBy(objects[row]))
-                if (const int other = byKey.value(key, -1); other >= 0 && (animated[other] || rows[other]))
-                    rows[row] = more = true;
-        }
-    }
-    return rows;
-}
 
 // The parts of a mesh that hang together, each a shape with no hollows and the
 // solid it is. filled says whether one of them had hollows that are lost.
@@ -984,6 +963,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
         if (place.keys.isEmpty() && turn.keys.isEmpty())
             unmoved << nameAt(i);
     }
+    QStringList grounded;
     backend.editRigs(QList<int>(movers.cbegin(), movers.cend()), [&](SceneObject &object) {
         // What it did from there on before goes, as when this is done a second time.
         for (Channel channel : {Channel::Position, Channel::Rotation})
@@ -1005,6 +985,10 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
                     if (key.frame >= from)
                         removeKey(&object.tracks, channel, key.frame);
             }
+        // It falls now rather than walks, and what it was on level ground is no part of that.
+        if (object.ground.isSet() && trackFor(object.tracks, Channel::Position))
+            grounded << nameOf(object);
+        object.ground = {};
         for (const Track &track : tracks.value(object.id))
             for (const Key &key : track.keys)
                 setKey(&object.tracks, track.channel, key.frame, key.value, key.ease);
@@ -1049,6 +1033,8 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
         words << QString("never moved: %1").arg(someOf(unmoved));
     if (!filled.isEmpty())
         words << QString("hit things as if their hollows were filled: %1; what stands still has its true shape, and so has what is made of parts that don't join").arg(someOf(filled));
+    if (!grounded.isEmpty())
+        words << groundForgotten(grounded);
     outcome->extra.insert("said", words);
     outcome->ids = movers;
     return true;

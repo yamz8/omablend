@@ -37,6 +37,9 @@ struct MergeResult {
     // numbers are 1 and up in that order, their parents' among them.
     SceneState scene;
     QVector<MergeConflict> conflicts;
+    // Those whose keys are now some of the one and some of the other, so that what
+    // they were before they were put on the ground is known no more.
+    QVector<MergeConflict> ungrounded;
 };
 MergeResult mergeScenes(const SceneState &base, const SceneState &mine, const SceneState &theirs, const MergeOptions &options = {});
 

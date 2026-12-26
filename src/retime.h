@@ -83,6 +83,9 @@ struct RetimeReport {
     QVector<RetimeHeld> held;
     QVector<RetimeRecorded> recorded;
     QVector<RetimeLost> replaced;
+    // Those of which it is no longer known what they were before they were put on
+    // the ground, as only the keys they have now could be retimed.
+    QVector<int> ungrounded;
 };
 
 struct RetimeProblem {

@@ -300,7 +300,8 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     }
     case Type::Refs: {
         const QJsonArray list = value.toArray();
-        if (!value.isArray() || list.isEmpty())
+        // Only ground's body may be none, as leaving it out has one found.
+        if (!value.isArray() || (list.isEmpty() && field.name != "body"))
             return fail("a list of objects' indexes or names");
         for (const QJsonValue &item : list)
             if (!isRef(item) && !(item.isObject() && item.toObject().size() == 1 && item.toObject().value("collection").isString()))

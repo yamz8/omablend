@@ -53,7 +53,8 @@ Side sideOf(const SceneState &state) {
 
 class Merger {
 public:
-    Merger(const MergeOptions &options, QVector<MergeConflict> *conflicts) : m_options(options), m_conflicts(conflicts) {}
+    Merger(const MergeOptions &options, QVector<MergeConflict> *conflicts, QVector<MergeConflict> *ungrounded = nullptr)
+        : m_options(options), m_conflicts(conflicts), m_ungrounded(ungrounded) {}
     // One that moves the beginning on instead, to what was taken since where
     // mine still has it.
     static Merger sinceTaken(const MergeOptions &options) {
@@ -69,6 +70,7 @@ public:
         if (!m_conflicts->contains(one))
             *m_conflicts << one;
     }
+    void unground() { *m_ungrounded << MergeConflict{m_id, m_name, "ground"}; }
     // The value both together come to.
     template <typename T>
     T pick(const T &base, const T &mine, const T &theirs, const char *field) {
@@ -84,7 +86,7 @@ public:
 
 private:
     const MergeOptions &m_options;
-    QVector<MergeConflict> *m_conflicts;
+    QVector<MergeConflict> *m_conflicts, *m_ungrounded;
     bool m_sinceTaken = false;
     QString m_id, m_name;
 };
@@ -124,6 +126,34 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
             merged << one;
     std::sort(merged.begin(), merged.end(), [](const Track &a, const Track &b) { return a.channel < b.channel; });
     return merged;
+}
+
+// What the ground made of a motion is remembered beside its keys, and says nothing
+// of any other keys: with those of one version and the memory of the other, all they
+// differ in would count as changed by hand. So it goes with the keys. Where those are
+// some of the one and some of the other there is none, which is told. The tracks of
+// `object` are the merged ones already.
+void mergeGround(Merger &merger, SceneObject *object, const SceneObject &base, const SceneObject &mine, const SceneObject &theirs) {
+    object->ground = mine.ground;
+    if (mine.ground == theirs.ground)
+        return;
+    if (merger.movesBeginning()) {
+        object->ground = base.ground;
+        return;
+    }
+    const auto has = [object](const SceneObject &one) {
+        return std::all_of(std::begin(groundedChannels), std::end(groundedChannels), [&](Channel channel) {
+            const Track *a = trackFor(object->tracks, channel), *b = trackFor(one.tracks, channel);
+            return a && b ? *a == *b : !a && !b;
+        });
+    };
+    const bool asMine = has(mine), asTheirs = has(theirs);
+    if (asTheirs && (!asMine || mine.ground == base.ground))
+        object->ground = theirs.ground;
+    else if (!asMine) {
+        object->ground = {};
+        merger.unground();
+    }
 }
 
 // Number by number and formula by formula.
@@ -207,6 +237,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.hairs = merger.pick(b.hairs, m.hairs, t.hairs, "hair");
     o.particles = merger.pick(b.particles, m.particles, t.particles, "particles");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
+    mergeGround(merger, &o, b, m, t);
     // One side may have taken away a number the other gave keys.
     dropLostNumberKeys(&o);
     o.extra = merger.pick(b.extra, m.extra, t.extra, "notes");
@@ -405,7 +436,7 @@ void moveOn(const MergeOptions &options, Side *base, SceneState *state, const Si
 MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState, const SceneState &theirState, const MergeOptions &asked) {
     MergeResult result;
     MergeOptions options = asked;
-    Merger merger(options, &result.conflicts);
+    Merger merger(options, &result.conflicts, &result.ungrounded);
     SceneState baseState = beginning;
     Side base = sideOf(beginning);
     const Side mine = sideOf(mineState), theirs = sideOf(theirState);

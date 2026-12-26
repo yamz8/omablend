@@ -40,3 +40,7 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects);
 
 // The lasting ids of what an object's modifiers name, each once.
 QVector<QString> cutBy(const SceneObject &object);
+
+// The rows whose shape may change with the frame: by bones or shapes, or by what cuts them.
+// animated is as animatedRows() has it.
+QVector<bool> reshapedRows(const QVector<SceneObject> &objects, const QVector<bool> &animated);

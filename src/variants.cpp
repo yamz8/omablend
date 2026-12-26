@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "agentcommands.h"
+#include "ground.h"
 #include "heldimages.h"
 #include "scenelock.h"
 
@@ -62,6 +63,19 @@ QJsonArray conflictsJson(const QVector<MergeConflict> &conflicts) {
     return list;
 }
 } // namespace
+
+void tellUngrounded(const MergeResult &merged, QJsonObject *result) {
+    if (merged.ungrounded.isEmpty())
+        return;
+    QJsonArray list;
+    QStringList names;
+    for (const MergeConflict &one : merged.ungrounded) {
+        list << QJsonObject{{"id", one.id}, {"name", one.name}};
+        names << '"' + one.name + '"';
+    }
+    result->insert("ungrounded", list);
+    result->insert("said", QJsonArray{groundForgotten(names)});
+}
 
 QString variantsFolder(const QString &scenePath) {
     const QFileInfo info(scenePath);
@@ -203,6 +217,7 @@ bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &
         return refuse(QString("Nothing was changed: the scene and the variant both changed the same things since the variant was made. %1. "
                               "Say which to go by: prefer the variant's, or the scene's.")
                           .arg(conflictsText(merged.conflicts)));
+    tellUngrounded(merged, result);
     const QJsonObject changes = diffScenes(mine, merged.scene);
     result->insert("changes", diffShort(changes));
     if (const QString refused = refusedByRules(changes); !refused.isEmpty())
@@ -246,6 +261,7 @@ bool updateVariant(const OpenVariant &variant, const Backend &scene, const QStri
                                     .arg(conflictsText(merged.conflicts)));
         return false;
     }
+    tellUngrounded(merged, result);
     result->insert("changes", diffShort(diffScenes(mine, merged.scene)));
     // Opened anew, for what the file holds that a merge knows nothing of.
     Backend file;
