@@ -87,7 +87,7 @@ about something, do what serves its purpose best and tell the person in a few
 lines in `notes.txt` in your working folder. If all is as the task says, write
 no notes."""
 
-COMMANDS = {"baseline": ["check", "render"], "tools": ["check", "render", "edit", "describe", "look", "guide", "recipe"]}
+COMMANDS = {"baseline": ["check", "render"], "tools": ["check", "render", "edit", "describe", "look", "match", "guide", "recipe"]}
 
 WRAPPER = """#!/bin/bash
 # The omablend of one benchmark run: only {commands}, each call logged.
@@ -139,9 +139,9 @@ right you may run `omablend check <scene> --json` and `omablend render <scene>
 <out.png> [--size WxH] [--frame n]`, and look at the PNGs you render. Use no
 other omablend command.""",
     "tools": """Build the scene with `omablend edit`, and see whether it is right with
-`omablend describe` and `omablend look`, as the guide describes. `omablend guide
-<topic>` prints more of the guide, and `omablend recipe` ready-made shapes. You
-may also write the .omablend file yourself, and run `omablend check <scene> --json` and
+`omablend describe` and `omablend look`, as the guide describes; `omablend match`
+compares it with a picture. `omablend guide <topic>` prints more of the guide,
+and `omablend recipe` ready-made shapes. You may also write the .omablend file yourself, and run `omablend check <scene> --json` and
 `omablend render <scene> <out.png> [--size WxH] [--frame n]` and look at the
 PNGs you render. Use no other omablend command.""",
 }
