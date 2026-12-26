@@ -354,6 +354,8 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
                         *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
+                if (evaluatedMesh(before).isEmpty())
+                    *error += ": it makes nothing with its numbers as they are now";
                 PolyMesh made;
                 QVector<ShapeKey> shapes;
                 QString why;

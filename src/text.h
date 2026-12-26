@@ -2,6 +2,7 @@
 
 #include <QJsonValue>
 #include <QString>
+#include <QStringList>
 
 struct PolyMesh;
 
@@ -55,6 +56,8 @@ struct Text {
 // The text's mesh, or an empty one with why, in plain English: nothing to be
 // seen in the string, or no way to draw fonts. Needs a QGuiApplication.
 PolyMesh textMesh(const Text &text, QString *why = nullptr);
+// The attributes a text's faces have: "letter", "word" and "line".
+const QStringList &textMarks();
 // Whether the font it names is here, or it names none.
 bool hasFont(const Text &text);
 // What isn't drawn as it was asked for, in plain English, or empty: a font

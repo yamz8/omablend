@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "attributes.h"
+#include "text.h"
 #include "smoothing.h"
 #include "depthoffield.h"
 #include "leftout.h"
@@ -153,7 +154,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             // Which face wears which material is in the file, as pieces.
             const bool parted = !shownParts(object).isEmpty();
             for (const Attribute &attribute : object.mesh.attributes)
-                if (attribute.name != u"uv" && !saidByNormals(object.mesh, attribute, object.material.shading) && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
+                if (attribute.name != u"uv" && !(object.mesh.text && textMarks().contains(attribute.name)) && !saidByNormals(object.mesh, attribute, object.material.shading) && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
                     attributes << attribute.name;
         }
         QStringList keyed;
@@ -180,7 +181,8 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     if (const qsizetype cuts = cameraCuts(objects).size(); cuts > 0)
         said << QStringLiteral("glTF has no cuts between cameras: %1 left out. The cameras are all there.")
                     .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
-    say(cutWhileMoving(objects), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    say(cutWhileMoving(objects), QStringLiteral("What cuts and recipes make of these changes over time, and is as it is at rest: %1."));
+    say(emptyAtRest(objects), QStringLiteral("Nothing is to be seen of these at rest, so there is nothing of them in the file; give their numbers a rest where they are whole: %1."));
     say(lamps, QStringLiteral("Lamps fade faster in glTF than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
     say(dark, QStringLiteral("Hidden lights are in the file with no light: %1."));

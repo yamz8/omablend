@@ -957,7 +957,8 @@ RecipeMade makeRecipe(const Recipe &recipe, const RecipeGiven &given, const QStr
         result.mesh = maker.made(name).mesh;
         result.parts = maker.parts();
         result.mesh.makePlain();
-        if (result.mesh.isEmpty())
+        result.nothing = result.mesh.isEmpty();
+        if (result.nothing)
             result.trouble = "it makes nothing at all";
     } catch (const Trouble &trouble) {
         result.mesh = {};

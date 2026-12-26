@@ -254,6 +254,11 @@ PolyMesh textMesh(const Text &text, QString *why) {
     return mesh;
 }
 
+const QStringList &textMarks() {
+    static const QStringList names{QStringLiteral("letter"), QStringLiteral("word"), QStringLiteral("line")};
+    return names;
+}
+
 bool hasFont(const Text &text) { return text.font.isEmpty() || !qGuiApp || isInstalled(text.font); }
 
 QString textWarning(const Text &text) {

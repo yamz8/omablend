@@ -1984,7 +1984,8 @@ QStringList Writer::leftOut() const {
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)
         said << QStringLiteral("USD has no cuts between cameras: %1 left out. The cameras are all there.")
                     .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
-    say(cutWhileMoving(others), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    say(cutWhileMoving(others), QStringLiteral("What cuts and recipes make of these changes over time, and is as it is at rest: %1."));
+    say(emptyAtRest(others), QStringLiteral("Nothing is to be seen of these at rest, so there is nothing of them in the file; give their numbers a rest where they are whole: %1."));
     QStringList unread;
     for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
         if (image->isEmpty())
