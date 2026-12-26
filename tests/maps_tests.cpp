@@ -447,6 +447,16 @@ private slots:
         QVERIFY(mean(glow, 0.6, 0.1, 0.9, 0.9)[1] > 0.4f);
         QVERIFY(mean(glow, 0.1, 0.1, 0.4, 0.9)[1] < 0.15f);
 
+        // The halo is round what glows alone, by a picture, by the image and by
+        // itself.
+        for (const QString &texture : {"'emission': 'glow.png'", "'image': 'glow.png'"}) {
+            const QImage halo = drawn("q-halo", texture, "'emission': 4, 'color': '#ffffff'"), none = drawn("q-none", texture, "'emission': 0, 'color': '#ffffff'");
+            const float beside = mean(halo, 0.45, 0.4, 0.48, 0.6)[1] - mean(none, 0.45, 0.4, 0.48, 0.6)[1], far = mean(halo, 0.03, 0.4, 0.06, 0.6)[1] - mean(none, 0.03, 0.4, 0.06, 0.6)[1];
+            QVERIFY2(beside > 0.05 && beside > 5 * std::abs(far), qPrintable(QString("%1 %2 %3").arg(texture).arg(beside).arg(far)));
+        }
+        const QImage lamp = drawn("q-lamp", "'normal': 'missing.png'", "'emission': 4, 'color': '#ffffff', 'scale': [1, 1, 1]");
+        QVERIFY(mean(lamp, 0.2, 0.45, 0.23, 0.55)[1] > mean(lamp, 0.01, 0.01, 0.04, 0.04)[1] + 0.05);
+
         const QImage shade = drawn("q-shade", "'occlusion': 'right.png'", "'metallic': 0");
         QVERIFY2(mean(shade, 0.1, 0.1, 0.4, 0.9)[1] < 0.8f * mean(shade, 0.6, 0.1, 0.9, 0.9)[1],
                  qPrintable(QString("%1 %2").arg(mean(shade, 0.1, 0.1, 0.4, 0.9)[1]).arg(mean(shade, 0.6, 0.1, 0.9, 0.9)[1])));

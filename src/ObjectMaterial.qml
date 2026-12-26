@@ -79,9 +79,10 @@ Q3D.PrincipledMaterial {
     // What glows with an image glows as the image is, a screen its picture,
     // unless another says what does.
     emissiveMap: emission > 0 ? glowImage.ok ? glowMap : colorImage.ok && mapOf("image") !== "" ? colorMap : null : null
-    // Does nothing without a height map but tell the glow's pass, which
-    // can't see the image, that there is one (see emission.augment).
-    heightAmount: !emissiveMap ? 0 : glowImage.ok ? 1 : 2
+    // Tells the glow's pass, which can't see the image, that there is one (see
+    // emission.augment). It is how much an occlusion map counts, so without one
+    // it does nothing, and with one nothing that shows.
+    occlusionAmount: !emissiveMap ? 1 : glowImage.ok ? 0.998 : 0.996
     // What is cut out isn't there at all; what is soft is laid over what is
     // behind it. Quick 3D (6.12) leaves the holes out of the shadows, and out of
     // the depth it draws first, only with this way of drawing the depth, and has

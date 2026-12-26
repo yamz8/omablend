@@ -1,7 +1,9 @@
 #include "objexport.h"
 
+#include <QBuffer>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QSaveFile>
@@ -81,6 +83,24 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         placed.insert(path, name);
         return name;
     };
+    // A grey picture of what is clear, which some programs read by its grey and
+    // others, as Blender, by its alpha: so it has both.
+    auto placeClear = [&](const QString &path) -> QString {
+        const QString key = "clear " + path;
+        if (const auto found = placed.constFind(key); found != placed.constEnd())
+            return *found;
+        const QImage grey = sceneimage::load(path);
+        const QImage both = sceneimage::withAlpha(grey, grey, 0);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        QString why;
+        const QString name = !both.isNull() && both.save(&buffer, "PNG")
+            ? placeBytes(QFileInfo(path).completeBaseName().simplified().replace(' ', '_') + "-clear.png", bytes, folder, &placedNames, &why)
+            : QString();
+        placed.insert(key, name);
+        return name;
+    };
     // Writes a material, and returns whether it has images that need
     // coordinates to lie by.
     auto writeMaterial = [&](const WornMaterial &one, const QString &name) {
@@ -135,7 +155,7 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
                 mtl += "map_Bump " + clamp + normal + "\n";
             if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())
                 mtl += "map_Pr " + clamp + rough + "\n";
-            const QString metal = place(texture.metallic), clear = texture.isClear() ? place(texture.opacity.isEmpty() ? texture.image : texture.opacity) : QString();
+            const QString metal = place(texture.metallic), clear = !texture.isClear() ? QString() : texture.opacity.isEmpty() ? place(texture.image) : placeClear(texture.opacity);
             if (!metal.isEmpty())
                 mtl += "map_Pm " + clamp + metal + "\n";
             if (!clear.isEmpty())
