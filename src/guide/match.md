@@ -76,6 +76,8 @@ What it says of each number:
   the picture. Look at the sheet, and mend that thing's form first.
 - What repeats itself, shelves, slats, a row of books, can come to lie one step
   off and look sure. The sheet shows it; a pin on a corner settles it.
+- `TAKING SHAPE`, `so far`: the scene covers what the pictures show, but few of its
+  edges are in place yet. It is written; another fit from there goes on with it.
 - `NO MATCH`: nothing was written. The camera is most likely too far off.
 
 ## When the camera is far off: pins

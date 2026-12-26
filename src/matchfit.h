@@ -76,6 +76,7 @@ struct FittedNumber {
         Unsure,     // The picture hardly tells, or tells it only together with others.
         Doubtful,   // Little of what it changes is found.
         Unmatched,  // What it changes isn't found in the picture.
+        Forming,    // The same where all of it is still taking shape: the best so far.
     };
     QString name;
     double was = 0, now = 0;
@@ -99,6 +100,10 @@ struct Fitted {
     double byChance = 0;
     bool matches = false; // Whether most of it lies on the picture, and more than chance has it.
     bool better = false;  // Than it was.
+    // Whether it only covers what the pictures show, with few of its edges just
+    // where they are to be: a form that is laid out and still to be worked on.
+    bool forming = false;
+    double covered = 0; // How much of what either covers both do, if the pictures tell.
     QStringList astray;   // The objects that don't, though,
     QStringList doubtful; // and those of which only a part is found.
     int rounds = 0, starts = 0;

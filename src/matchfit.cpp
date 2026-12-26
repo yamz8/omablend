@@ -168,7 +168,9 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     fitted->better = on > fitted->foundBefore + 0.005 || (on > fitted->foundBefore - 0.02 && best != start && isFound(on, fitted->byChance));
     // What is only laid out as yet, with much still to be formed, has few of its
     // edges just where they are to be, and yet covers what it should.
-    fitted->matches = isFound(on, fitted->byChance) || (coveredBy(fitted->after) > 0.9 && on > 2 * fitted->byChance + 0.1);
+    fitted->covered = coveredBy(fitted->after);
+    fitted->forming = !isFound(on, fitted->byChance) && fitted->covered > 0.9 && on > 2 * fitted->byChance + 0.1;
+    fitted->matches = isFound(on, fitted->byChance) || fitted->forming;
     fitted->ops = open.with(fitter.ownOf(best));
     const std::vector<double> off = fitter.pins(best);
     for (qsizetype i = 0; i < open.pins().size(); ++i)
@@ -194,6 +196,10 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     if (!fitted->matches)
         for (FittedNumber &number : fitted->numbers)
             number.state = FittedNumber::Unmatched;
+    if (fitted->forming)
+        for (FittedNumber &number : fitted->numbers)
+            if (number.state == FittedNumber::Unmatched || number.state == FittedNumber::Doubtful)
+                number.state = FittedNumber::Forming;
     return true;
 }
 
@@ -204,6 +210,7 @@ QString stateName(FittedNumber::State state) {
     case FittedNumber::Unsure: return "undetermined";
     case FittedNumber::Doubtful: return "doubtful";
     case FittedNumber::Unmatched: return "not in the picture";
+    case FittedNumber::Forming: return "so far";
     }
     return {};
 }
@@ -230,7 +237,7 @@ QJsonObject toJson(const Fitted &fitted) {
     QJsonArray pins;
     for (const FittedPin &pin : fitted.pins)
         pins << QJsonObject{{"pin", pin.text}, {"off", QString::number(pin.off, 'f', 1).toDouble()}};
-    return {{"matches", fitted.matches}, {"better", fitted.better}, {"notMatched", QJsonArray::fromStringList(fitted.astray)}, {"doubtful", QJsonArray::fromStringList(fitted.doubtful)}, {"numbers", numbers}, {"pins", pins}, {"ops", fitted.ops}, {"views", after},
+    return {{"matches", fitted.matches}, {"forming", fitted.forming}, {"better", fitted.better}, {"notMatched", QJsonArray::fromStringList(fitted.astray)}, {"doubtful", QJsonArray::fromStringList(fitted.doubtful)}, {"numbers", numbers}, {"pins", pins}, {"ops", fitted.ops}, {"views", after},
             {"onBefore", tidy(fitted.foundBefore)}, {"onAfter", tidy(fitted.foundAfter)}, {"byChance", tidy(fitted.byChance)}, {"rounds", fitted.rounds}, {"starts", fitted.starts}, {"early", fitted.early}};
 }
 
@@ -238,12 +245,21 @@ QStringList toText(const Fitted &fitted) {
     QStringList lines;
     const auto percent = [](double share) { return QString::number(share * 100, 'f', 0) + "%"; };
     const QString told = QString("%1 of the scene's edges lie on the picture's, %2 before; chance gives %3").arg(percent(fitted.foundAfter), percent(fitted.foundBefore), percent(fitted.byChance));
-    lines << (!fitted.matches ? "NO MATCH: " : fitted.astray.isEmpty() && fitted.doubtful.isEmpty() ? "The scene matches: " : "Most of the scene matches: ") + told + '.';
+    if (fitted.forming)
+        lines << QString("TAKING SHAPE: the scene and what the pictures show share %1 of what they cover, but only ").arg(percent(fitted.covered)) + told + ". Go on from it with another fit.";
+    else
+        lines << (!fitted.matches ? "NO MATCH: " : fitted.astray.isEmpty() && fitted.doubtful.isEmpty() ? "The scene matches: " : "Most of the scene matches: ") + told + '.';
     if (fitted.early)
         lines << "STOPPED EARLY, as it had done all the work one fit may: this is the best so far. Go on from it with another fit, let it do more (--effort 3), or open fewer numbers at a time.";
-    if (fitted.matches && !fitted.astray.isEmpty())
+    if (fitted.forming) {
+        // Much of each is still off, so which it is of the two says little.
+        QStringList left = fitted.astray + fitted.doubtful;
+        left.removeDuplicates();
+        if (!left.isEmpty())
+            lines << "STILL OFF in places: " + left.join(", ") + ". The sheet shows where.";
+    } else if (fitted.matches && !fitted.astray.isEmpty())
         lines << "NOT MATCHED: " + fitted.astray.join(", ") + ". What that says of the rest is less sure: see below.";
-    if (fitted.matches && !fitted.doubtful.isEmpty())
+    if (fitted.matches && !fitted.forming && !fitted.doubtful.isEmpty())
         lines << "DOUBTFUL: " + fitted.doubtful.join(", ") + ". Only part of their edges is found, so look at the sheet.";
     if (!fitted.matches)
         lines << "  What the numbers ended at means nothing, so it isn't listed; --json has it.";
@@ -259,6 +275,7 @@ QStringList toText(const Fitted &fitted) {
             break;
         case FittedNumber::Doubtful: line += QString(", give or take %1, but DOUBTFUL: little of what it changes is found in the picture").arg(number.giveOrTake, 0, 'g', 2); break;
         case FittedNumber::Unmatched: line += ", NOT TO BE TRUSTED: what it changes isn't found in the picture"; break;
+        case FittedNumber::Forming: line += ", so far"; break;
         }
         lines << line;
     }

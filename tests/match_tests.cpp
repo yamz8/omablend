@@ -594,6 +594,20 @@ private slots:
             QCOMPARE(number.now, again.now(name));
     }
 
+    // A form that covers what the picture shows, with few of its edges in place,
+    // is told as that, not as one that matches and is not matched at once.
+    void aFormIsToldAsTakingShape() {
+        Match::Fitted fitted;
+        fitted.matches = fitted.forming = fitted.better = true;
+        fitted.covered = 0.96, fitted.foundAfter = 0.42, fitted.foundBefore = 0.25, fitted.byChance = 0.05;
+        fitted.astray = fitted.doubtful = QStringList{"Duck"};
+        fitted.numbers << Match::FittedNumber{"Duck.body.at.x", 0, 0.1, 0.01, Match::FittedNumber::Forming, {}};
+        const QString text = Match::toText(fitted).join('\n');
+        QVERIFY2(text.startsWith("TAKING SHAPE") && text.contains("96%") && text.contains("STILL OFF in places: Duck.") && text.contains("so far"), qPrintable(text));
+        QVERIFY2(!text.contains("NOT MATCHED") && !text.contains("DOUBTFUL") && !text.contains("matches"), qPrintable(text));
+        QCOMPARE(Match::toJson(fitted).value("forming").toBool(), true);
+    }
+
     // What takes a while says meanwhile how it goes.
     void aFitSaysHowItGoes() {
         Match::OpenOps open;
