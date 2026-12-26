@@ -20,6 +20,7 @@
 #include "depthoffield.h"
 #include "environment.h"
 #include "modelling.h"
+#include "sculptshown.h"
 #include "shapeops.h"
 
 // Whether an operation has the shape its table entry says, before anything is
@@ -952,6 +953,10 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
         if (remove && op->size() != 4) {
             *why = "remove takes the object and the attribute's name, and nothing else";
+            return false;
+        }
+        if (!remove && op->value("name").toString() == maskAttribute) {
+            *why = QString("\"%1\" is where sculpting keeps what its mask holds still: give the attribute another name, or use sculpt with the mask brush").arg(maskAttribute);
             return false;
         }
         if (all && (op->contains("faces") || op->contains("points") || (op->contains("edges") && !op->value("edges").isArray()))) {
