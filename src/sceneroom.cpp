@@ -97,16 +97,28 @@ QVector<int> settleMade(QVector<SceneObject> *objects) {
         const auto same = std::find_if(first, last, [&](const Asked &one) { return sameSource(one.mesh, object.mesh); });
         PolyMesh mesh = object.mesh;
         bool in;
+        qint64 lacked = 0;
         if (same != last) {
             mesh = same->mesh;
             in = same->in && room.takes(roomOf(mesh) / copiesPerRoom);
         } else {
             in = !room.closed() || madeAtMost(mesh) <= room.left();
-            if (in && object.unmade && mesh.isEmpty())
-                mesh = madeAgain(mesh);
-            in = in && room.takes(roomOf(mesh));
+            if (in && object.unmade && mesh.isEmpty()) {
+                if (object.lacked > room.left())
+                    lacked = object.lacked;
+                else
+                    mesh = madeAgain(mesh);
+            }
+            if (in) {
+                const qint64 size = std::max(lacked, roomOf(mesh));
+                in = room.takes(size);
+                lacked = in ? 0 : size;
+            }
             asked.insert(hash, {in ? mesh : object.mesh, in});
         }
+        // No content, so nobody is told.
+        if (lacked != object.lacked && (lacked > 0 || in))
+            (*objects)[row].lacked = lacked;
         // One left out before may have been given a new mesh since.
         if (in ? !object.unmade : object.unmade && object.mesh.isEmpty())
             continue;

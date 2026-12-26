@@ -85,13 +85,18 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why, qint64 
         if (object.size() > 1)
             return fail("a curve makes its own mesh, so it stands alone, with no vertices or faces");
         Curve curve;
-        // One of too many points is there with nothing to draw, so that the
-        // rest of the scene opens and it can be mended or removed.
-        bool tooLarge = false;
-        if (!curveFromJson(object.value("curve"), &curve, why, &tooLarge))
+        if (!curveFieldsFromJson(object.value("curve"), &curve, why))
             return false;
-        if (mesh->curve = std::make_shared<const Curve>(curve); *made <= sceneRoom)
+        // One of too many points is there with nothing to draw, so that the
+        // rest of the scene opens and it can be mended or removed. One that no
+        // shape comes of is refused, where there was room to try.
+        if (mesh->curve = std::make_shared<const Curve>(curve); *made <= sceneRoom) {
             *mesh = curveMesh(curve);
+            if (!mesh->curve) {
+                *why = curveProblem(curve);
+                return false;
+            }
+        }
         *made += roomOf(*mesh);
         return true;
     }

@@ -491,7 +491,7 @@ std::shared_ptr<const TriangleTree> surfaceOf(const Shape &shape, int part) {
     const Piece &piece = shape.cast->form->pieces[size_t(part)];
     if (piece.triangles > mostTriangles || piece.triangles < 1)
         return nullptr;
-    return shape.kept->of<TriangleTree>(*shape.parts[part].surface, [&] {
+    return shape.kept->of<TriangleTree>(shape.surfaces->of(part), [&] {
         const auto order = shape.kept->of<TriangleTree::Order>(piece.order, [&] {
             const PolyMesh &mesh = shape.cast->form->mesh;
             QVector<int> corners;
@@ -582,6 +582,7 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
         shape.cast = casts[cast].cast;
         shape.kept = kept;
         shape.placed = std::make_shared<Kept::Place>();
+        shape.surfaces = std::make_shared<Surfaces>();
         place(shape, objects[row]);
     });
     return shapes;

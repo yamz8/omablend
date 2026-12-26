@@ -47,7 +47,7 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
     QJsonArray list;
     for (int id : ids) {
         const SceneObject &object = run.object(id);
-        if (object.mesh.text)
+        if (object.mesh.text && !object.unmade)
             if (const QString wrong = textWarning(*object.mesh.text); !wrong.isEmpty())
                 list << nameOf(object) + "'s text: " + wrong;
         if (object.mesh.blend)

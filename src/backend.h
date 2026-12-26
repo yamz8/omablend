@@ -136,6 +136,9 @@ struct SceneObject {
     // Whether its modifiers are left out, as the scene has no room for them, or
     // what its curve, text or blend makes is (see sceneroom.h). No content.
     bool overRoom = false, unmade = false;
+    // How much room what is unmade would take, or 0 while that isn't known: it
+    // isn't to be made at every change to the scene only to be left out again.
+    qint64 lacked = 0;
     // How far each bone of its skin is from rest, in the mesh's own space;
     // none while they are all at rest (see skin.h). No content either.
     QVector<QMatrix4x4> posed;

@@ -124,3 +124,6 @@ QJsonObject curveToJson(const Curve &curve);
 // With tooLarge, one that only comes to too many points is read all the same
 // and told there: a scene that has one can still be opened, and it mended.
 bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why, bool *tooLarge = nullptr);
+// The same without asking whether a shape comes of it, which takes as long as
+// making it: for who makes it next, or has no room for it.
+bool curveFieldsFromJson(const QJsonValue &value, Curve *curve, QString *why);

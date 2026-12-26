@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "backend.h"
@@ -159,7 +160,20 @@ struct Part {
     // Whether all of its underside, or its upper side, is at one level, as a
     // box's is: then its level says all there is to say of it.
     bool levelUnder = false, levelOver = false;
-    std::shared_ptr<Kept::Place> surface = std::make_shared<Kept::Place>();
+};
+
+// Where the sorted triangles of an object's parts are kept, a place for each that
+// was asked for: few are, and a scene may have millions of parts.
+class Surfaces {
+public:
+    Kept::Place &of(int part) {
+        const std::lock_guard held(m_lock);
+        return m_places[part];
+    }
+
+private:
+    std::mutex m_lock;
+    std::unordered_map<int, Kept::Place> m_places; // One stays where it is as more come.
 };
 
 // An object's points and directions in the scene.
@@ -213,6 +227,7 @@ struct Shape {
     float tolerance = describeTolerance;
     std::shared_ptr<Kept> kept;
     std::shared_ptr<Kept::Place> placed;
+    std::shared_ptr<Surfaces> surfaces;
 };
 
 // Its vertices in the scene, made anew.

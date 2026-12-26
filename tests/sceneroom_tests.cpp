@@ -200,6 +200,23 @@ private slots:
         QCOMPARE(leftOutOf(backend.storedObjects()), (QVector<int>{2, 3}));
         QCOMPARE(backend.storedObjects()[1].mesh, whole[2].mesh);
         QCOMPARE(backend.objects()[1].mesh, whole[2].mesh);
+
+        // How large it came to is remembered, so that it isn't made at every
+        // change only to be left out again.
+        QVERIFY(objects[2].lacked > sceneRoom - 2 * one);
+
+        // What there is no room for is only read: making it to see whether a
+        // shape comes of it takes as long as drawing it. Where there is room
+        // it is refused as before.
+        QJsonObject nowhere = curve(3);
+        nowhere.insert("mesh", QJsonObject{{"curve", QJsonObject{{"points", QJsonArray{QJsonArray{0, 0, 0}, QJsonArray{0, 0, 0}}}, {"radius", 0.1}}}});
+        const QByteArray last = sceneOf({curve(0), curve(1), curve(2), nowhere});
+        QVector<SceneObject> opened;
+        SceneError error;
+        QVERIFY(sceneFromJson(last, &opened, &error));
+        QCOMPARE(opened.size(), 4);
+        sceneRoom = 100 * one;
+        QVERIFY(!sceneFromJson(last, &opened, &error));
     }
 
     // A batch is asked about once it is done, and says what is left out.
