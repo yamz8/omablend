@@ -10,7 +10,7 @@ the same neutral form; and a protocol for runs and what they cost
 run a task on the first eight graded tasks: both programs average 99
 (`results/2026-12-25-blender-1.jsonl`), and Omablend with a shorter guide 100
 (`results/2026-12-25-short-guide.jsonl`). So those eight don't tell the two
-apart by score. Three harder ones have been added since, and not yet compared.
+apart by score. Three harder ones have been added since.
 
 One run each of the three tasks added after it (`results/2026-12-25-harder-1.jsonl`), Omablend and then Blender:
 `step-climber` 100 and 100 (280 and 389 s), `from-a-photo` 97.5 and 99.7 (2297 and 1191 s), `carved-bird`
@@ -18,6 +18,13 @@ One run each of the three tasks added after it (`results/2026-12-25-harder-1.jso
 left the 3D program and wrote programs of their own to fit a scene to a picture, which Blender's does in one Python
 session. In `from-a-photo` the Blender agent saw some of the other's starting values in the list of running
 programs, and says that it used none.
+
+The two that go by pictures were done once more by fresh Omablend agents on 26 December, with `match` and `blend`
+(`results/2026-12-26-redo-1.jsonl`); Blender's runs are those above. `from-a-photo`: 98.4 in 431 s, where it was 2297 s.
+`carved-bird`: 100 in 1204 s, where it was 1295 s: the agent opened some fifty numbers at once, had no answer after
+minutes, and wrote a program of its own again. By then it had also seen a few lines of other jobs' output, among them
+the names of two of its checks, which it says it didn't use. One run each: the first difference is far larger than
+runs vary by, the second isn't.
 
 ```
 bench/
