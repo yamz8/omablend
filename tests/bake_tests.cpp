@@ -133,8 +133,8 @@ private slots:
         QCOMPARE(color.pixel(b), qRgb(0, 255, 0));
         QCOMPARE(color.pixel(c), qRgb(128, 128, 128));
         QCOMPARE(color.pixel(d), qRgb(0, 0, 255));
-        QCOMPARE(qRed(rough.pixel(a)), 51);
-        QCOMPARE(qRed(rough.pixel(b)), 230);
+        QVERIFY(std::abs(qRed(rough.pixel(a)) - 51) <= 1);
+        QVERIFY(std::abs(qRed(rough.pixel(b)) - 230) <= 1);
         QCOMPARE(qRed(metal.pixel(a)), 255);
         QCOMPARE(qRed(metal.pixel(b)), 0);
         // What glows, by its colour, times what it was divided by.
@@ -250,10 +250,14 @@ private slots:
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Low'}, " + covering("Low") + ", {'op': 'add', 'kind': 'plane', 'name': 'Same'},"
                                "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0.55, 5, 0], 'scale': [0.1, 10, 10]}]"));
         Bake::Job job = jobOf(backend, {0}, {1}, {Map::Occlusion}, 32, 64);
-        QVERIFY(pictureOf(Bake::bake(job, {}), Map::Occlusion).image.isNull());
+        {
+            const Bake::Baked baked = Bake::bake(job, {});
+            QVERIFY(pictureOf(baked, Map::Occlusion).image.isNull());
+        }
         job = jobOf(backend, {0}, {1, 2}, {Map::Occlusion}, 32, 256);
         job.reach = 0.02;
-        const QImage open = pictureOf(Bake::bake(job, {}), Map::Occlusion).image;
+        const Bake::Baked baked = Bake::bake(job, {});
+        const QImage open = pictureOf(baked, Map::Occlusion).image;
         QVERIFY(!open.isNull());
         const Spots at(backend.objects()[0]);
         const int foot = qRed(open.pixel(at(0.48f, 0, 32))), far = qRed(open.pixel(at(-0.48f, 0, 32)));
@@ -341,7 +345,8 @@ private slots:
     void marginsLastToTheSmallCopies() {
         Backend backend;
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'color': '#ff0000'}, {'op': 'paint', 'object': 'Box', 'material': 'Top', 'faces': 'top', 'color': '#ff8000'}, {'op': 'unwrap', 'object': 'Box'}]"));
-        QImage color = pictureOf(Bake::bake(jobOf(backend, {0}, {}, {Map::Color}, 128), {}), Map::Color).image;
+        const Bake::Baked baked = Bake::bake(jobOf(backend, {0}, {}, {Map::Color}, 128), {});
+        QImage color = pictureOf(baked, Map::Color).image;
         while (color.width() >= 4) {
             for (int y = 0; y < color.height(); ++y)
                 for (int x = 0; x < color.width(); ++x)

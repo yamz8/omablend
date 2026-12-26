@@ -586,6 +586,11 @@ Baked bake(const Job &job, const Progress &progress) {
                 found = baker.along(point + way * before, -way, before + in * far);
             } else {
                 found = baker.at(surface.body[triangle], point, flat);
+                if (!found.met) {
+                    // On the very edge a ray may pass beside it: a little further in it won't.
+                    const V3 middle = (corner[0].point + corner[1].point + corner[2].point) * (1 / 3.0f);
+                    found = baker.at(surface.body[triangle], mix(point, middle, 0.001f), flat);
+                }
             }
             if (found.share <= 0)
                 return;
@@ -740,7 +745,14 @@ Baked bake(const Job &job, const Progress &progress) {
         is = unit(is);
     if (!color.texels.empty())
         color.fill(found, size);
-    if (gathers && PathTrace::parts::Cleaner::available()) {
+    // What is out in the open all over has no shade to keep, nor any grain.
+    const bool shaded = occlusion && [&] {
+        for (size_t i = 0; i < texels; ++i)
+            if (found[i] && grey.texels[i].z < 0.97f)
+                return true;
+        return false;
+    }();
+    if ((light || look || shaded) && Cleaner::available()) {
         Cleaner cleaner;
         // Filled first, or the edges of islands would run out into the black.
         const std::vector<V3> white(texels, V3{1, 1, 1});
@@ -756,7 +768,7 @@ Baked bake(const Job &job, const Progress &progress) {
                 is = {std::min(1.0f, is.x), std::min(1.0f, is.y), std::min(1.0f, is.z)};
             all = cleaner.clean(looked.texels, guide, normal.texels, {size, size}, false, {}) && all;
         }
-        if (occlusion) {
+        if (shaded) {
             std::vector<V3> open(texels);
             for (size_t i = 0; i < texels; ++i)
                 open[i] = V3{1, 1, 1} * grey.texels[i].z;
@@ -803,8 +815,7 @@ Baked bake(const Job &job, const Progress &progress) {
             for (size_t i = 0; i < texels; ++i)
                 plane.texels[i] = V3{1, 1, 1} * (grey.texels[i].*one);
             spread(plane, &least, &most);
-            // What is out in the open all over has no shade to keep.
-            if (map == Map::Occlusion ? least.x > 0.97f : most.x - least.x < same) {
+            if (map == Map::Occlusion ? !shaded : most.x - least.x < same) {
                 const float value = map == Map::Occlusion ? 1 : (least.x + most.x) / 2;
                 picture.value = QColor::fromRgbF(value, value, value);
             } else {

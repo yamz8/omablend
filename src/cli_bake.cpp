@@ -593,7 +593,7 @@ int bakeCommand(const QStringList &arguments) {
             warnings << (job.fromOthers ? QString("%1 of the surface found nothing of %2 within reach, and is filled from what lies beside it: give a larger --reach, or a simple object that lies closer.")
                                                 .arg(percent(baked.missed), inWords(sourceNames))
                                         : QString("%1 of the surface is clear, and is filled from what lies beside it.").arg(percent(baked.missed)));
-        if (!baked.denoised && (wants(Map::Light) || look || wants(Map::Occlusion)))
+        if (!PathTrace::canDenoise() && (wants(Map::Light) || look || wants(Map::Occlusion)))
             warnings << "The grain isn't cleaned, as this Omablend was built without Open Image Denoise: give more --samples.";
     }
 
