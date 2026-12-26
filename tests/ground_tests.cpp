@@ -494,6 +494,39 @@ private slots:
         }
     }
 
+    // An ease pulled at in the window is a change by hand, and only once it is let go.
+    void aCurvePulledAtInTheWindow() {
+        const QString again = "[{'op': 'ground', 'object': 'A', 'on': ['Hill']}]", undo = "[{'op': 'ground', 'object': 'A', 'undo': true}]";
+        Scene flat, scene;
+        QVERIFY(flat.apply(hops({"A"})));
+        QVERIFY2(scene.apply(field("Hill", [](double, double z) { return 0.2 * z; })) && scene.apply(hops({"A"})) && scene.apply(again), qPrintable(scene.error));
+        const SceneObject once = scene.named("A");
+        const auto easeAt10 = [&] {
+            for (const Key &key : trackFor(scene.named("A").tracks, Channel::Position)->keys)
+                if (key.frame == 10)
+                    return key.ease;
+            return Ease(Ease::Constant);
+        };
+        QVERIFY(easeAt10() != Ease::Constant);
+        scene.backend.select(once.id);
+        scene.backend.previewKeyEase({10}, "[0.2, 0.7, 0.3, 1]");
+        QVERIFY(scene.named("A").ground == once.ground);
+        scene.backend.cancelKeyEase();
+        QVERIFY(scene.named("A").tracks == once.tracks && scene.named("A").ground == once.ground);
+        scene.backend.previewKeyEase({10}, "[0.9, 0, 1, 0.1]");
+        scene.backend.previewKeyEase({10}, "[0.2, 0.7, 0.3, 1]");
+        scene.backend.commitKeyEase();
+        const Ease pulled(0.2f, 0.7f, 0.3f, 1);
+        QVERIFY(easeAt10() == pulled);
+        QVERIFY(scene.named("A").ground == once.ground);
+        // The one ease is kept, over the whole of the move as it was on level ground.
+        QVERIFY2(scene.apply(undo), qPrintable(scene.error));
+        QVector<Track> wanted = flat.named("A").tracks;
+        QVERIFY(setEase(&wanted, 10, pulled));
+        QVERIFY(scene.named("A").tracks == wanted);
+        QVERIFY(!scene.named("A").ground.isSet());
+    }
+
     void whatWentTogetherStaysTogether() {
         Scene flat;
         QVERIFY(flat.apply(hops({"A", "B", "X", "Y"})));

@@ -131,7 +131,7 @@ std::optional<QVector<Track>> withoutGround(const SceneObject &object, bool asIt
             }
             V then;
             valueAt(*made, key.frame, &then);
-            setKey(&result, channel, key.frame, was(key.frame) + key.value - then, old && old->ease == key.ease && first ? first->ease : key.ease);
+            setKey(&result, channel, key.frame, was(key.frame) + (key.value - then), old && old->ease == key.ease && first ? first->ease : key.ease);
         }
         putTrack(&tracks, channel, trackFor(result, channel));
     }
