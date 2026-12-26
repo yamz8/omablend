@@ -54,6 +54,10 @@ shapes: give `--reach` in scene units when something far off was taken (less) or
 something is missing (more). Dark or bent patches where two parts nearly touch:
 bake them onto objects of their own, together in one picture. Look at the
 pictures themselves, and at both objects side by side in a `render`.
+Grey bands in steep grooves in the quick render alone are its own way (see
+`render`). On a round simple object of uneven scale the normals are some 2
+degrees off in other programs: make its mesh at its size, with a scale of 1, for
+a closer match.
 
 Pictures go to `textures` beside the scene (`--pictures` for elsewhere), as
 `Low-color.png`; one that is there already is left, for undo, and the new one
