@@ -95,7 +95,8 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   (`omablend guide describe`).
 - In the window, a bone that a skin follows gets a key when it is dragged, so
   the mesh bends; with the skin turned off it is moved in the mesh instead.
-- glTF takes bones, skins, shapes and their motion along, a reach as the motion it
-  makes, and brings them back in as keys. USD has the mesh bend, a set of
-  points for each frame, but not the bones; OBJ and STL have it as it is at
+- glTF and USD take bones, skins, shapes and their motion along, a reach as the
+  motion it makes, and bring them back in as keys. A skin that keeps its volume
+  does so only in programs that know how: glTF has no word for it, and Blender
+  must be told (`omablend guide export`). OBJ and STL have it as it is at
   rest. Motion blur doesn't blur a bend, only whole objects.

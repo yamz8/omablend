@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "attributes.h"
+#include "bones.h"
 #include "cuts.h"
 #include "depthoffield.h"
 #include "importparts.h"
@@ -25,9 +26,11 @@
 #include "likemeshes.h"
 #include "materialparts.h"
 #include "meshedit.h"
+#include "picking.h"
 #include "scenefiletext.h"
 #include "shownscene.h"
 #include "sceneimage.h"
+#include "shapekeys.h"
 #include "skin.h"
 #include "texcoords.h"
 #include "textureexport.h"
@@ -218,13 +221,16 @@ public:
 private:
     struct Node {
         bool written = false;
+        int over = -1;   // The row of its parent.
         int parent = -1; // The row it is written under.
         QVector<int> children;
         QByteArray name;
         int shape = -1; // Its mesh's number in m_shapes.
-        // Whether bones or its shapes bend its mesh, and it has the same faces
-        // at every frame; or that it bends and hasn't.
+        // Whether bones or its shapes bend its mesh, and it goes point by point
+        // as it has the same faces at every frame; or that it bends and hasn't.
         bool bends = false, remade = false;
+        // Whether it goes with its bones, or, with none, with its shapes.
+        bool skinned = false, shaped = false;
         // The materials some face of it wears (see materialparts.h), and the
         // place in m_materials of each.
         WornMaterials worn;
@@ -267,8 +273,54 @@ private:
         qint64 held = 0; // The room they take, in bytes.
     };
 
+    // How a mesh follows bones, or takes its shapes, as USD tells it.
+    struct Skin {
+        QVector<int> bones; // Their rows, the mesh's own last where some points follow none.
+        SkinWeights weights; // By their places among those.
+        SkinMethod method = SkinMethod::Linear;
+        QVector<QVector<float>> shown; // How much of each shape at each frame, none where it shows none.
+        QVector<float> rest;           // And at rest.
+        QVector<Points> extents;       // Where it is at each frame: in the world, or a shaped one in its own space.
+        float size = 0;                // How large it is, corner to corner.
+        float off = 0, offLinear = 0;  // The farthest a point is from where it is here, the second in what knows only linear skins.
+        int rig = -1;
+    };
+    // Bones that hang together, by each other or by a mesh that follows them,
+    // with those meshes.
+    struct Joint {
+        int row;
+        int above = -1; // The place of the one it hangs from among them.
+        QByteArray path;
+    };
+    struct Bones {
+        QVector<Joint> joints;
+        QVector<int> meshes;
+        QByteArray name;
+        QString called;
+    };
+    // What a joint has against the one it hangs from.
+    struct Local {
+        Points moves, sizes;
+        QVector<QVector4D> turns; // The real part first.
+        std::vector<Place> whole; // All three together.
+    };
+
     void arrange();
+    void place();
     void pose();
+    bool takeSkin(int row, const PolyMesh &shown, Shape *shape);
+    void measure();
+    void joinBones();
+    QVector3D boundScale(int row) const;
+    Local localsAt(const Bones &rig, qsizetype frame) const;
+    void skeleton(int depth, const QByteArray &path, const Bones &rig, const QVector<int> &shaped);
+    void startBones(int depth, const Bones &rig);
+    void skinOf(int depth, int row);
+    void blendShapes(int depth, int row, const QByteArray &path);
+    QByteArray pathOf(int row) const;
+    void words(int depth, QByteArrayView field, const QStringList &all);
+    void matrices(int depth, QByteArrayView field, const std::vector<Place> &all);
+    QStringList saidOfSkins() const;
     void nameShapes();
     QString imageNamed(const QString &path);
     int materialOf(int row, const WornMaterial &look, QHash<QString, QVector<int>> *known, QSet<QString> *taken);
@@ -279,7 +331,11 @@ private:
     void write(float number) { m_out.number(number); }
     void write(const QVector3D &v);
     void write(const QVector4D &v);
-    void write(const Points &all);
+    void write(const Points &all) { writeAll(all); }
+    void write(const QVector<QVector4D> &all) { writeAll(all); }
+    void write(const QVector<float> &all) { writeAll(all); }
+    template <typename Each>
+    void writeAll(const QVector<Each> &all);
     void write(bool shown) { m_out.add(shown ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); }
     template <typename Value>
     void value(int depth, QByteArrayView field, const Value &value);
@@ -319,6 +375,7 @@ private:
     scenefile::TextOut m_out;
     QVector<Node> m_nodes;
     QVector<int> m_roots;
+    QSet<QString> m_taken{QStringLiteral("Materials")}; // Names of prims under /Scene.
     QVector<Shape> m_shapes;
     QVector<Material> m_materials;
     QHash<QString, QString> m_images; // By the scene's name for each, the file's.
@@ -333,6 +390,13 @@ private:
     // are written.
     QHash<int, Bending> m_bent;
     qint64 m_held = 0; // All they hold.
+    QHash<int, Skin> m_skins; // By the row of the mesh.
+    QVector<Bones> m_rigs;
+    QHash<int, QVector<QByteArray>> m_shapeNames; // What the shapes of the mesh in each row are called.
+    // Those that go point by point though they have bones or shapes, by why.
+    QVector<int> m_flows, m_changed, m_strayed;
+    QVector<int> m_aims; // Bones that are left out.
+    QHash<QString, int> m_boneRows; // By the lasting id of each.
     float m_lampRadius = 0;
     QStringList m_edgeAttributes, m_unfit;
 };
@@ -376,7 +440,8 @@ void Writer::write(const QVector4D &v) {
     m_out.add(')');
 }
 
-void Writer::write(const Points &all) {
+template <typename Each>
+void Writer::writeAll(const QVector<Each> &all) {
     m_out.add('[');
     for (qsizetype i = 0; i < all.size(); ++i) {
         if (i)
@@ -470,14 +535,19 @@ void Writer::arrange() {
     QHash<int, int> rows;
     for (int row = 0; row < m_objects.size(); ++row)
         rows.insert(m_objects[row].id, row);
-    const auto parentOf = [&](int row) { return m_objects[row].parent > 0 ? rows.value(m_objects[row].parent, -1) : -1; };
+    for (int row = 0; row < m_objects.size(); ++row)
+        if (m_objects[row].isBone())
+            m_boneRows.insert(m_objects[row].key, row);
+    for (int row = 0; row < m_objects.size(); ++row)
+        m_nodes[row].over = m_objects[row].parent > 0 ? rows.value(m_objects[row].parent, -1) : -1;
 
     for (int row = 0; row < m_objects.size(); ++row)
         if (isWritten(m_objects[row]))
-            for (int at = row; at >= 0 && !m_nodes[at].written; at = parentOf(at))
+            for (int at = row; at >= 0 && !m_nodes[at].written; at = m_nodes[at].over)
                 m_nodes[at].written = true;
 
-    QSet<QString> taken{QStringLiteral("Materials")}, materials;
+    QSet<QString> &taken = m_taken;
+    QSet<QString> materials;
     QHash<QString, QVector<int>> byId;
     for (int row = 0; row < m_objects.size(); ++row) {
         Node &node = m_nodes[row];
@@ -485,8 +555,6 @@ void Writer::arrange() {
             continue;
         const SceneObject &object = m_objects[row];
         node.name = freeOf(plainName(object.name, QStringLiteral("Object")) + u'_' + plainName(object.key, QString::number(row)), &taken);
-        node.parent = parentOf(row);
-        (node.parent >= 0 ? m_nodes[node.parent].children : m_roots) << row;
         if (!object.isExported())
             continue;
         node.worn = wornMaterials(object);
@@ -537,7 +605,7 @@ void Writer::pose() {
     for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
         const QVector<Pose> poses = posesAt(nodes, frame);
         for (int row = 0; row < m_objects.size(); ++row)
-            if (m_nodes[row].written && (animated[row] || focusing.contains(row)))
+            if ((m_nodes[row].written || m_objects[row].isBone()) && (animated[row] || focusing.contains(row)))
                 m_shown[row] << poses[row];
         if (focusing.isEmpty())
             continue;
@@ -602,10 +670,12 @@ void Writer::nameShapes() {
                 shape.parts << node.worn.list[i].part, key << shape.parts.last();
         }
         // One that bends has a mesh of its own, whoever has the same at rest.
-        node.bends = bent[row];
-        const int number = node.bends ? int(m_shapes.size()) : numberOf.value(key, int(m_shapes.size()));
+        if (!takeSkin(row, mesh, &shape))
+            node.bends = bent[row];
+        const bool own = node.bends || node.skinned || node.shaped;
+        const int number = own ? int(m_shapes.size()) : numberOf.value(key, int(m_shapes.size()));
         if (number == m_shapes.size()) {
-            if (!node.bends)
+            if (!own)
                 numberOf.insert(key, number);
             m_shapes << shape;
             firsts << row;
@@ -623,6 +693,9 @@ bool Writer::write() {
     arrange();
     nameShapes();
     pose();
+    measure();
+    joinBones();
+    place();
     m_out.add("#usda 1.0\n(\n    defaultPrim = \"Scene\"\n    doc = \"Omablend\"\n");
     if (isAnimated(m_objects)) {
         // A time is a frame, by its own number.
@@ -669,20 +742,584 @@ bool Writer::write() {
         for (auto row = rows.crbegin(); row != rows.crend(); ++row)
             steps.append({*row, depth});
     };
-    push(m_roots, 1);
-    while (!steps.isEmpty()) {
-        const Step step = steps.takeLast();
-        if (step.end) {
-            line(step.depth, "}");
-            m_moved[step.row] = {};
-            continue;
+    const auto writeUnder = [&](const QVector<int> &rows, int depth) {
+        push(rows, depth);
+        while (!steps.isEmpty()) {
+            const Step step = steps.takeLast();
+            if (step.end) {
+                line(step.depth, "}");
+                m_moved[step.row] = {};
+                continue;
+            }
+            startObject(step.depth, step.row);
+            steps.append({step.row, step.depth, true});
+            push(m_nodes[step.row].children, step.depth + 1);
         }
-        startObject(step.depth, step.row);
-        steps.append({step.row, step.depth, true});
-        push(m_nodes[step.row].children, step.depth + 1);
+    };
+    writeUnder(m_roots, 1);
+    for (const Bones &rig : std::as_const(m_rigs)) {
+        startBones(1, rig);
+        writeUnder(rig.meshes, 2);
+        line(1, "}");
     }
     line(0, "}");
     return m_out.finish();
+}
+
+// Finds how the mesh of this row goes with its bones and its shapes, if it can,
+// and has shape be the mesh with none of either showing. shown is the mesh as
+// it is at rest.
+bool Writer::takeSkin(int row, const PolyMesh &shown, Shape *shape) {
+    const SceneObject &object = m_objects[row];
+    if (!object.hasSkin() && object.mesh.shapes.isEmpty())
+        return false;
+    // What has a shape for each frame has points for each frame, which is as
+    // much to say and is what everything reads.
+    if (std::any_of(object.mesh.shapes.cbegin(), object.mesh.shapes.cend(), [](const ShapeKey &one) { return isFrameShape(one.name); })) {
+        m_flows << row;
+        return false;
+    }
+    PolyMesh plain;
+    QVector<ShapeKey> shapes;
+    QString why;
+    if (!shapesThrough(object, object.modifiers.size(), &plain, &shapes, &why) || plain.faces != shown.faces || plain.vertices.size() != shown.vertices.size()) {
+        m_changed << row;
+        return false;
+    }
+    Skin skin;
+    QVector<SkinBone> bones;
+    for (const Modifier &modifier : object.modifiers) {
+        if (!modifier.enabled || modifier.type != Modifier::Skin)
+            continue;
+        skin.method = modifier.method;
+        for (const SkinBone &one : modifier.bones)
+            if (const int bone = m_boneRows.value(one.bone, -1); bone >= 0)
+                bones << one, skin.bones << bone;
+    }
+    int loose = 0;
+    skin.weights = skinWeights(plain, bones, &loose);
+    if (bones.isEmpty() || loose == plain.vertices.size()) {
+        if (shapes.isEmpty())
+            return false;
+        skin.bones.clear();
+        skin.weights = {};
+    } else if (loose > 0) {
+        // A point without a joint is nowhere in USD: what follows no bone
+        // follows the mesh, which is a joint for it.
+        const quint16 own = quint16(skin.bones.size());
+        skin.bones << row;
+        for (qsizetype p = 0; p < skin.weights.size(); ++p)
+            if (!(skin.weights.weights[p][0] > 0))
+                skin.weights.bones[p] = {own, 0, 0, 0}, skin.weights.weights[p] = {1, 0, 0, 0};
+    }
+    m_nodes[row].skinned = !skin.bones.isEmpty();
+    m_nodes[row].shaped = skin.bones.isEmpty();
+    shape->mesh = plain;
+    shape->mesh.shapes = shapes;
+    skin.rest = shapeWeights(object);
+    m_skins.insert(row, skin);
+    return true;
+}
+
+// Follows the meshes with bones and shapes through every frame, to see how far
+// what USD makes of them is from how they are here. One that is too far off, as
+// with modifiers after its skin that turn on how it is bent, goes point by point.
+void Writer::measure() {
+    if (m_skins.isEmpty())
+        return;
+    const auto seen = [](Points points, const QMatrix4x4 &place) {
+        for (QVector3D &point : points)
+            point = place.map(point);
+        return points;
+    };
+    for (auto skin = m_skins.begin(); skin != m_skins.end(); ++skin) {
+        const Points box = extentOf(seen(m_shapes[m_nodes[skin.key()].shape].mesh.vertices, objectTransform(m_objects[skin.key()])));
+        skin->size = (box[1] - box[0]).length();
+    }
+    if (isAnimated(m_objects))
+        for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
+            const QVector<SceneObject> shown = shownScene(m_objects, frame);
+            for (auto skin = m_skins.begin(); skin != m_skins.end(); ++skin) {
+                const int row = skin.key();
+                const PolyMesh &mesh = m_shapes[m_nodes[row].shape].mesh;
+                skin->shown << shapeWeights(shown[row]);
+                const QMatrix4x4 stands = objectTransform(shown[row]);
+                const PolyMesh drawn = evaluatedMesh(shown[row]);
+                const Points here = seen(drawn.vertices, m_nodes[row].skinned ? stands : QMatrix4x4());
+                skin->extents << extentOf(here);
+                if (drawn.vertices.size() != mesh.vertices.size() || drawn.faces != mesh.faces) {
+                    m_nodes[row].remade = true;
+                    continue;
+                }
+                const Points unbent = shapedBy(mesh, skin->shown.last()).vertices;
+                const auto farthestOff = [&](const Points &there) {
+                    float most = 0;
+                    for (qsizetype i = 0; i < here.size(); ++i)
+                        most = std::max(most, (here[i] - there[i]).lengthSquared());
+                    return std::sqrt(most);
+                };
+                if (m_nodes[row].shaped) {
+                    skin->off = std::max(skin->off, farthestOff(unbent) * std::cbrt(std::abs(float(stands.determinant()))));
+                    continue;
+                }
+                QVector<QMatrix4x4> ways;
+                for (const int bone : std::as_const(skin->bones))
+                    ways << objectTransform(shown[bone]) * objectTransform(m_objects[bone]).inverted();
+                const Points bound = seen(unbent, objectTransform(m_objects[row]));
+                skin->off = std::max(skin->off, farthestOff(skinned(bound, skin->weights, ways, skin->method)));
+                if (skin->method != SkinMethod::Linear)
+                    skin->offLinear = std::max(skin->offLinear, farthestOff(skinned(bound, skin->weights, ways)));
+            }
+        }
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const auto skin = m_skins.constFind(row);
+        if (skin == m_skins.constEnd() || skin->off <= skin->size * 0.01f)
+            continue;
+        m_strayed << row;
+        Node &node = m_nodes[row];
+        node.skinned = node.shaped = false;
+        node.bends = true;
+        m_shapes[node.shape].mesh = evaluatedMesh(m_objects[row]);
+        m_skins.erase(skin);
+    }
+}
+
+// Which bones hang together, and in which order and by which names they are
+// joints: each after the one it hangs from.
+void Writer::joinBones() {
+    QVector<bool> held(m_objects.size(), false);
+    for (int row = 0; row < m_objects.size(); ++row)
+        held[row] = m_objects[row].isBone() && m_objects[row].wanted;
+    for (const Skin &skin : std::as_const(m_skins))
+        for (const int bone : skin.bones)
+            held[bone] = true;
+    // A scale goes on to what hangs from a joint in USD, which only one that is
+    // the same every way can be told without: with any other it hangs from none.
+    const auto even = [&](int row) {
+        const auto fine = [](const QVector3D &scale) {
+            return scale.x() > 0 && std::abs(scale.y() - scale.x()) <= 1e-6f * scale.x() && std::abs(scale.z() - scale.x()) <= 1e-6f * scale.x();
+        };
+        return fine(m_objects[row].scale) && std::all_of(m_shown[row].cbegin(), m_shown[row].cend(), [&](const Pose &pose) { return fine(pose.scale); });
+    };
+    QVector<int> above(m_objects.size(), -1), group(m_objects.size());
+    for (int row = 0; row < m_objects.size(); ++row)
+        group[row] = row;
+    const auto groupOf = [&](int row) {
+        while (group[row] != row)
+            row = group[row] = group[group[row]];
+        return row;
+    };
+    QVector<QVector<int>> below(m_objects.size());
+    QVector<int> tops;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        if (!held[row])
+            continue;
+        int over = m_objects[row].isBone() ? m_nodes[row].over : -1;
+        while (over >= 0 && m_objects[over].isBone() && !held[over])
+            over = m_nodes[over].over;
+        if (over >= 0 && m_objects[over].isBone())
+            group[groupOf(row)] = groupOf(over);
+        if (over >= 0 && m_objects[over].isBone() && even(over))
+            above[row] = over, below[over] << row;
+        else
+            tops << row;
+    }
+    for (int row = 0; row < m_objects.size(); ++row)
+        if (const auto skin = m_skins.constFind(row); skin != m_skins.constEnd())
+            for (const int bone : skin->bones)
+                group[groupOf(bone)] = groupOf(skin->bones.first());
+
+    // Bones that are only there for others to reach for have done all they do
+    // in how those move, and would be skeletons of nothing.
+    QSet<int> wanted, reached;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        if (m_skins.contains(row) && !m_skins[row].bones.isEmpty())
+            wanted << groupOf(m_skins[row].bones.first());
+        if (!m_objects[row].isBone() && m_nodes[row].written && m_nodes[row].over >= 0)
+            wanted << groupOf(m_nodes[row].over);
+        for (const QString &aim : {m_objects[row].rig.reach.target, m_objects[row].rig.reach.pole})
+            if (const int bone = m_boneRows.value(aim, -1); bone >= 0)
+                reached << groupOf(bone);
+    }
+    tops.removeIf([&](int row) {
+        if (wanted.contains(groupOf(row)) || !reached.contains(groupOf(row)))
+            return false;
+        m_aims << row;
+        return true;
+    });
+
+    QHash<int, int> rigOf;
+    QVector<QSet<QString>> taken;
+    QVector<int> placeOf(m_objects.size(), -1);
+    for (const int top : std::as_const(tops)) {
+        const int key = groupOf(top);
+        if (!rigOf.contains(key)) {
+            rigOf.insert(key, int(m_rigs.size()));
+            m_rigs << Bones();
+            taken << QSet<QString>();
+        }
+        const int at = rigOf.value(key);
+        Bones &rig = m_rigs[at];
+        QVector<int> waiting{top};
+        while (!waiting.isEmpty()) {
+            const int row = waiting.takeLast();
+            Joint joint{row, above[row] >= 0 ? placeOf[above[row]] : -1, freeOf(plainName(m_objects[row].name, QStringLiteral("Bone")), &taken[at])};
+            if (joint.above >= 0)
+                joint.path = rig.joints[joint.above].path + '/' + joint.path;
+            placeOf[row] = int(rig.joints.size());
+            rig.joints << joint;
+            for (auto child = below[row].crbegin(); child != below[row].crend(); ++child)
+                waiting << *child;
+        }
+    }
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const auto skin = m_skins.find(row);
+        if (skin == m_skins.end() || skin->bones.isEmpty())
+            continue;
+        skin->rig = rigOf.value(groupOf(skin->bones.first()));
+        m_rigs[skin->rig].meshes << row;
+        for (auto &bones : skin->weights.bones)
+            for (size_t i = 0; i < bones.size(); ++i)
+                bones[i] = quint16(skin->weights.weights[&bones - skin->weights.bones.data()][i] > 0 ? placeOf[skin->bones[bones[i]]] : 0);
+    }
+    for (Bones &rig : m_rigs) {
+        const SceneObject &first = m_objects[rig.meshes.isEmpty() ? rig.joints.first().row : rig.meshes.first()];
+        rig.called = first.name;
+        rig.name = freeOf(plainName(first.name, QStringLiteral("Bones")) + u'_' + plainName(first.key, QStringLiteral("0")) + QStringLiteral("_Rig"), &m_taken);
+    }
+}
+
+// Which prim each row is under. What follows bones is beside them, and what
+// is parented to it, or to a bone, stands for itself: a skeleton moves no prim.
+void Writer::place() {
+    for (int row = 0; row < m_objects.size(); ++row) {
+        Node &node = m_nodes[row];
+        if (!node.written || node.skinned)
+            continue;
+        node.parent = node.over >= 0 && m_nodes[node.over].skinned ? -1 : node.over;
+        (node.parent >= 0 ? m_nodes[node.parent].children : m_roots) << row;
+    }
+}
+
+QByteArray Writer::pathOf(int row) const {
+    QByteArrayList names;
+    for (int at = row; at >= 0; at = m_nodes[at].parent)
+        names.prepend(m_nodes[at].name);
+    return "/Scene/" + names.join('/');
+}
+
+// How large a joint is when it is bound. One that is flat stays so.
+QVector3D Writer::boundScale(int row) const {
+    const QVector3D scale = m_objects[row].scale;
+    return scale.x() != 0 && scale.y() != 0 && scale.z() != 0 ? scale : QVector3D(1, 1, 1);
+}
+
+// At a frame, or at rest for one below 0.
+Writer::Local Writer::localsAt(const Bones &rig, qsizetype frame) const {
+    Local out;
+    QVector<Pose> poses;
+    for (const Joint &joint : rig.joints) {
+        const QVector<Pose> &shown = m_shown[joint.row];
+        Pose pose = frame >= 0 && frame < shown.size() ? shown[frame] : restPose(m_objects[joint.row]);
+        // Joints are said as large as they are against how they were bound, for
+        // Blender takes how far one goes for so many of its own sizes then.
+        pose.scale /= boundScale(joint.row);
+        poses << pose;
+        Place place = placeOf(pose.position, pose.rotation);
+        QVector3D size = pose.scale;
+        if (joint.above >= 0) {
+            const Pose &over = poses[joint.above];
+            place = back(placeOf(over.position, over.rotation)) * place;
+            for (double &part : place.at)
+                part /= double(over.scale.x());
+            size /= over.scale.x();
+        }
+        QMatrix3x3 turn;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                turn(r, c) = float(place.m[r][c]), place.m[r][c] *= double(size[c]);
+        out.moves << positionOf(place);
+        out.turns << QQuaternion::fromRotationMatrix(turn).normalized().toVector4D();
+        out.sizes << size;
+        out.whole.push_back(place);
+    }
+    for (QVector4D &turn : out.turns)
+        turn = {turn.w(), turn.x(), turn.y(), turn.z()};
+    return out;
+}
+
+void Writer::words(int depth, QByteArrayView field, const QStringList &all) {
+    list(depth, field, all.size(), [&](qsizetype i) { m_out.add(quoted(all[i])); });
+}
+
+void Writer::matrices(int depth, QByteArrayView field, const std::vector<Place> &all) {
+    list(depth, field, qsizetype(all.size()), [&](qsizetype i) {
+        // USD's work on rows, so they lie on their side there.
+        const Place &place = all[size_t(i)];
+        m_out.add("( ");
+        for (int column = 0; column < 4; ++column) {
+            m_out.add(column ? ", (" : "(");
+            for (int r = 0; r < 3; ++r) {
+                m_out.number(float(column < 3 ? place.m[r][column] : place.at[r]));
+                m_out.add(", ");
+            }
+            m_out.add(column < 3 ? "0)" : "1)");
+        }
+        m_out.add(" )");
+    });
+}
+
+// The joints with how they stand and move, and how much of each shape of the
+// meshes in these rows shows. With no bones at all it has one that never moves,
+// as a skeleton without joints is none.
+void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const QVector<int> &shaped) {
+    m_out.add('\n');
+    open(depth, "def Skeleton \"Skeleton\"", {"prepend apiSchemas = [\"SkelBindingAPI\"]"});
+    ++depth;
+    QStringList paths, names, ids, parents;
+    std::vector<Place> bound;
+    QVector<float> lengths;
+    Local still = localsAt(rig, -1);
+    bool odd = false;
+    for (qsizetype i = 0; i < rig.joints.size(); ++i) {
+        const Joint &joint = rig.joints[i];
+        const SceneObject &object = m_objects[joint.row];
+        paths << QString::fromLatin1(joint.path);
+        names << object.name;
+        ids << object.key;
+        lengths << (object.isBone() ? object.length * std::abs(object.scale.y()) : 0);
+        const int over = object.isBone() ? m_nodes[joint.row].over : -1;
+        parents << (over >= 0 ? m_objects[over].key : QString());
+        odd = odd || (over >= 0 ? joint.above < 0 || rig.joints[joint.above].row != over : false);
+        Place stands = placeOf(object.position, object.rotation);
+        for (auto &part : stands.m)
+            for (int c = 0; c < 3; ++c)
+                part[c] *= double(object.scale[c] / boundScale(joint.row)[c]);
+        bound.push_back(stands);
+    }
+    if (rig.joints.isEmpty()) {
+        paths << QStringLiteral("Still");
+        bound.emplace_back();
+        still = {{QVector3D()}, {QVector3D(1, 1, 1)}, {QVector4D(1, 0, 0, 0)}, {Place()}};
+    }
+    const auto tokens = [&](QByteArrayView field, const QStringList &all) { words(depth, field, all); };
+    tokens("uniform token[] joints", paths);
+    matrices(depth, "uniform matrix4d[] bindTransforms", bound);
+    matrices(depth, "uniform matrix4d[] restTransforms", still.whole);
+    if (!rig.joints.isEmpty()) {
+        words(depth, "custom string[] userProperties:omablend:names", names);
+        words(depth, "custom string[] userProperties:omablend:ids", ids);
+        if (odd)
+            words(depth, "custom string[] userProperties:omablend:parents", parents);
+        value(depth, "custom float[] userProperties:omablend:lengths", lengths);
+    } else {
+        // So that reading it back makes no bone of it.
+        words(depth, "custom string[] userProperties:omablend:ids", {QString()});
+    }
+
+    QStringList shapes;
+    QVector<QPair<int, qsizetype>> counts; // The rows, and how many each has.
+    for (const int row : shaped)
+        for (const QByteArray &name : m_shapeNames[row])
+            shapes << QString::fromLatin1(name);
+    qsizetype frames = 0;
+    for (const Joint &joint : rig.joints)
+        frames = std::max(frames, m_shown[joint.row].size());
+    if (frames > 0 || !shapes.isEmpty()) {
+        line(depth, "rel skel:animationSource = <" + path + "/Skeleton/Motion>");
+        m_out.add('\n');
+        open(depth, "def SkelAnimation \"Motion\"");
+        ++depth;
+        tokens("uniform token[] joints", paths);
+        QVector<Local> shown;
+        for (qsizetype i = 0; i < frames; ++i) {
+            shown << localsAt(rig, i);
+            // A turn can be said by two quaternions, and halfway between two
+            // frames is only right from one on the same side as the last.
+            const QVector<QVector4D> &last = i > 0 ? shown[i - 1].turns : still.turns;
+            for (qsizetype j = 0; j < last.size(); ++j)
+                if (QVector4D &turn = shown[i].turns[j]; QVector4D::dotProduct(turn, last[j]) < 0)
+                    turn = -turn;
+        }
+        value(depth, "float3[] translations", still.moves);
+        samples(depth, "float3[] translations", still.moves, frames, [&](qsizetype i) { return shown[i].moves; });
+        value(depth, "quatf[] rotations", still.turns);
+        samples(depth, "quatf[] rotations", still.turns, frames, [&](qsizetype i) { return shown[i].turns; });
+        value(depth, "half3[] scales", still.sizes);
+        samples(depth, "half3[] scales", still.sizes, frames, [&](qsizetype i) { return shown[i].sizes; });
+        if (!shapes.isEmpty()) {
+            const auto weightsOf = [&](qsizetype frame) {
+                QVector<float> all;
+                for (const int row : shaped) {
+                    const Skin &skin = *m_skins.constFind(row);
+                    QVector<float> own = frame < 0 ? skin.rest : skin.shown[frame];
+                    own.resize(m_shapeNames[row].size());
+                    all << own;
+                }
+                return all;
+            };
+            tokens("uniform token[] blendShapes", shapes);
+            const QVector<float> rested = weightsOf(-1);
+            value(depth, "float[] blendShapeWeights", rested);
+            samples(depth, "float[] blendShapeWeights", rested, m_skins.constFind(shaped.first())->shown.size(), weightsOf);
+        }
+        --depth;
+        line(depth, "}");
+    }
+    line(depth - 1, "}");
+}
+
+// A SkelRoot with its skeleton; what follows it comes next.
+void Writer::startBones(int depth, const Bones &rig) {
+    m_out.add('\n');
+    open(depth, "def SkelRoot \"" + rig.name + '"', {"displayName = " + quoted(rig.called)});
+    if (!rig.meshes.isEmpty()) {
+        // Around all that follow it, wherever they go.
+        const auto around = [&](qsizetype frame) {
+            Points corners;
+            for (const int row : rig.meshes) {
+                const Skin &skin = *m_skins.constFind(row);
+                if (frame >= 0) {
+                    corners << skin.extents[frame];
+                    continue;
+                }
+                Points points = shapedBy(m_shapes[m_nodes[row].shape].mesh, skin.rest).vertices;
+                const QMatrix4x4 place = objectTransform(m_objects[row]);
+                for (QVector3D &point : points)
+                    point = place.map(point);
+                corners << extentOf(points);
+            }
+            return extentOf(corners);
+        };
+        const Points rest = around(-1);
+        value(depth + 1, "float3[] extent", rest);
+        samples(depth + 1, "float3[] extent", rest, m_skins.constFind(rig.meshes.first())->extents.size(), around);
+    }
+    QVector<int> shaped;
+    QSet<QString> taken;
+    for (const int row : rig.meshes) {
+        if (m_shapes[m_nodes[row].shape].mesh.shapes.isEmpty())
+            continue;
+        shaped << row;
+        // The weights of all of them are in one list, by name.
+        for (const ShapeKey &shape : std::as_const(m_shapes[m_nodes[row].shape].mesh.shapes))
+            m_shapeNames[row] << freeOf(plainName(shape.name, QStringLiteral("Shape")), &taken);
+    }
+    skeleton(depth + 1, "/Scene/" + rig.name, rig, shaped);
+}
+
+// What ties a mesh to its skeleton.
+void Writer::skinOf(int depth, int row) {
+    const Node &node = m_nodes[row];
+    const Skin &skin = *m_skins.constFind(row);
+    const QByteArray root = node.skinned ? "/Scene/" + m_rigs[skin.rig].name : pathOf(row) + '/' + node.name;
+    line(depth, "rel skel:skeleton = <" + root + "/Skeleton>");
+    if (node.skinned) {
+        const QMatrix4x4 stands = objectTransform(m_objects[row]);
+        QByteArray field = "matrix4d primvars:skel:geomBindTransform";
+        m_out.spaces(4 * std::min(depth, 16));
+        m_out.add(field + " = ( ");
+        for (int column = 0; column < 4; ++column) {
+            m_out.add(column ? ", (" : "(");
+            for (int r = 0; r < 4; ++r) {
+                m_out.number(stands(r, column));
+                m_out.add(r < 3 ? ", " : ")");
+            }
+        }
+        m_out.add(" )\n");
+        // As many for each point as the most any has.
+        int width = 1;
+        for (const auto &weights : skin.weights.weights)
+            while (width < mostInfluences && weights[size_t(width)] > 0)
+                ++width;
+        const QList<QByteArray> metadata{"elementSize = " + QByteArray::number(width), "interpolation = \"vertex\""};
+        const qsizetype count = skin.weights.size() * width;
+        list(depth, "int[] primvars:skel:jointIndices", count, [&](qsizetype i) { m_out.number(int(skin.weights.bones[i / width][size_t(i % width)])); }, metadata);
+        list(depth, "float[] primvars:skel:jointWeights", count, [&](qsizetype i) { m_out.number(skin.weights.weights[i / width][size_t(i % width)]); }, metadata);
+        if (skin.method != SkinMethod::Linear)
+            line(depth, "uniform token primvars:skel:skinningMethod = \"dualQuaternion\"");
+    }
+    if (!m_shapes[node.shape].mesh.shapes.isEmpty())
+        blendShapes(depth, row, root + '/' + node.name + (node.skinned ? '/' + node.name : QByteArray()));
+}
+
+// How far each shape takes the points it moves, and their normals where each
+// point has one.
+void Writer::blendShapes(int depth, int row, const QByteArray &path) {
+    const Shape &shape = m_shapes[m_nodes[row].shape];
+    const PolyMesh &mesh = shape.mesh;
+    const QVector<QByteArray> &names = m_shapeNames[row];
+    list(depth, "uniform token[] skel:blendShapes", names.size(), [&](qsizetype i) { m_out.add('"' + names[i] + '"'); });
+    list(depth, "rel skel:blendShapeTargets", names.size(), [&](qsizetype i) { m_out.add('<' + path + '/' + names[i] + '>'); });
+    NormalsOn on;
+    on.faces = false;
+    const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shape.shading);
+    on.narrow(mesh, corners);
+    const Points normals = on.points ? on.of(mesh, corners) : Points();
+    for (qsizetype s = 0; s < names.size(); ++s) {
+        const Points moves = movesOf(mesh.shapes[s], mesh.vertices.size());
+        Points turned(moves.size());
+        if (on.points) {
+            PolyMesh taken = withoutShapes(mesh);
+            for (qsizetype i = 0; i < moves.size(); ++i)
+                taken.vertices[i] += moves[i];
+            turned = on.of(taken, cornerNormals(taken, shape.shading));
+            for (qsizetype i = 0; i < turned.size(); ++i)
+                turned[i] -= normals[i];
+        }
+        QVector<int> points;
+        for (qsizetype i = 0; i < moves.size(); ++i)
+            if (!moves[i].isNull() || turned[i].lengthSquared() > 1e-10f)
+                points << int(i);
+        open(depth, "def BlendShape \"" + names[s] + '"', {"displayName = " + quoted(mesh.shapes[s].name)});
+        list(depth + 1, "uniform vector3f[] offsets", points.size(), [&](qsizetype i) { write(moves[points[i]]); });
+        if (on.points)
+            list(depth + 1, "uniform vector3f[] normalOffsets", points.size(), [&](qsizetype i) { write(turned[points[i]]); });
+        list(depth + 1, "uniform int[] pointIndices", points.size(), [&](qsizetype i) { m_out.number(points[i]); });
+        line(depth, "}");
+    }
+}
+
+// What of bones and shapes isn't in the file as it is here, and why.
+QStringList Writer::saidOfSkins() const {
+    QStringList said;
+    const auto say = [&](const QStringList &names, const QString &sentence) {
+        if (!names.isEmpty())
+            said << sentence.arg(namedShort(names));
+    };
+    const auto length = [](float far) { return QString::number(double(far), 'g', 2); };
+    QStringList thinned, off;
+    float farThin = 0, farOff = 0;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const auto skin = m_skins.constFind(row);
+        if (skin == m_skins.constEnd())
+            continue;
+        // A thousandth of a thing's size is what an eye can just see.
+        if (skin->offLinear > skin->size * 1e-3f)
+            thinned << m_objects[row].name, farThin = std::max(farThin, skin->offLinear);
+        if (skin->off > skin->size * 1e-3f)
+            off << m_objects[row].name, farOff = std::max(farOff, skin->off);
+    }
+    say(thinned, QStringLiteral("These keep their volume where they bend, which the file says as dual quaternions; a program that bends the linear way has their points up to %1 units off, "
+                                "as Blender does until Preserve Volume is ticked in their Armature modifier: %2.").arg(length(farThin), QStringLiteral("%1")));
+    say(off, QStringLiteral("Modifiers after the bones or shapes of these work on the bent mesh here and on the unbent one in USD, which has points up to %1 units off: %2.")
+                 .arg(length(farOff), QStringLiteral("%1")));
+    QStringList aims;
+    for (const int row : m_aims)
+        aims << m_objects[row].name;
+    say(aims, QStringLiteral("Bones that others only reach for are left out, as those move as they do without them: %1."));
+    // What stands still all along has nothing to say for its frames.
+    const auto moving = [&](const QVector<int> &rows) {
+        QStringList names;
+        for (const int row : rows)
+            if (m_nodes[row].bends)
+                names << m_objects[row].name;
+        return names;
+    };
+    say(moving(m_strayed), QStringLiteral("Points for every frame and neither bones nor shapes, as the modifiers after those would come out visibly different: %1."));
+    say(moving(m_flows), QStringLiteral("Points for every frame, as cloth has another shape in each: %1."));
+    say(moving(m_changed), QStringLiteral("Points for every frame and neither bones nor shapes, as modifiers make other faces with a shape than without: %1."));
+    return said;
 }
 
 void Writer::material(int depth, const Material &material) {
@@ -791,6 +1428,9 @@ void Writer::startObject(int depth, int row) {
     open(depth, "def Xform \"" + node.name + '"', {"displayName = " + quoted(object.name)});
     line(depth + 1, "custom string userProperties:omablend:id = " + quoted(object.key));
     line(depth + 1, "custom string userProperties:omablend:name = " + quoted(object.name));
+    // What the file's own tree doesn't say of whose child it is.
+    if (node.over >= 0 && (node.over != node.parent || m_objects[node.over].isBone()))
+        line(depth + 1, "custom string userProperties:omablend:parent = " + quoted(m_objects[node.over].key));
 
     // Under a parent a place is the way there from the parent's, as that is
     // written, so what rounding takes never adds up.
@@ -805,7 +1445,9 @@ void Writer::startObject(int depth, int row) {
     }
     m_places[row] = place;
 
-    const QVector<Pose> &shown = m_shown[row];
+    // One that follows bones stands where it did when it was bound to them:
+    // some programs would have it moved twice.
+    const QVector<Pose> still, &shown = node.skinned ? still : m_shown[row];
     const std::vector<Place> *above = node.parent >= 0 && !m_moved[node.parent].empty() ? &m_moved[node.parent] : nullptr;
     QVector<QVector3D> positions, rotations;
     for (qsizetype i = 0; i < shown.size(); ++i) {
@@ -845,7 +1487,9 @@ void Writer::startObject(int depth, int row) {
     samples(depth + 1, "float3 xformOp:rotateZXY", rotation, rotations.size(), [&](qsizetype i) { return rotations[i]; });
     // A scale would stretch the children too, which it doesn't do here, so
     // one with children has it on its mesh.
-    if (!leads)
+    if (!leads && node.skinned)
+        value(depth + 1, "float3 xformOp:scale", object.scale);
+    else if (!leads)
         varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
     line(depth + 1, QByteArray("uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateZXY\"")
                         + (leads ? "]" : ", \"xformOp:scale\"]"));
@@ -968,19 +1612,42 @@ void Writer::camera(int depth, int row) {
 void Writer::surface(int depth, int row) {
     const Node &node = m_nodes[row];
     const Shape &mesh = m_shapes[node.shape];
-    QList<QByteArray> metadata{"prepend apiSchemas = [\"MaterialBindingAPI\"]"};
+    const bool leads = !node.children.isEmpty();
+    // How much of its shapes shows is told by a skeleton, so one that only has
+    // shapes gets one that never moves, and both are in a SkelRoot.
+    if (node.shaped) {
+        m_out.add('\n');
+        open(depth, "def SkelRoot \"" + node.name + '"');
+        const Skin &skin = *m_skins.constFind(row);
+        const Points extent = extentOf(shapedBy(mesh.mesh, skin.rest).vertices);
+        value(depth + 1, "float3[] extent", extent);
+        samples(depth + 1, "float3[] extent", extent, skin.extents.size(), [&](qsizetype i) { return skin.extents[i]; });
+        if (leads) {
+            varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
+            line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
+        }
+        QSet<QString> taken;
+        for (const ShapeKey &one : std::as_const(mesh.mesh.shapes))
+            m_shapeNames[row] << freeOf(plainName(one.name, QStringLiteral("Shape")), &taken);
+        skeleton(depth + 1, pathOf(row) + '/' + node.name, {}, {row});
+        ++depth;
+    }
+    const bool bound = node.skinned || node.shaped;
+    QList<QByteArray> metadata{bound ? "prepend apiSchemas = [\"MaterialBindingAPI\", \"SkelBindingAPI\"]" : "prepend apiSchemas = [\"MaterialBindingAPI\"]"};
     if (mesh.users > 1)
         metadata << "prepend references = </Meshes/" + mesh.name + '>';
     m_out.add('\n');
     open(depth, "def Mesh \"" + node.name + '"', metadata);
     line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.materials.first()].name + '>');
     visibility(depth + 1, row);
-    if (!node.children.isEmpty()) {
+    if (leads && !node.shaped) {
         varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
         line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
     }
     if (mesh.users == 1)
         shape(depth + 1, mesh, row);
+    if (bound)
+        skinOf(depth + 1, row);
     // The pieces of a shared one are there already, and what each is of is the
     // object's own.
     for (qsizetype i = 0; mesh.users > 1 && i < mesh.parts.size(); ++i) {
@@ -989,6 +1656,8 @@ void Writer::surface(int depth, int row) {
         line(depth + 1, "}");
     }
     line(depth, "}");
+    if (node.shaped)
+        line(depth - 1, "}");
 }
 
 // Follows the mesh of this row through every frame, and as many more that bend
@@ -1087,6 +1756,8 @@ void Writer::shape(int depth, const Shape &shape, int row) {
             continue; // Laid already, as its texture has them.
         if (!shape.parts.isEmpty() && one.name == materialAttribute)
             continue; // Said by the subsets.
+        if (row >= 0 && m_nodes[row].skinned && one.name.startsWith(weightPrefix))
+            continue; // Said by its joints.
         if (one.values.size() != countOn(mesh, one.on) * one.width())
             m_unfit << one.name;
         else if (one.on != AttributeOn::Edge)
@@ -1129,6 +1800,9 @@ void Writer::normals(int depth, const Shape &shape, int row) {
     const QVector<QVector<QVector3D>> corners = cornerNormals(shape.mesh, shape.shading);
     const auto bent = m_bent.constFind(row);
     NormalsOn on = bent != m_bent.constEnd() ? bent->on : NormalsOn();
+    // A skin turns the normals of points and of corners, and no others.
+    if (row >= 0 && (m_nodes[row].skinned || m_nodes[row].shaped))
+        on.faces = false;
     on.narrow(shape.mesh, corners);
     const Points rest = on.of(shape.mesh, corners);
     list(depth, "normal3f[] normals", rest.size(), [&](qsizetype i) { write(rest[i]); }, {"interpolation = \"" + on.interpolation() + '"'});
@@ -1244,13 +1918,11 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps, glass, bones, hairy, giving;
+    QStringList sheens, subsurfaces, lamps, glass, hairy, giving;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
-        if (object.wanted && object.isBone())
-            bones << object.name;
         if (isWritten(object) && !object.hairs.isEmpty())
             hairy << object.name;
         if (object.wanted && !object.tool && !object.particles.isEmpty())
@@ -1271,7 +1943,7 @@ QStringList Writer::leftOut() const {
         if (!names.isEmpty())
             said << sentence.arg(namedShort(names));
     };
-    say(bones, QStringLiteral("Bones are left out: %1."));
+    said << saidOfSkins();
     say(hairy, QStringLiteral("What grows on these, hair or grass, is left out: %1."));
     say(giving, QStringLiteral("The particles these give off are left out: %1."));
     QStringList remade;
@@ -1280,10 +1952,10 @@ QStringList Writer::leftOut() const {
     for (int row = 0; row < m_objects.size(); ++row) {
         if (m_nodes[row].remade)
             remade << m_objects[row].name;
-        if (m_nodes[row].remade || m_nodes[row].bends)
+        if (m_nodes[row].remade || m_nodes[row].bends || m_nodes[row].skinned || m_nodes[row].shaped)
             others[row].wanted = false;
     }
-    say(remade, QStringLiteral("Meshes that bend and don't have the same faces at every frame stay as they are at rest: %1."));
+    say(remade, QStringLiteral("Meshes that bend and don't have the same faces at every frame keep those they have at rest, and only bones and shapes bend them: %1."));
     say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)

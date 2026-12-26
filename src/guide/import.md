@@ -32,9 +32,13 @@ by an object's own axes.
 (`.usd`, `.usda`, `.usdc`, `.usdz`), with its references, instances and chosen
 variants worked in. Files it names are read only from its own folder and those
 below; what couldn't be had is in `leftOut`. Moving, turning and sizing come in
-as keys, and the file's frames and speed too when the scene has no keys. Bones,
-blend shapes, curves, plain solids (`Sphere`, `Cube`), vertex colours and
-subdivision don't, and `leftOut` says so.
+as keys, and the file's frames and speed too when the scene has no keys. So do
+bones, skins (the four bones that hold a point most), blend shapes and their
+motion: a figure stands as it was bound, and a skeleton that nothing moves but
+that stands otherwise at rest has one key. A mesh with its points at each frame
+comes in bending, with a shape for each, as cloth has here, but for one whose
+faces change or that is too large. Curves, plain solids (`Sphere`, `Cube`),
+vertex colours and subdivision don't come in. `leftOut` says what didn't.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object

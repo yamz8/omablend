@@ -74,15 +74,27 @@ in one collection alone:
   Every key goes along too, a sample per frame where something changes: place,
   turn, scale, visibility, colour, material, light and camera settings. Keys
   on colour and material are the object's own, not its parts'.
-  A mesh that bends (by bones, by its shapes, or as cloth) has its points and
-  normals written out for each frame, so it moves in any program; the bones and
-  shapes aren't there to change it by, so send a `.glb` for that. It is text,
-  50 to 80 bytes for each point and frame: a flag of 4,000 points that moves
-  for 240 frames is some 50 MB, a character of 50,000 some 900 MB. Lower its
-  `subdivision` or shorten the scene's range before such an export. Blender
-  goes on reading the points from the file, so leave it where it was imported
-  from. A mesh whose faces aren't the same at every frame, as with a cut that
-  moves through it, stays as at rest, and `leftOut` names it.
+  A character goes along as a rig (UsdSkel): its bones as a `Skeleton`, the
+  meshes that follow them with their weights, their shapes as `BlendShape`s,
+  and one animation with a sample per frame, reaches, pins and formulas worked
+  in. Bones that others only reach for stay behind. Modifiers before the skin
+  are applied, and the mesh is bound as they leave it.
+  A skin of the method `linear` bends there as here. One of `volume` is said to
+  be `dualQuaternion`, which OpenUSD bends the same to a hair. Blender's import
+  passes over that: tick Preserve Volume in the mesh's Armature modifier there,
+  and it is the same too. A program that only knows the linear way is off, by as
+  much as `leftOut` says, some 16 mm on a kicking figure. Set the skin's `method`
+  to `linear` first, and look, if it is to be the same everywhere.
+  Cloth has its points and normals written out for each frame instead, and so
+  has a mesh that bones and shapes can't tell: one with modifiers after its
+  skin that come out visibly different, or that make other faces with a shape
+  than without. `leftOut` says which and why. That is text, 50 to 80 bytes for
+  each point and frame: a flag of 4,000 points that moves for 240 frames is some
+  50 MB, where a character's bones take one or two. Lower its `detail` or
+  shorten the scene's range before such an export. Blender goes on reading
+  those points from the file, so leave it where it was imported from. A mesh
+  whose faces aren't the same at every frame, as with a cut that moves through
+  it, keeps those it has at rest, and `leftOut` names it.
   Blender's import reads those of objects and cameras but not of lights,
   materials or visibility, keeps its own frame rate, and makes a USD sun
   four times too bright: divide its strength by 4 there. The environment

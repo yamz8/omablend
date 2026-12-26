@@ -38,6 +38,10 @@ inline constexpr int maxShapeName = 200;
 // A weight can go past what was drawn, but not without end.
 inline constexpr double maxShapeWeight = 10;
 bool isShapeName(const QString &name);
+// What the shape of a mesh that has one for each frame is called, as cloth
+// leaves them, and whether a name is such a one.
+QString frameShapeName(int frame);
+bool isFrameShape(const QString &name);
 
 // The shape with this move for every point of the mesh, and the other way round.
 ShapeKey shapeKeyOf(const QString &name, QVector<QVector3D> moves);

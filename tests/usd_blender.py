@@ -82,7 +82,8 @@ for thing in bpy.context.scene.objects:
     }
 # Lights, cameras and places as time goes by.
 scene = bpy.context.scene
-frame_points = any(modifier.type == "MESH_SEQUENCE_CACHE" for thing in scene.objects for modifier in thing.modifiers)
+frame_points = any(modifier.type in ("MESH_SEQUENCE_CACHE", "ARMATURE") for thing in scene.objects for modifier in thing.modifiers)
+bones = sorted(bone.name for thing in scene.objects if thing.type == "ARMATURE" for bone in thing.data.bones)
 frames = {}
 for frame in range(scene.frame_start, scene.frame_end + 1):
     scene.frame_set(frame)
@@ -108,4 +109,4 @@ for frame in range(scene.frame_start, scene.frame_end + 1):
                      "blurs": data.dof.use_dof, "focus": data.dof.focus_distance, "stop": data.dof.aperture_fstop}
     frames[frame] = things
 with open(target, "w") as out:
-    json.dump({"seen": seen, "meshes": meshes, "frames": frames}, out)
+    json.dump({"seen": seen, "meshes": meshes, "frames": frames, "bones": bones}, out)

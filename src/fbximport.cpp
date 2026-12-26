@@ -70,12 +70,6 @@ Place enlarged(Place place, double times) {
     return place;
 }
 
-double volumeOf(const Place &p) {
-    return std::abs(p.m[0][0] * (p.m[1][1] * p.m[2][2] - p.m[1][2] * p.m[2][1])
-                    - p.m[0][1] * (p.m[1][0] * p.m[2][2] - p.m[1][2] * p.m[2][0])
-                    + p.m[0][2] * (p.m[1][0] * p.m[2][1] - p.m[1][1] * p.m[2][0]));
-}
-
 // An FBX camera looks along +X and a light shines along -Y, each with an up of
 // its own; Omablend's both look along -Z with Y up.
 // In a left-handed file the whole scene was mirrored along X, so a camera's
@@ -583,7 +577,7 @@ void Reader::settleUnit() {
         return;
     std::vector<double> scales;
     for (const ufbx_node *node : m_scene->nodes)
-        if (const double volume = node->mesh ? volumeOf(placeOf(node->node_to_world)) : 0; volume > 0 && std::isfinite(volume))
+        if (const double volume = node->mesh ? std::abs(volumeOf(placeOf(node->node_to_world))) : 0; volume > 0 && std::isfinite(volume))
             scales.push_back(std::log(volume) / 3);
     if (scales.empty())
         return;
