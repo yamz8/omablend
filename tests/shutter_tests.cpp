@@ -65,6 +65,10 @@ const QString arm = ", {'op':'lathe','name':'Arm','profile':[[0,-1.5],[0.25,-1.5
                     ", {'op':'skeleton','bones':[{'name':'Upper','head':[0,-1.5,0],'tail':[0,0,0]},{'name':'Fore','parent':'Upper','head':[0,0,0],'tail':[0,1.5,0]}]}"
                     ", {'op':'skin','object':'Arm','root':'Upper'}, {'op':'key','object':'Fore','channel':'rotation','keys':[{'frame':23,'value':[90,0,60],'ease':'linear'},{'frame':25,'value':[90,0,-60]}]}";
 
+// Over ten frames on an ease of four numbers, which goes fast by frame 21 and is
+// slowing down at 24.
+const QString onACurve = ", {'op':'key','object':'Ball','channel':'position','keys':[{'frame':18,'value':[-3,0,0],'ease':[0.7,0,0.1,1]},{'frame':28,'value':[3,0,0]}]}";
+
 const SceneObject &named(const QVector<SceneObject> &objects, const QString &name) {
     for (const SceneObject &object : objects)
         if (object.name == name)
@@ -207,6 +211,38 @@ private slots:
         QCOMPARE(moments.at(0.5)[rowOf(shown, "Ball")].position, named(shown, "Ball").position);
     }
 
+    // Between two frames an ease of four numbers is where its curve is then,
+    // solved here by halving alone, and not on the line from frame to frame.
+    void aCurveIsFollowedBetweenTheFrames() {
+        Backend backend;
+        QVERIFY(apply(backend, room + ball + onACurve + "]"));
+        backend.setCurrentFrame(24);
+        const QVector<SceneObject> shown = backend.objects();
+        const int row = rowOf(shown, "Ball");
+        ShutterMoments moments(backend.storedObjects(), shown, 24, 1);
+        PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, backend.environment());
+        PathTrace::Eye eye;
+        PathTrace::addMotion(&copy, &eye, backend.storedObjects(), rowOf(shown, "Eye"), 24, 1);
+        const auto body = std::find_if(copy.bodies.cbegin(), copy.bodies.cend(), [&](const PathTrace::SceneCopy::Body &one) { return one.row == row; });
+        QVERIFY(body->during.size() > 2);
+        const auto along = [](double p, double a, double b) { return 3 * (1 - p) * (1 - p) * p * a + 3 * (1 - p) * p * p * b + p * p * p; };
+        double bend = 0;
+        QVector<double> places;
+        for (int i = 0; i < body->during.size(); ++i) {
+            const double time = double(i) / double(body->during.size() - 1), way = (24 + time - 0.5 - 18) / 10;
+            double low = 0, high = 1;
+            for (int step = 0; step < 50; ++step)
+                (along((low + high) / 2, 0.7, 0.1) < way ? low : high) = (low + high) / 2;
+            const double place = -3 + 6 * along(low, 0, 1);
+            QVERIFY2(std::abs(double(moments.at(time)[row].position.x()) - place) < 1e-5, qPrintable(QString::number(time)));
+            QVERIFY2(std::abs(double(body->during[i].column(3).x()) - place) < 1e-5, qPrintable(QString::number(time)));
+            places << place;
+        }
+        for (int i = 0; i < places.size(); ++i)
+            bend = std::max(bend, std::abs(places[i] - places.first() - (places.last() - places.first()) * i / double(places.size() - 1)));
+        QVERIFY2(bend > 0.02, qPrintable(QString::number(bend)));
+    }
+
     // A recipe goes on between the frames, and where it leaps, into other
     // points or as far at once as that, it is held at the frame's side.
     void recipesGoOnAndLeapsAreHeld() {
@@ -275,6 +311,7 @@ private slots:
         add("ball that passes behind a post", room + ball + ", {'op':'add','kind':'cube','name':'Post','position':[0,0,1],'scale':[0.3,3,0.3],'color':'#a0a090'}" + moves("Ball", "position", "[-3,0,0]", "[3,0.5,0]"));
         // Half of its moments are the very same, and each of them counts.
         add("ball that comes to rest", room + ball + ", {'op':'key','object':'Ball','channel':'position','keys':[{'frame':22,'value':[-4,0,0],'ease':'linear'},{'frame':24,'value':[0,0,0]}]}");
+        add("ball on a curve", room + ball + onACurve);
         add("wheel", room + ", {'op':'add','kind':'cube','name':'Spoke','scale':[2.8,0.35,0.2],'color':'#c09020'}" + moves("Spoke", "rotation", "[0,0,0]", "[0,0,360]"));
         add("camera", room + ball + moves("Eye", "rotation", "[0,-10,0]", "[0,10,0]"));
         add("bent skin", room + arm);

@@ -271,7 +271,8 @@ Keys on the timeline select with a click (Shift+click adds), move with a
 drag (with `Ctrl` held at the release they are copied instead), and the
 buttons beside the frame set how the selected keys go on to the next one:
 constant, linear, smooth, through (past the keys without stopping), a slow
-start or a slow end, overshoot or bounce. `Shift+I` retimes: everything from a
+start or a slow end, overshoot or bounce. Keys an agent gave another ease, or
+a curve of their own, show it there as one more button. `Shift+I` retimes: everything from a
 frame on comes later or earlier, or a range is played slower or faster with
 what follows carried along; the scene's last frame goes with it. A key on a
 camera's ◆ beside "Renders come from this camera" cuts to it there. Moving through frames never changes the scene
@@ -497,8 +498,9 @@ A scene file may carry keyframe animation: the frame range and speed as
 object `"tracks"`, one per animated channel (position, rotation, scale,
 colour, metallic, roughness, emission, a light's strength, a camera's fov,
 visibility, a cut to a camera), each a list of keys with a frame, a value and
-an ease (constant, linear, smooth, through, easeIn, easeOut, overshoot or
-bounce). Keys are world-space values like the object's
+an ease (constant, linear, smooth, through, easeIn, easeOut, overshoot,
+bounce, anticipate, anticipateOvershoot or elastic, or a curve of its own as
+four numbers, as CSS's `cubic-bezier` has them). Keys are world-space values like the object's
 own, which are its rest pose. A scene without animation writes neither, so
 older files are written back byte for byte. `omablend guide animation`
 has the details and `omablend check` lists and counts the keys.

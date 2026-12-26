@@ -579,13 +579,14 @@ bool fittingChannel(const SceneObject &object, const QString &name, Keyed *chann
 
 } // namespace
 
-bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease) {
+bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QJsonValue &ease) {
     const int row = rowOf(id);
     Keyed named;
     Ease how = Ease::Smooth;
-    if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (!ease.isEmpty() && !easeFromName(ease, &how)))
+    const bool own = !ease.isUndefined() && !ease.isNull() && ease != QJsonValue(QString());
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (own && !easeFromJson(ease, &how)))
         return false;
-    if (ease.isEmpty())
+    if (!own)
         how = easeFor(m_objects[row].tracks, named, frame);
     finishDrag();
     SceneObject object = m_objects[row];
