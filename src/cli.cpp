@@ -618,7 +618,7 @@ int exportScene(const QStringList &arguments) {
     }
     if (format != "obj") {
         const bool glb = format == "glb";
-        const QVector<SceneObject> printed = meshObjects(backend.storedObjects());
+        const QVector<SceneObject> printed = meshObjects(aimedAtRest(backend.storedObjects(), backend.firstFrame()));
         QString detail;
         if (scale != 1 && !writeStl(printed, output, scale, &detail)) {
             const QString why = "Could not export to " + output + ": " + detail;

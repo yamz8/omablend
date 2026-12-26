@@ -330,6 +330,54 @@ private slots:
         QCOMPARE(named(backend, "A").rotation, faced);
     }
 
+    void anEndedAimStaysAsItFaced() {
+        const char *made = "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'On', 'parent': 'A', 'position': [0, 0, 2]},"
+                           "{'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0, 0]}, {'op': 'aim', 'object': 'A', 'target': 'C', 'share': 0.5}]";
+        for (const char *end : {"[{'op': 'aim', 'object': 'A', 'target': null}]", "[{'op': 'remove', 'object': 'C'}]"}) {
+            Backend backend;
+            apply(backend, made);
+            const QVector<SceneObject> seen = shownScene(backend.storedObjects(), 1);
+            QVERIFY(std::abs(named(seen, "A").rotation.y() - 45) < 0.01f);
+            // What holds no motion shows it as it is seen, too.
+            const QVector<SceneObject> still = aimedAtRest(backend.storedObjects(), 1);
+            QVERIFY(near(named(still, "A").rotation, named(seen, "A").rotation) && near(named(still, "On").position, named(seen, "On").position));
+            GltfCounts counts;
+            sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts, 1, nullptr);
+            QCOMPARE(counts.animated, 0);
+            apply(backend, end);
+            QVERIFY(!named(backend, "A").rig.aim.isSet());
+            QVERIFY(near(named(backend, "A").rotation, named(seen, "A").rotation, 0.01f));
+            QVERIFY(near(named(backend, "On").position, named(seen, "On").position));
+            backend.undo();
+            QVERIFY(named(backend, "A").rig.aim.isSet());
+            QVERIFY(near(named(backend, "A").rotation, {}));
+        }
+    }
+
+    void whatDefeatsAnAimIsTold() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0, 0]}, {'op': 'aim', 'object': 'A', 'target': 'C'}]");
+        for (const char *ops : {"[{'op': 'key', 'object': 'A', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 0, 9]}]}]",
+                                "[{'op': 'drive', 'object': 'A', 'drives': {'rotation.z': 'frame'}}]"}) {
+            QString error;
+            apply(backend, ops, &error);
+            QVERIFY2(error.contains("whole turn"), qPrintable(error));
+        }
+        for (const char *ops : {"[{'op': 'set', 'object': 'C', 'parent': 'A'}]", "[{'op': 'parent', 'object': 'C', 'parent': 'A'}]"}) {
+            const QJsonArray said = apply(backend, ops);
+            QVERIFY(QJsonDocument(said).toJson().contains("goes where it goes"));
+            backend.undo();
+        }
+        // The aim gives way, and what hangs under it still goes with it, whichever is first in the list.
+        for (const char *names : {"AC", "CA"}) {
+            Backend looped;
+            apply(looped, (QByteArray("[{'op': 'add', 'kind': 'cube', 'name': '") + names[0] + "'}, {'op': 'add', 'kind': 'cube', 'name': '" + names[1]
+                           + "'}, {'op': 'set', 'object': 'C', 'position': [3, 0, 0]}, {'op': 'aim', 'object': 'A', 'target': 'C'}, {'op': 'parent', 'object': 'C', 'parent': 'A'},"
+                             "{'op': 'key', 'object': 'A', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 9, 'value': [0, 4, 0]}]}]").constData());
+            QVERIFY(near(named(shownScene(looped.storedObjects(), 9), "C").position, {3, 4, 0}));
+        }
+    }
+
     void formulasKnowTheFrame() {
         Backend scene;
         QVERIFY(!apply(scene, "[{'op':'add','kind':'cube','name':'Fan'},{'op':'drive','object':'Fan','drives':{'rotation.y':'(frame - 1) * 6','roughness':'2'}}]").isEmpty());

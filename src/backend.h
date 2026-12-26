@@ -1303,6 +1303,9 @@ public:
     // Changes the numbers, formulas or path of these as one step; edit says
     // whether it did. False when nothing changed.
     bool editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit);
+    // Has these aim at nothing, turned as they are seen at the current frame. One whose
+    // turn has keys or formulas goes back to those, and a bone to its rest.
+    bool stopAims(const QSet<int> &ids);
     // Has a recipe's input follow a formula, until it is given a number; false
     // when it can't be read.
     bool setRecipeFormula(int id, int index, const QString &name, const QString &text);
@@ -1445,6 +1448,10 @@ private:
     void setDiskConflict(bool conflict);
     bool wouldLoop(int child, int parent) const;
     bool writeScene(const QVector<SceneObject> &scene, const QList<int> &firstRows = {});
+    // The scene with the aims of these ended, or what is given when none of them aims.
+    QVector<SceneObject> withoutAims(const QSet<int> &ids) const;
+    // Before those with these ids go, as part of the same step.
+    void stopAimsAt(const QSet<int> &gone);
     void place(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale, bool aimed);
     bool setVisibility(const QList<int> &rows, bool visible);
     bool editSelectedTracks(const std::function<bool(SceneObject &object)> &edit);

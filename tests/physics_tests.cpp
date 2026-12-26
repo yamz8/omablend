@@ -636,6 +636,34 @@ private slots:
         QVERIFY(why("[{'op': 'drape', 'object': 'Box', 'over': ['Box']}]").contains("the cloth itself"));
     }
 
+    // Linked copies would all have the last one's shape.
+    void linkedClothsFallByThemselves() {
+        for (const char *way : {"'drape'", "'cloth', 'from': 1, 'to': 8"}) {
+            Backend backend;
+            apply(backend, (QByteArray(R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0]},
+                {'op': 'add', 'kind': 'plane', 'name': 'One', 'position': [0, 1.05, 0], 'scale': [1.6, 1, 1.6]},
+                {'op': 'duplicate', 'object': 'One', 'name': 'Two', 'linked': true, 'offset': [5, 1, 0]},
+                {'op': 'duplicate', 'object': 'One', 'name': 'Aside', 'linked': true, 'offset': [9, 1, 0]},
+                {'op': )") + way + ", 'objects': ['One', 'Two'], 'detail': 8}]").constData());
+            const QVector<SceneObject> all = backend.storedObjects();
+            QVERIFY(named(all, "One").meshId != named(all, "Two").meshId);
+            QCOMPARE(named(all, "One").meshId, named(all, "Aside").meshId);
+        }
+    }
+
+    void drapeForgetsWhatClothDid() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 1.05, 0], 'scale': [1.6, 1, 1.6]},
+            {'op': 'cloth', 'object': 'Cloth', 'from': 1, 'to': 8, 'detail': 8},
+            {'op': 'duplicate', 'object': 'Cloth', 'name': 'Other', 'linked': true, 'offset': [5, 0, 0]}])");
+        QVERIFY(!named(backend.storedObjects(), "Cloth").mesh.shapes.isEmpty());
+        apply(backend, "[{'op': 'drape', 'object': 'Cloth', 'detail': 8}]");
+        const SceneObject cloth = named(backend.storedObjects(), "Cloth");
+        QVERIFY(cloth.mesh.shapes.isEmpty() && cloth.tracks.isEmpty() && cloth.rig.shapes.isEmpty());
+        QCOMPARE(named(backend.storedObjects(), "Other").mesh.shapes.size(), 7);
+    }
+
     void drapeKeepsTheRestingShape() {
         Backend backend;
         const QJsonArray results = apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0]},

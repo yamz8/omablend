@@ -921,7 +921,11 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     if (name == "set") {
         outcome->ids = ids;
         // Of a collection with nothing in it.
-        return ids.isEmpty() || applySet(run, ids, op, error);
+        if (!ids.isEmpty() && !applySet(run, ids, op, error))
+            return false;
+        if (op.contains("parent"))
+            reportLostAims(run, outcome);
+        return true;
     }
     const CurveWatch watch(run, ids, outcome);
     if (name == "sculpt" || name == "remesh" || name == "simplify")
@@ -1090,6 +1094,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         }
         backend.setParent(QList<int>(ids.cbegin(), ids.cend()), parent);
         outcome->ids = ids;
+        reportLostAims(run, outcome);
         return true;
     }
     if (name == "unparent") {
@@ -1228,11 +1233,13 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
             for (const SceneObject &object : run.stored())
                 if (!object.mesh.shapes.isEmpty())
                     shapes.insert(object.id, object.mesh.shapes);
+        // What a cloth did before goes when it falls anew.
+        const bool falls = checked[i].value("op").toString() == "cloth" || checked[i].value("op").toString() == "drape";
         const auto keptShapes = [&] {
             for (auto it = shapes.cbegin(); it != shapes.cend(); ++it)
                 if (run.rowOf(it.key()) >= 0)
                     for (const ShapeKey &shape : *it)
-                        if (const SceneObject &object = run.object(it.key()); !shapeNamed(object.mesh, shape.name)) {
+                        if (const SceneObject &object = run.object(it.key()); !shapeNamed(object.mesh, shape.name) && !(falls && isFrameShape(shape.name))) {
                             why = QString("%1 has a shape \"%2\", which this can't take along: remove its shapes first with the shape operation, or do this before making them")
                                       .arg(nameOf(object), shape.name);
                             return false;

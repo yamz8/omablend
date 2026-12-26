@@ -605,6 +605,30 @@ bool askedOf(const Run &run, const QVector<int> &ids, const QJsonObject &op, Ask
     return true;
 }
 
+// What they did as cloth before goes, so that doing it again begins where it began.
+void forgetCloth(Backend &backend, const QVector<int> &ids) {
+    backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [](SceneObject &one) {
+        for (const QString &name : one.rig.shapes.keys())
+            if (isFrameShape(name))
+                one.rig.shapes.remove(name);
+        one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Shape && isFrameShape(track.number); });
+        one.mesh.shapes.removeIf([](const ShapeKey &shape) { return isFrameShape(shape.name); });
+        return true;
+    });
+}
+
+// Linked copies among the cloths get a mesh each, as each comes to a shape of its own. The first
+// keeps the one they had, with any copy that isn't among them.
+void partCloths(Run &run, const QVector<int> &ids, QJsonArray *words) {
+    QSet<QString> had;
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        if (object.hasMesh() && had.contains(object.meshId) && run.backend.unlink({id}, true, false))
+            *words << QString("%1 has a mesh of its own now, as it falls by itself").arg(object.name);
+        had.insert(object.meshId);
+    }
+}
+
 // Several that meet take longer the more touch each other, up to some six times as long as
 // one by one: more than this would run for many minutes.
 bool isTooMuch(const std::vector<Made> &made, double frames, const QString &remedy, QString *error) {
@@ -1019,10 +1043,19 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
 bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const int frame = op.value("frame").toInt(run.first());
-    const QVector<SceneObject> shown = shownScene(run.stored(), frame);
     Asked asked;
     if (!askedOf(run, ids, op, &asked, error))
         return false;
+    QJsonArray draped, words;
+    partCloths(run, asked.ids, &words);
+    // A linked copy that moves as cloth goes on doing so.
+    for (int id : std::as_const(asked.ids)) {
+        const SceneObject object = run.object(id);
+        if (std::any_of(object.mesh.shapes.cbegin(), object.mesh.shapes.cend(), [](const ShapeKey &shape) { return isFrameShape(shape.name); }))
+            backend.unlink({id}, true, false);
+    }
+    forgetCloth(backend, asked.ids);
+    const QVector<SceneObject> shown = shownScene(run.stored(), frame);
     const qsizetype count = asked.ids.size();
     const auto at = [&](qsizetype i) -> const SceneObject & { return shown[run.rowOf(asked.ids[i])]; };
     std::vector<Made> made(static_cast<size_t>(count));
@@ -1045,7 +1078,6 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         return false;
     std::vector<physics::Met> met;
     const std::vector<physics::Settled> all = physics::settle(falling, {0, -9.81, 0}, seconds, &met);
-    QJsonArray draped, words;
     for (qsizetype i = 0; i < count; ++i) {
         const physics::Settled &settled = all[size_t(i)];
         if (settled.crowded) {
@@ -1128,15 +1160,9 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
     Asked asked;
     if (!askedOf(run, ids, op, &asked, error))
         return false;
-    // What they did before goes, so that doing it again begins where it began.
-    backend.editRigs(QList<int>(asked.ids.cbegin(), asked.ids.cend()), [](SceneObject &one) {
-        for (const QString &name : one.rig.shapes.keys())
-            if (isFrameShape(name))
-                one.rig.shapes.remove(name);
-        one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Shape && isFrameShape(track.number); });
-        one.mesh.shapes.removeIf([](const ShapeKey &shape) { return isFrameShape(shape.name); });
-        return true;
-    });
+    QJsonArray parted;
+    partCloths(run, asked.ids, &parted);
+    forgetCloth(backend, asked.ids);
     const QVector<SceneObject> stored = run.stored(), shown = shownScene(stored, from);
     // A mesh that follows bones bends though it has no keys and never moves as an object.
     const QVector<bool> animated = animatedRows(stored), bent = reshapedRows(stored, animated);
@@ -1268,7 +1294,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             return false;
         }
     }
-    QJsonArray moved, words;
+    QJsonArray moved, words = parted;
     for (size_t i = 0; i < count; ++i) {
         const One &one = cloths[i];
         const physics::Flowed &flowed = all[i];

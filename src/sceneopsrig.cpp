@@ -105,6 +105,9 @@ QString keyRefused(const SceneObject &object, const Keyed &keyed) {
     }
     if (isPlace(channel, object.rig))
         return QString("%1 follows a path, which says its %2: key along instead").arg(nameOf(object), channelName(channel));
+    if (channel == Channel::Rotation && aimSettles(object))
+        return QString("%1 aims at another object, which says its whole turn, so keys would do nothing: give the aim a share or most, "
+                       "aim a parent of it instead, or stop it with the aim operation's target null").arg(nameOf(object));
     const QStringList drives = drivesOf(object, channel);
     if (channel == Channel::Along && !object.rig.follow.isSet())
         return QString("%1 follows no path: give it one with the follow operation first").arg(nameOf(object));
@@ -192,6 +195,9 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 *error = QString("drives: %1 is %2, which has no %3").arg(nameOf(object), kindOf(object), channelName(channel));
             else if (isPlace(channel, object.rig))
                 *error = QString("drives: %1 follows a path, which says its %2").arg(nameOf(object), channelName(channel));
+            else if (channel == Channel::Rotation && aimSettles(object))
+                *error = QString("drives: %1 aims at another object, which says its whole turn, so a formula would do nothing: "
+                                 "aim a parent of it instead, or stop it with the aim operation's target null").arg(nameOf(object));
             else if (channel == Channel::Rotation && trackFor(object.tracks, channel))
                 *error = QString("drives: %1's rotation has keys, and has either those or formulas: remove them with unkey first").arg(nameOf(object));
             else if (channel == Channel::Along && !object.rig.follow.isSet())
@@ -408,11 +414,7 @@ bool applyAimOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             *error = "target: null has it aim at nothing, so the rest says nothing";
             return false;
         }
-        backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [](SceneObject &one) {
-            const bool did = one.rig.aim.isSet();
-            one.rig.aim = {};
-            return did;
-        });
+        backend.stopAims(QSet<int>(ids.cbegin(), ids.cend()));
         return true;
     }
     int target = -1;

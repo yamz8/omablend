@@ -66,6 +66,11 @@ QVector<QPair<int, int>> cameraCuts(const QVector<SceneObject> &objects);
 // The shown pose of every object at the frame, as posesAt() gives it.
 QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame);
 
+// The scene at rest, with what aims without that being stored (see
+// RigAim::settles()) turned as it is seen there, and what is under it with it:
+// what a file that holds no motion should show. Usually the list itself.
+QVector<SceneObject> aimedAtRest(const QVector<SceneObject> &objects, double frame);
+
 // Moves, or copies, every key at the listed frames of every track by delta
 // frames, replacing keys already at the targets. All or nothing: false,
 // changing nothing, when a target falls outside Timing::minFrame..maxFrame

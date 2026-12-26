@@ -47,4 +47,8 @@ glances at them:
   way from how its keys and its parent have it, as bones do unless told.
 - `most` stops a head from turning further than a neck does, and `share` is how
   much of the turn it makes.
-- `"target": null` stops it, and it stays as it then faced.
+- `"target": null` stops it, and it stays as it then faced. One whose turn has
+  keys goes back to those, and a bone to its rest.
+- An aim that does all of the turn leaves nothing for keys or a formula on
+  `rotation` to do, so those are refused: to roll a camera that aims, put it
+  `level: false`, or hang it under an object that aims and turn it there.

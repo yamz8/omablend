@@ -1498,6 +1498,9 @@ ShapeResult lathe(const QVector<QPointF> &profile, int segments, float degrees, 
     QVector<int> loop = grid.loops()[0];
     if (loop.size() < 3)
         return failed("A lathe's profile needs at least two points at different places, not both on the axis.");
+    if (const qint64 points = qint64(loop.size()) * segments; points > maxMadePoints)
+        return failed(QString("A lathe of %1 points and %2 segments would have %3 points, and can have %4: give fewer of either.")
+                          .arg(loop.size()).arg(segments).arg(points).arg(maxMadePoints));
     const double area = grid.area(loop);
     if (area == 0)
         return failed("A lathe's profile holds no room between itself and the axis.");
@@ -1772,6 +1775,9 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
         }
         stops = cut;
     }
+    if (const qint64 points = qint64(stops.size()) * outline.size(); points > maxMadePoints)
+        return failed(QString("It would have %1 points, and can have %2: %3 places along the path, each with an outline of %4. Give fewer of either.")
+                          .arg(points).arg(maxMadePoints).arg(stops.size()).arg(outline.size()));
     const int parts = int(stops.size() - 1);
     for (int i = 0; i <= parts; ++i)
         if (stops[i].scale == 0 && (closed || (i > 0 && i < parts))) {
