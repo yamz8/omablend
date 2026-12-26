@@ -477,6 +477,22 @@ private slots:
         const QJsonObject wrong = reportOf(slid);
         QCOMPARE(faultIn(wrong, "slides")["bone"]["name"].toString(), QString("Foot7.L"));
     }
+    // Boxes about a walker need little, and leave their part of the work to the walker's feet.
+    void theWalkerAmongBoxesIsLookedAtInFull() {
+        QString boxes = "{'op': 'scene', 'first': 1, 'last': 48, 'fps': 24}";
+        for (int i = 0; i < 60; ++i) {
+            const QString name = QString("Box%1").arg(i), at = QString("%1, %2, %3").arg(4 + i % 6).arg(0.2 + i % 3).arg(i / 6);
+            boxes += QString(", {'op': 'add', 'kind': 'cube', 'name': '%1', 'position': [%2], 'scale': 0.4}").arg(name, at)
+                + keys(name, "rotation", key(1, "0, 0, 0", "linear") + "," + key(48, "0, 90, 0"));
+        }
+        boxes += ", {'op': 'add', 'kind': 'sphere', 'name': 'Fine', 'position': [-4, 0.5, 0]}, {'op': 'modifier', 'object': 'Fine', 'type': 'subdivision', 'levels': 2}"
+            + keys("Fine", "position", key(1, "-4, 0.5, 0", "linear") + "," + key(48, "-4, 0.5, 3"));
+        MotionOptions options;
+        options.work = 6e8;
+        const QJsonArray skipped = reportOf(ops("[" + boxes + "]"), options)["skipped"].toArray();
+        for (const QJsonValue &one : skipped)
+            QVERIFY2(!one.toString().contains("some of the points"), qPrintable(one.toString()));
+    }
     void aLongCrowdTakesNoMoreThanItsShare() {
         MotionOptions options;
         options.work = 3e9;

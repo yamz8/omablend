@@ -1597,7 +1597,7 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
     if (seen.restLeftOut)
         skipped << QString("%1 pairs weren't looked at as they were made, so of parts that belong together some may be told that overlap on purpose.").arg(seen.restLeftOut);
     if (const auto few = std::count_if(seen.bodies.cbegin(), seen.bodies.cend(), [](const Body &body) { return body.sparse > 1; }))
-        skipped << QString("What %1 things stand on was looked for with only some of their points, as there is so much for them to stand on.").arg(few);
+        skipped << QString("What %1 on was looked for with only some of the points, as there is so much to stand on.").arg(few == 1 ? "one thing stands" : QString("%1 things stand").arg(few));
     if (judge.contactsLeftOut)
         skipped << QString("%1 more contacts aren't in the list of what touches what.").arg(judge.contactsLeftOut);
     if (seen.leftOut)
