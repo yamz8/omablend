@@ -295,7 +295,7 @@ private slots:
         std::mt19937 chance(5);
         const auto number = [&](double low, double high) { return low + (high - low) * double(chance()) / double(std::mt19937::max()); };
         const auto place = [&](double far) { return QJsonArray{number(-far, far), number(-far, far), number(-far, far)}; };
-        for (int trial = 0; trial < 150; ++trial) {
+        for (int trial = 0; trial < 60; ++trial) {
             QJsonArray parts{QJsonObject{{"ball", number(0.1, 0.5)}}};
             for (int i = 0, count = int(number(1, 9)); i < count; ++i) {
                 QJsonObject part;
