@@ -892,8 +892,13 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyParticles(run, op, outcome, error);
     if (name == "hair")
         return applyHair(run, op, outcome, error);
-    if (name == "skin")
+    if (name == "skin") {
+        QVector<int> ids;
+        if (!run.targets(op, &ids, error))
+            return false;
+        const CurveWatch watch(run, ids, outcome);
         return applySkin(run, op, outcome, error);
+    }
     if (name == "pose")
         return applyPose(run, op, outcome, error);
     if (name == "scene")

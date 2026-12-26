@@ -121,6 +121,9 @@ bool setAutomaticWeights(SceneObject *object, const QVector<const SceneObject *>
         weights.values = values[b];
         object->mesh.attributes << weights;
     }
+    // What is made anew from its parts, its curve or its words has other points then,
+    // which know nothing of these.
+    object->mesh.makePlain();
     return true;
 }
 
