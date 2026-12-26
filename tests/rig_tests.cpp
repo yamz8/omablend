@@ -6,9 +6,11 @@
 #include <QJsonObject>
 #include <QQuaternion>
 #include <QTest>
+#include <QtEndian>
 #include <cmath>
 
 #include "backend.h"
+#include "course.h"
 #include "curve.h"
 #include "describe.h"
 #include "describeremarks.h"
@@ -53,7 +55,6 @@ QVector<SceneObject> reread(const QByteArray &data) {
         qWarning("not read back: %d %s", int(error.kind), qPrintable(error.args.join(", ")));
     return objects;
 }
-
 
 bool near(const QVector3D &a, const QVector3D &b, float off = 1e-3f) { return (a - b).length() < off; }
 #define COMPARE_PLACE(actual, wantX, wantY, wantZ) \
@@ -683,6 +684,52 @@ private slots:
         // Who goes by what moves, moves.
         const QVector<bool> moves = animatedRows(scene.storedObjects());
         QCOMPARE(moves.count(true), 5);
+    }
+
+    // Dragged, blurred and written for other programs, all as the frames show it.
+    void readsHoldWhereverFramesAreAskedFor() {
+        Backend scene;
+        QVERIFY(!apply(scene, "[{'op':'add','kind':'cube','name':'Dog','position':[0,0,2]},{'op':'add','kind':'cube','name':'Lead','position':[3,0,0]},"
+                              "{'op':'drive','object':'Dog','reads':{'x':{'object':'Lead','channel':'position.x'}},'drives':{'position.x':'x - 1'}}]").isEmpty());
+        // While it is dragged, not once it is let go, and put back with it.
+        const SceneObject lead = named(scene, "Lead");
+        scene.previewTransform(lead.id, {5, 0, 0}, lead.rotation, lead.scale);
+        QCOMPARE(named(scene.objects(), "Dog").position.x(), 4.0f);
+        scene.cancelTransform(lead.id);
+        QCOMPARE(named(scene.objects(), "Dog").position.x(), 2.0f);
+
+        apply(scene, "[{'op':'key','object':'Lead','channel':'position','keys':[{'frame':1,'value':[3,0,0],'ease':'linear'},{'frame':9,'value':[11,0,0]}]},{'op':'timing','first':1,'last':9}]");
+        const QVector<SceneObject> objects = scene.storedObjects();
+        int row = 0;
+        while (objects[row].name != "Dog")
+            ++row;
+        scene.setFrame(5);
+        scene.previewTransform(lead.id, {9, 0, 0}, lead.rotation, lead.scale);
+        QCOMPARE(named(scene.objects(), "Dog").position.x(), 8.0f);
+        scene.cancelTransform(lead.id);
+        QCOMPARE(named(scene.objects(), "Dog").position.x(), 6.0f);
+
+        Shutter::Times times(objects, 5, 0.5);
+        QVERIFY(std::abs(times.at(row, 0).position.x() - 5.75f) < 1e-4f);
+        QVERIFY(std::abs(times.at(row, 1).position.x() - 6.25f) < 1e-4f);
+
+        const QByteArray glb = sceneGlbBytes(objects, scene.timing(), nullptr, 1, nullptr);
+        const auto number = [&](qsizetype at) { return qFromLittleEndian<quint32>(glb.constData() + at); };
+        const QJsonObject gltf = QJsonDocument::fromJson(glb.mid(20, number(12))).object();
+        const qsizetype binary = 20 + number(12) + 8;
+        bool found = false;
+        for (const QJsonValue &one : gltf["animations"][0]["channels"].toArray()) {
+            const QJsonValue target = one["target"];
+            if (gltf["nodes"][target["node"].toInt()]["name"].toString() != "Dog" || target["path"].toString() != "translation")
+                continue;
+            const QJsonValue output = gltf["accessors"][gltf["animations"][0]["samplers"][one["sampler"].toInt()]["output"].toInt()];
+            const qsizetype start = binary + gltf["bufferViews"][output["bufferView"].toInt()]["byteOffset"].toInt() + output["byteOffset"].toInt();
+            QCOMPARE(output["count"].toInt(), 9);
+            for (int frame = 0; frame < 9; ++frame)
+                QVERIFY(std::abs(qFromLittleEndian<float>(glb.constData() + start + 12 * frame) - (2 + frame)) < 1e-4f);
+            found = true;
+        }
+        QVERIFY(found);
     }
 
     void readsAreMeasuredAsAsked() {
