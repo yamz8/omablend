@@ -97,8 +97,9 @@ public:
     // Whether it has done this share of all it may.
     bool spent(double share = 1) const { return m_work >= share * mostWork; }
     double mostWork = 60e6;
-    // Is told every few seconds how it goes.
+    // Is told how it goes once it has taken so many seconds, and then now and then.
     std::function<void(const QString &)> tell;
+    double quiet = 3, between = 4;
 
     const QVector<OpenNumber> &numbers() const { return m_numbers; }
     qsizetype own() const { return m_open.numbers().size(); }
@@ -250,7 +251,7 @@ private:
     std::vector<double> m_steps;
     QVector<PolyMesh> m_held; // The shapes the scene had when the fit began,
     QSet<const void *> m_there; // and where their points are.
-    double m_work = 0, m_said = 0, m_on = -1, m_onFirst = -1;
+    double m_work = 0, m_said = -1, m_on = -1, m_onFirst = -1;
     QElapsedTimer m_since;
     std::vector<Of> m_of;
     std::vector<char> m_skins; // Whether it changes the skin of a blend and nothing else.

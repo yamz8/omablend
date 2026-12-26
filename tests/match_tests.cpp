@@ -450,6 +450,21 @@ private slots:
         NEAR(outcome, "Box.001.move[0]", -0.05, 0.004);
     }
 
+    // On one processor a fit once came to rest some way off, where the picture
+    // was the same but for its last figures. Where it begins mustn't matter then.
+    void whereItBeginsMakesNoDifference() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'number', 'object': 'Tin', 'numbers': {'tall': 0.42}}, {'op': 'drive', 'object': 'Tin', 'drives': {'scale.y': 'tall', 'position.y': 'tall / 2 + 0.01'}}]"));
+        for (const auto &[tall, move] : {std::pair{0.36, -0.12}, {0.41, 0.05}, {0.47, -0.08}, {0.5786, -0.0642}, {0.64, 0.09}}) {
+            const QString ops = QString("[{'op': 'number', 'object': 'Tin', 'numbers': {'tall': {'fit': [0.3, 0.7], 'from': %1}}}, {'op': 'set', 'object': 'Box', 'move': [{'fit': 0.2, 'from': %2}, 0, 0]}]").arg(tall).arg(move);
+            const Outcome outcome = fitted(scene, ops.toUtf8(), m_photo);
+            QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+            NEAR(outcome, "Tin.numbers.tall", 0.5, 0.002);
+            NEAR(outcome, "Box.move[0]", 0, 0.002);
+        }
+    }
+
     // How each edge goes for a number is told without making the scene again. It
     // has to be what comes of making it again and looking where the edge went.
     void howEdgesGoIsToldAsItIsMade_data() {
@@ -559,6 +574,30 @@ private slots:
             QCOMPARE(number.now, again.now(name));
     }
 
+    // What takes a while says meanwhile how it goes.
+    void aFitSaysHowItGoes() {
+        Match::OpenOps open;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(open.read(list("[{'op': 'set', 'object': 'Box', 'move': [{'fit': 0.2}, 0, {'fit': 0.2}]}]"), m_table, &error, &failedAt), qPrintable(error));
+        std::vector<Match::Sight> sights;
+        sights.push_back(sightOf(m_photo));
+        Match::Fitter fitter(m_table, 0, open, sights);
+        QStringList lines;
+        fitter.quiet = fitter.between = 0;
+        fitter.tell = [&](const QString &line) { lines << line; };
+        Match::Values values;
+        QVERIFY2(fitter.begin(&values, &error), qPrintable(error));
+        values[0] += 0.05;
+        fitter.settle(&values, fitter.everything(), 0.1);
+        QVERIFY(lines.size() > 2);
+        QVERIFY2(lines.last().contains("fitting 2 numbers") && lines.last().contains("% of the edges in place"), qPrintable(lines.last()));
+        fitter.quiet = 1000;
+        const qsizetype said = lines.size();
+        fitter.settle(&values, fitter.everything(), 0.1);
+        QCOMPARE(lines.size(), said);
+    }
+
     // Agents write the least of three and then the most of three, and may use
     // a number before the operation that opens it.
     void bothWaysToWriteThemAreRead() {
@@ -645,7 +684,8 @@ private slots:
         QVERIFY(QImage(at("sheet.png")).width() >= 640);
         QByteArray errors;
         for (const auto &[arguments, why] : {std::pair{QStringList{"table.omablend"}, "Name the picture"}, {QStringList{"table.omablend", "none.png"}, "none.png"},
-                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "photo.png", "--dry-run"}, "goes with --fit"},
+                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "photo.png", "--dry-run"}, "goes with --fit"}, {QStringList{"table.omablend", "photo.png", "--effort", "2"}, "goes with --fit"},
+                                             {QStringList{"table.omablend", "photo.png", "--fit", "-", "--effort", "much"}, "--effort is how many times"},
                                              {QStringList{"table.omablend", "--view", "photo.png"}, "--view takes"}, {QStringList{"table.omablend", "--view", "photo.png=front"}, "height="}}) {
             run(arguments, &code, &errors);
             QCOMPARE(code, 1);

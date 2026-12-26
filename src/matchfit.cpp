@@ -67,10 +67,13 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
             talk("where it is seen from");
             Values other = *values;
             fitted->rounds += fitter.settle(&other, eyes, rough, pinned ? std::max(24.0, 3 * fitter.pinsOff(other)) : 1e9);
-            if (const Fitter::Share near = fitter.finely(other, eyes); search && (pinned || !near.good())) {
+            // What doesn't move lies there nearly whole when the eye is right. A
+            // half of it may as well do so from a wrong place.
+            const Fitter::Share near = fitter.finely(other, eyes);
+            if (const bool sure = near.good() && near.on > 0.65; search && (pinned || !sure)) {
                 talk("%.3f of it is on, %.3f by chance", near.on, near.byChance);
                 for (size_t v = 0; v < sights.size(); ++v)
-                    if (Values far = near.good() ? other : *values; (fitter.isPinned(v) || !near.good()) && fitter.searchEye(&far, eyes, v)) {
+                    if (Values far = near.good() ? other : *values; (fitter.isPinned(v) || !sure) && fitter.searchEye(&far, eyes, v)) {
                         ++fitted->starts;
                         fitted->rounds += fitter.settle(&far, eyes, rough, 60);
                         other = far;

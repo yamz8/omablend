@@ -221,7 +221,7 @@ void Fitter::say(double on) {
     if (on >= 0)
         m_on = on, m_onFirst = m_onFirst < 0 ? on : m_onFirst;
     const double since = double(m_since.elapsed()) / 1000;
-    if (!tell || since < 3 || since < m_said + 4)
+    if (!tell || since < quiet || (m_said >= 0 && since < m_said + between))
         return;
     m_said = since;
     QString line = QString("%1 s: fitting %2 numbers").arg(since, 0, 'f', 0).arg(own());

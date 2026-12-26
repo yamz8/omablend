@@ -60,9 +60,8 @@ JSON
   numbers found. It takes some 5 to 60 seconds, and every few of them it says
   on stderr how it goes and how long it may take at most.
 - Many numbers are no trouble, up to 200: fifty of a `blend` in five pictures
-  take under a minute. Quickest are those of a `blend`'s parts and of where
-  things are; one that makes a shape of other faces, as a `sweep`'s steps or a
-  modifier's width, has the shape made again for each.
+  take under a minute. A number that makes a shape of other faces, as text or a
+  cut does, takes longest, as the shape is made again for each.
 - It does so much work and no more, counted and not timed, so the same comes out
   each time. `STOPPED EARLY`: it wasn't done yet. What it says is the best so
   far; go on from it with another fit, or give it more with `--effort 3`.
