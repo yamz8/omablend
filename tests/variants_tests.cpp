@@ -109,6 +109,30 @@ private slots:
         QCOMPARE(named(merged.scene, "Theirs")->parent, named(merged.scene, "Lamp")->id);
     }
 
+    void aGroundThatIsForgottenIsTold() {
+        const QString path = m_dir->filePath("s.omablend");
+        {
+            Scene base;
+            EDIT(base, "[{'op': 'add', 'kind': 'cube', 'name': 'Land', 'scale': [9, 1, 9]}, {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 0.5, 0]},"
+                       " {'op': 'key', 'object': 'Box', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0.5, 0]}, {'frame': 9, 'value': [2, 0.5, 0]}]},"
+                       " {'op': 'ground', 'object': 'Box', 'on': ['Land']}]");
+            QVERIFY(base.backend.saveAs(path));
+        }
+        QCOMPARE(run({"variant", "new", path, "turned"}).code, 0);
+        const QString variant = m_dir->filePath("s.variants/turned.omablend");
+        QCOMPARE(run({"edit", variant}, json("[{'op': 'key', 'object': 'Box', 'channel': 'rotation', 'frame': 5, 'value': [0, 20, 0]}]")).code, 0);
+        QCOMPARE(run({"edit", path}, json("[{'op': 'ground', 'object': 'Box', 'on': ['Land'], 'level': 0.2}]")).code, 0);
+        const Run dry = run({"variant", "take", path, "turned", "--dry-run", "--json"});
+        QCOMPARE(dry.code, 0);
+        QVERIFY(dry.json()["conflicts"].toArray().isEmpty());
+        QCOMPARE(dry.json()["ungrounded"][0]["name"].toString(), QString("Box"));
+        const Run taken = run({"variant", "take", path, "turned"});
+        QCOMPARE(taken.code, 0);
+        QVERIFY2(taken.out.contains("\"Box\"") && taken.out.contains("no longer remembered"), taken.out.constData());
+        const Run undone = run({"edit", path}, json("[{'op': 'ground', 'object': 'Box', 'undo': true}]"));
+        QVERIFY2(undone.code == 1 && undone.err.contains("not been put on the ground"), undone.err.constData());
+    }
+
     void whatBothChangedIsTold() {
         Scene base;
         EDIT(base, "[{'op': 'add', 'kind': 'cube', 'name': 'Chair'}, {'op': 'add', 'kind': 'sphere', 'name': 'Lamp'}]");
