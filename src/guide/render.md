@@ -60,6 +60,10 @@ closed or pale room comes out brighter than in the plain render: read the
 exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
 and `"shutter"` in that when the scene has motion blur.
 
+The quick render's metal mirrors only what is all around the scene, the
+studio or its sky, and none of the objects near it. So beside a bright floor
+or wall it is darker there than in the traced render; the metal is the same.
+
 **What is that in the picture?** Add `--passes` to a traced render and it
 writes `out.exr` beside `out.png`; then ask by pixel, from the top left:
 

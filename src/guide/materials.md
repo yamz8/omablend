@@ -67,7 +67,9 @@ An object with a mesh may carry a `"texture"`, an image on its surface:
   itself when it is put on and says no `alpha`. Prefer `cut` where it will do:
   soft surfaces behind one another can be drawn in the wrong order in the quick
   render, where a soft surface also casts a shadow only from what is all but
-  solid in it; the traced render has both right. Shadows, `look`, `match`,
+  solid in it; the traced render has both right. The quick render also cuts off
+  the halo of something that glows behind such a surface, as if its holes were
+  solid. Shadows, `look`, `match`,
   `render --passes` and clicks in the window all go through what is clear. What
   is soft counts as there from half for `match` and `--passes`, and for a click
   wherever it can be seen.
