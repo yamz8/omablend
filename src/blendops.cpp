@@ -151,7 +151,15 @@ bool changeBlend(Backend &backend, const SceneObject &object, const QJsonObject 
     QString why;
     if (!blendFromJson(json, &blend, &why))
         return fail(why);
-    const PolyMesh mesh = blendMesh(blend, &why);
+    PolyMesh mesh;
+    if (RoughBlends::keepSkin() && object.mesh.shapes.isEmpty()) {
+        if (blendRefused(blend, &why))
+            return fail(why);
+        mesh.vertices = object.mesh.vertices, mesh.faces = object.mesh.faces;
+        mesh.blend = std::make_shared<Blend>(blend);
+    } else {
+        mesh = blendMesh(blend, &why);
+    }
     if (mesh.isEmpty())
         return fail(why);
     return backend.setBlend(object.id, mesh) || fail("that makes no shape");

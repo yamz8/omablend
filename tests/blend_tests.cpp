@@ -16,6 +16,7 @@
 
 #include "backend.h"
 #include "blend.h"
+#include "blendfield.h"
 #include "describe.h"
 #include "meshes.h"
 #include "meshshape.h"
@@ -603,6 +604,43 @@ private slots:
                 qInfo("%lld ms, %s", timer.elapsed(), mesh.isEmpty() ? qPrintable(why) : qPrintable(QString("%1 faces").arg(mesh.faces.size())));
                 QVERIFY(timer.elapsed() < 60000 * slower);
             }
+    }
+
+    // The skin is made once for many parts changed in a row, and is then what it
+    // is when each of them makes its own.
+    void manyPartsAtOnceAreAsOneByOne() {
+        const QList<QByteArray> each = {"{'op': 'blend', 'object': 'Bird', 'part': 'neck', 'to': [0.5, 1, 0], 'soft': 0.1}", "{'op': 'blend', 'object': 'Bird', 'part': 'body', 'ball': [0.45, 0.4, 0.3]}",
+                                        "{'op': 'blend', 'object': 'Bird', 'part': 'eye', 'at': [3, 3, 3]}"};
+        const QByteArray whole = QByteArray("[{'op': 'blend', 'name': 'Bird', ") + (bird + 1) + "]";
+        QCOMPARE(edit(whole), QString());
+        for (const QByteArray &op : each)
+            QCOMPARE(edit("[" + op + "]"), QString());
+        const PolyMesh apart = m_scene.objects().last().mesh;
+        const QByteArray said = QJsonDocument(m_results).toJson();
+        m_scene.startFrom(Backend());
+        QCOMPARE(edit(whole), QString());
+        QCOMPARE(edit("[" + each.join(", ") + "]"), QString());
+        const PolyMesh together = m_scene.objects().last().mesh;
+        QVERIFY(together.vertices == apart.vertices);
+        QCOMPARE(together.faces.size(), apart.faces.size());
+        QVERIFY(*together.blend == *apart.blend);
+        QVERIFY2(said.contains("eye") && QJsonDocument(m_results).toJson().contains("cuts nothing"), QJsonDocument(m_results).toJson().constData());
+    }
+
+    // Asked by the parts that are near a place alone, the field says the same.
+    void theFieldNearAPlaceIsTheField() {
+        const Blend blend = blendOf(bird);
+        const BlendField field(blend);
+        std::mt19937 any(7);
+        std::uniform_real_distribution<double> way(-1, 1);
+        const PolyMesh mesh = blendMesh(blend);
+        for (int i = 0; i < 500; ++i) {
+            const QVector3D &v = mesh.vertices[int(any() % uint(mesh.vertices.size()))];
+            const BlendVector at = {double(v.x()) + way(any) * blend.detail, double(v.y()) + way(any) * blend.detail, double(v.z()) + way(any) * blend.detail};
+            BlendVector grows;
+            QVERIFY(std::abs(field.at(at, field.near(at), &grows) - blendDistance(blend, at)) < 1e-9);
+            QVERIFY(std::abs(std::hypot(grows[0], grows[1], grows[2]) - 1) < 1e-6);
+        }
     }
 
     void aBirdIsQuick() {
