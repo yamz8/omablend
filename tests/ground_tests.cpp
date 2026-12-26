@@ -306,6 +306,46 @@ private slots:
         QCOMPARE(kinds(car).count("into"), 0);
     }
 
+    void keysOfEveryEase_data() {
+        QTest::addColumn<QString>("ease");
+        for (const char *ease : {"constant", "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce"})
+            QTest::newRow(ease) << ease;
+    }
+    void keysOfEveryEase() {
+        // A box that hops from place to place, standing a while at each.
+        QFETCH(QString, ease);
+        const Height bumps = [](double x, double z) { return 0.2 * std::sin(1.3 * x) + 0.05 * z; };
+        QStringList keys;
+        for (const auto &[frame, x, y] : {std::tuple(1, 0.0, 0.25), std::tuple(6, 0.0, 0.25), std::tuple(12, 1.0, 1.25), std::tuple(18, 2.0, 0.25), std::tuple(24, 2.0, 0.25), std::tuple(36, 4.0, 0.25), std::tuple(40, 4.0, 0.25)})
+            keys << QString("{'frame': %1, 'value': [%2, %3, 0], 'ease': '%4'}").arg(frame).arg(x).arg(y).arg(ease);
+        Scene scene;
+        QVERIFY2(scene.apply(field("Bumps", bumps) + ops("[{'op': 'scene', 'first': 1, 'last': 40}, {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 0.25, 0], 'scale': 0.5},"
+            "{'op': 'key', 'object': 'Box', 'channel': 'position', 'keys': [" + keys.join(", ") + "]}, {'op': 'ground', 'object': 'Box', 'on': ['Bumps'], 'tilt': true}]")), qPrintable(scene.error));
+        QVERIFY(strays(scene, "Box", 1, 6) < 1e-4);
+        QVERIFY(strays(scene, "Box", 18, 24) < 1e-4);
+        QVERIFY(strays(scene, "Box", 36, 40) < 1e-4);
+        for (int frame = 1; frame <= 40; ++frame) {
+            const double over = scene.over("Box", frame, bumps);
+            // Bounce and overshoot take it below the level ground by themselves, or nearly.
+            QVERIFY2(over > (ease == "overshoot" ? -0.2 : -0.03), qPrintable(QString("%1 at %2").arg(over).arg(frame)));
+            if (frame <= 6 || (frame >= 18 && frame <= 24) || frame >= 36)
+                QVERIFY2(std::abs(over) < 0.02, qPrintable(QString("%1 at %2").arg(over).arg(frame)));
+        }
+        QVERIFY2(ease != "constant" || scene.keyCount("Box") == 7, qPrintable(QString::number(scene.keyCount("Box"))));
+    }
+
+    void whatCreepsDoesntStand() {
+        // So slow that it is as good as still from one frame to the next.
+        const Height ramp = [](double x, double) { return 0.4 * x; };
+        Scene scene;
+        QVERIFY2(scene.apply(field("Ramp", ramp) + ops("[{'op': 'scene', 'first': 1, 'last': 200}, {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 0.5, 0]},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0.5, 0], 'ease': 'linear'}, {'frame': 200, 'value': [0.3, 0.5, 0]}]},"
+            "{'op': 'ground', 'object': 'Ball', 'on': ['Ramp']}]")), qPrintable(scene.error));
+        QCOMPARE(scene.last["grounded"].toArray().at(0)["stands"].toInt(-1), 0);
+        QVERIFY(scene.keyCount("Ball") < 8);
+        QVERIFY(std::abs(scene.over("Ball", 100, ramp)) < 0.02);
+    }
+
     void onALiftThatGoesUp() {
         // The ground moves under what stands on it, and it goes up with that.
         Scene scene;

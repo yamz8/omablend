@@ -78,6 +78,29 @@ Ground::Spot Ground::at(double x, double z) const {
     return spot;
 }
 
+double Ground::topOver(float x0, float x1, float z0, float z1) const {
+    float top = -std::numeric_limits<float>::infinity();
+    const float hair = 1e-5f * m_size;
+    for (const Surface &one : m_surfaces) {
+        const std::vector<TriangleTree::Node> &nodes = one.tree->nodes();
+        std::vector<int> left{0};
+        while (!left.empty()) {
+            const int at = left.back();
+            const TriangleTree::Node &node = nodes[size_t(at)];
+            left.pop_back();
+            if (node.high.y() <= top || node.low.x() > x1 + hair || node.high.x() < x0 - hair || node.low.z() > z1 + hair || node.high.z() < z0 - hair)
+                continue;
+            if (node.count > 0) {
+                top = node.high.y();
+                continue;
+            }
+            left.push_back(node.next);
+            left.push_back(at + 1);
+        }
+    }
+    return double(top);
+}
+
 QQuaternion GroundSlope::turn(double most) const {
     const double steep = std::hypot(x, z);
     if (steep < 1e-6)

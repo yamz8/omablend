@@ -43,6 +43,7 @@ struct Walker {
     std::vector<float> low; // The lowest of its points.
     enum Doing { Air, Stands, Goes };
     std::vector<Doing> doing;
+    bool rolls = false;     // Over and over.
     std::vector<int> stand; // Which of the stands a frame is in, or -1.
     struct Stand {
         int from, to;
@@ -531,14 +532,19 @@ private:
         place.rotate(tilt);
         place.translate(-walker.places[f]);
         place *= walker.flat[f];
+        QVector<V> points = placedBy(walker.points, place);
+        V least = points.first(), greatest = least;
+        for (const V &p : std::as_const(points))
+            for (int i : {0, 2})
+                least[i] = std::min(least[i], p[i]), greatest[i] = std::max(greatest[i], p[i]);
+        const double top = groundAt(f).topOver(least.x(), greatest.x(), least.z(), greatest.z());
+        // The lowest first, as one that is over the others can't meet what is no higher
+        // than the highest there is, and then no more need be asked about.
+        std::sort(points.begin(), points.end(), [](const V &a, const V &b) { return a.y() < b.y(); });
         std::optional<double> most;
-        double low = std::numeric_limits<double>::infinity();
-        for (const V &local : std::as_const(walker.points)) {
-            const V p = place.map(local);
-            low = std::min(low, double(p.y()));
-            // One that is over the others can't meet what is no higher than the highest there is.
-            if (most && groundAt(f).top() - double(p.y()) <= *most)
-                continue;
+        for (const V &p : std::as_const(points)) {
+            if (top - double(p.y()) <= most.value_or(-std::numeric_limits<double>::infinity()))
+                break;
             if (const Ground::Spot spot = groundAt(f).at(p.x(), p.z()); spot.found())
                 most = std::max(most.value_or(-std::numeric_limits<double>::infinity()), spot.height - double(p.y()));
         }
@@ -562,7 +568,12 @@ private:
             const auto still = [&](size_t g) { return (g == f ? isLow(g) : walker->low[g] <= base + 0.05f * size) && (walker->places[g] - walker->places[f]).length() <= 0.004f * size; };
             while (to + 1 < frames && still(f) && still(to + 1))
                 ++to;
-            if (to > f) {
+            // What goes on slowly all the while doesn't stand, though it gets nowhere in a few frames.
+            double way = 0;
+            for (size_t g = f; g < to; ++g)
+                way += double((walker->places[g + 1] - walker->places[g]).length());
+            const bool creeps = way > 0.0002 * double(size) * double(to - f) && double((walker->places[to] - walker->places[f]).length()) > 0.5 * way;
+            if (to > f && !creeps) {
                 for (size_t g = f; g <= to; ++g)
                     walker->stand[g] = int(walker->stands.size());
                 walker->stands.push_back({int(f), int(to)});
@@ -598,7 +609,7 @@ private:
         const QVector<V> sole = fewer(soleOf(placed, walker->low[f], walker->size), 60);
         const GroundSlope slope = slopeUnder(groundAt(f), sole);
         *edge = slope.edge || (slope.found > 0 && slope.found * 2 < sole.size());
-        return m_op.value("tilt").toBool() && !walkerRolls(*walker) ? slope.turn(m_op.value("most").toDouble(35)) : QQuaternion();
+        return m_op.value("tilt").toBool() && !walker->rolls ? slope.turn(m_op.value("most").toDouble(35)) : QQuaternion();
     }
 
     // How far to move a foot whose toes or heel are just over the edge of a higher
@@ -668,6 +679,8 @@ private:
     void walk(Walker *walker) {
         const size_t frames = walker->low.size();
         see(walker);
+        walker->rolls = walkerRolls(*walker);
+        const bool leans = m_op.value("tilt").toBool() && !walker->rolls;
         walker->raise.assign(frames, 0);
         walker->shift.assign(frames, V());
         walker->clear.assign(frames, std::numeric_limits<double>::infinity());
@@ -724,7 +737,8 @@ private:
             if (walker->doing[f] != Walker::Goes)
                 continue;
             bool edge = false;
-            walker->tilt[f] = tiltAt(walker, f, &edge);
+            if (leans)
+                walker->tilt[f] = tiltAt(walker, f, &edge);
             if (const std::optional<double> here = meets(*walker, f, walker->tilt[f]))
                 walker->raise[f] = *here, known[f] = true;
             else
@@ -743,6 +757,19 @@ private:
             arch(walker, int(f) - 1, int(to) + 1);
             f = to + 1;
         }
+        // One held in the air by a key is held there still, over all the time of it.
+        if (const Track *track = trackFor(m_scene[walker->row].tracks, Channel::Position))
+            for (qsizetype k = 0; k + 1 < track->keys.size(); ++k) {
+                if (track->keys[k].ease != Ease::Constant)
+                    continue;
+                const size_t from = size_t(track->keys[k].frame - m_first), to = size_t(track->keys[k + 1].frame - m_first);
+                double most = walker->raise[from];
+                for (size_t f = from; f < to; ++f)
+                    most = walker->doing[f] == Walker::Air ? std::max(most, walker->raise[f]) : most;
+                for (size_t f = from; f < to; ++f)
+                    if (walker->doing[f] == Walker::Air)
+                        walker->raise[f] = most;
+            }
     }
 
     // Has it be so at a frame.
@@ -759,7 +786,11 @@ private:
     // stair has to be over it before it goes on, which in one frame would be a leap: then
     // it waits a little while it is lifted, or is there a little sooner to be set down.
     void arch(Walker *walker, int a, int b) {
-        const int frames = int(walker->low.size()), most = (b - a) / 4;
+        const int frames = int(walker->low.size());
+        // One that a key holds in the air goes nowhere that it could wait before.
+        const Track *track = trackFor(m_scene[walker->row].tracks, Channel::Position);
+        const bool held = track && std::any_of(track->keys.cbegin(), track->keys.cend(), [&](const Key &key) { return key.ease == Ease::Constant && key.frame >= m_first + a && key.frame < m_first + b; });
+        const int most = held ? 0 : (b - a) / 4;
         if (a < 0 && b >= frames)
             return;
         const double fast = 0.12 * double(walker->size);
@@ -1104,7 +1135,7 @@ private:
                     leaps << m_first + int(f);
             if (!leaps.isEmpty())
                 trouble << QString("%1 slides along the ground and comes to a wall or a drop at %2, where it leaps: lift it over that with a key").arg(name, framesSaid(leaps));
-            if (m_op.value("tilt").toBool() && walkerRolls(walker))
+            if (m_op.value("tilt").toBool() && walker.rolls)
                 said << QString("%1 turns over as it goes, so it isn't tilted").arg(name);
         }
         for (const QString &one : std::as_const(m_trouble))

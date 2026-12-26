@@ -27,8 +27,9 @@ public:
     bool isEmpty() const { return m_surfaces.empty(); }
     // The highest surface at a place. A bridge hides what goes under it.
     Spot at(double x, double z) const;
-    // Above it all.
-    double top() const { return double(m_top); }
+    // No lower than all of it over a rectangle, and seldom by more than a triangle or two;
+    // below every height where there is nothing.
+    double topOver(float x0, float x1, float z0, float z1) const;
 
 private:
     struct Surface {
