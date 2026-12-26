@@ -41,7 +41,7 @@ bool isPlace(Channel channel, const Rig &rig) {
 }
 
 QVector<RigNode> nodesOf(const Run &run) {
-    QVector<RigNode> nodes = rigNodes(run.stored());
+    QVector<RigNode> nodes = rigNodes(run.stored(), false);
     rigOrder(&nodes);
     return nodes;
 }
@@ -560,7 +560,7 @@ bool applyAimOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         QVector<SceneObject> tried = run.stored();
         const int row = run.rowOf(id);
         tried[row].rig.aim = aim;
-        const QVector<RigNode> asked = rigNodes(tried);
+        const QVector<RigNode> asked = rigNodes(tried, false);
         QVector<RigNode> nodes = asked;
         rigOrder(&nodes);
         for (qsizetype one = 0; one < nodes.size(); ++one)
@@ -636,7 +636,7 @@ bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
         QVector<SceneObject> tried = run.stored();
         const int row = run.rowOf(id);
         tried[row].rig.reach = reach;
-        const QVector<RigNode> asked = rigNodes(tried);
+        const QVector<RigNode> asked = rigNodes(tried, false);
         QVector<RigNode> nodes = asked;
         rigOrder(&nodes);
         const RigNode &node = asked[row];

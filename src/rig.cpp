@@ -1190,7 +1190,7 @@ QVector<bool> readingRows(const QVector<SceneObject> &objects) {
     return rows;
 }
 
-QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
+QVector<RigNode> rigNodes(const QVector<SceneObject> &objects, bool ordered) {
     const QVector<int> parents = parentRows(objects);
     QHash<QString, int> rows;
     for (const SceneObject &object : objects)
@@ -1224,7 +1224,7 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
         node.measured = path;
     }
     findLimbs(objects, rows, &nodes);
-    if (std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.rig.reads(); })) {
+    if (ordered && std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.rig.reads(); })) {
         const std::shared_ptr<const RigReads> reads = ReadOrder(objects, nodes).made();
         for (RigNode &node : nodes)
             node.reads = reads;
@@ -1461,7 +1461,8 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
     QHash<int, QStringList> all;
     if (std::none_of(rows.cbegin(), rows.cend(), [&](int row) { return hasRig(objects[row]); }))
         return all;
-    const QVector<RigNode> asked = rigNodes(objects);
+    const QVector<bool> reading = readingRows(objects);
+    const QVector<RigNode> asked = rigNodes(objects, std::any_of(rows.cbegin(), rows.cend(), [&](int row) { return reading[row]; }));
     QVector<RigNode> nodes = asked;
     rigOrder(&nodes);
     QVector<double> alongs;

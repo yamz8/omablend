@@ -352,7 +352,10 @@ QStringList keptReads(const QVector<SceneObject> &before, const QVector<SceneObj
 // is made of may change though nothing of its own does.
 QVector<bool> readingRows(const QVector<SceneObject> &objects);
 
-QVector<RigNode> rigNodes(const QVector<SceneObject> &objects);
+// ordered is whether what formulas read is looked up as well, and what must come
+// first for it: that takes a while in a large scene, and only who works out poses
+// or numbers needs it.
+QVector<RigNode> rigNodes(const QVector<SceneObject> &objects, bool ordered = true);
 // Whether an object has any of this, and whether it changes from frame to frame
 // by keys or a formula of its own.
 bool hasRig(const SceneObject &object);

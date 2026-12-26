@@ -1214,6 +1214,12 @@ namespace {
 // what they read.
 bool changesReading(const QJsonObject &op) {
     static const QSet<QString> all{"number", "drive", "aim", "reach", "follow", "parent", "unparent", "duplicate", "remove", "boolean", "skeleton"};
+    // A plain number goes by nothing. One that is a formula may, and one taken away
+    // may leave its name to an object above.
+    if (const QString name = op.value("op").toString(); (name == "number" || name == "drive") && !op.contains("reads")) {
+        const QJsonObject given = op.value(name + "s").toObject();
+        return std::any_of(given.begin(), given.end(), [](const QJsonValue &one) { return !one.isDouble(); });
+    }
     return all.contains(op.value("op").toString()) || op.contains("parent") || op.value("modifiers").isArray();
 }
 bool removesObjects(const QJsonObject &op) { return op.value("op").toString() == "remove" || op.value("op").toString() == "boolean"; }

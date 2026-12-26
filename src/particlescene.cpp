@@ -70,7 +70,7 @@ QVector<int> rowsThatCount(const QVector<SceneObject> &objects, const QVector<in
     if (moves || cuts) {
         // A formula may read what others lend it, so then all count.
         const bool formulas = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return !one.rig.drives.isEmpty(); });
-        const QVector<RigNode> nodes = rigNodes(objects);
+        const QVector<RigNode> nodes = rigNodes(objects, false);
         QVector<int> ahead;
         for (int row = 0; row < objects.size(); ++row)
             if (formulas || objects[row].isBone() || hasRig(objects[row]) || (moves && changesWithFrame(objects[row])))
