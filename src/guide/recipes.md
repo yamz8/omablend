@@ -16,7 +16,8 @@ to a mesh worked out in a script.
   armchair, table, bed, lamp, plant, bookcase, books, cushions, curtain,
   kitchen, door, window, stairs, spiral stairs, fences, bricks, a softbox on
   its stand, gears and knurls, copies in a circle, marks round a dial, things
-  scattered over a surface (or round an area of it) or set along a curve.
+  scattered over a surface (or round an area of it) or set along a curve, a
+  text's letters arriving one after another.
   `omablend recipe stairs sofa` says what the inputs of those are, and
   `omablend recipe stairs --whole` prints one as it is written, to start your
   own from.
@@ -24,6 +25,9 @@ to a mesh worked out in a script.
   before writing a recipe. `omablend recipe mine.json` checks yours.
 - Every number can be a formula: `"index * run"`,
   `"if(index % 5, 0.01, 0.02)"`, `"0.8 + 0.2 * random(index)"`.
+- `parts` moves, turns and sizes each separate part of a shape by formulas of
+  its own: a text's `letters`, `words` or `lines`, or the loose `pieces` of
+  anything else, as of an assembly taken apart. The text stays text.
 - The object's own mesh is `base` in the recipe; one that doesn't use it makes
   its shape from nothing, so any kind will do. Leave the object's scale at 1,
   or everything the recipe makes is scaled by it.
@@ -44,6 +48,22 @@ to a mesh worked out in a script.
   for all of them at once.
 - One that can't be made leaves the object's mesh as it was, and says why in
   the result's `trouble` and in `describe`.
+
+## Titles that come letter by letter
+
+`builtin:letters` has a text's letters drop, rise, turn or grow into place one
+after another, by one number that goes from 0 to 1:
+
+```json
+[{"op": "text", "name": "Title", "string": "HELLO", "size": 1},
+ {"op": "number", "object": "Title", "numbers": {"in": 0}},
+ {"op": "modifier", "object": "Title", "type": "recipe", "recipe": "builtin:letters",
+  "inputs": {"arrive": "in", "stagger": 0.7, "rise": 0.8, "turn": 90}},
+ {"op": "key", "object": "Title", "channel": "number.in", "keys": [{"frame": 1, "value": 0, "ease": "linear"}, {"frame": 40, "value": 1}]}]
+```
+
+For another way of moving write a recipe with `parts`: a wave is
+`"move": [0, "0.1 * sin(phase - index * 40)", 0]` with `phase` driven by `frame`.
 
 In the file each recipe is written once, in `"recipes"`, by name:
 

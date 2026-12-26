@@ -157,6 +157,9 @@ struct RecipeMade {
     // mesh's faces are numbered by.
     QVector<MaterialPart> parts;
     QString trouble; // Why there is none, in plain English, or empty.
+    // The trouble is only that there is nothing in it, as in a title of which
+    // no letter has come yet.
+    bool nothing = false;
     bool ok() const { return trouble.isEmpty(); }
 };
 // The mesh of the node named, or of the recipe's result. Never more than so

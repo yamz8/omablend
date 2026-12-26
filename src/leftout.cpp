@@ -23,6 +23,16 @@ QString namedShort(const QStringList &names) {
     return said.isEmpty() ? last : said.join(", ") + " and " + last;
 }
 
+// Those whose recipe comes to nothing with its numbers as they are at rest, as
+// a title does of which no letter has come.
+QStringList emptyAtRest(const QVector<SceneObject> &objects) {
+    QStringList empty;
+    for (const SceneObject &object : objects)
+        if (object.isExported() && !object.mesh.isEmpty() && !object.modifiers.isEmpty() && evaluatedMesh(object).isEmpty())
+            empty << object.name;
+    return empty;
+}
+
 QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
     QStringList cut;
     const QVector<bool> animated = animatedRows(objects);
