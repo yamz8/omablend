@@ -129,3 +129,18 @@ again when it gets worse by a tenth:
 again when the collection does. `--json` gives the
 whole of it with stable keys, however large the scene, and the short reading as
 `reading`; it is long, so prefer the text, or `--json --object`.
+
+## How high the ground is: `--at`
+
+    omablend describe scene.omablend --at 1.5,-2 --at 3,0 --object Hill
+    omablend describe scene.omablend --at places.json --frame 12 --json
+
+gives the height at each place X,Z, how steep it is there and whose surface it
+is; `--json` the `normal` too, pointing up, and `null` for the height where there
+is nothing. It is the highest surface seen from above, as drawn at the frame, of
+everything visible or of the `--object`, `--tree` or `--collection` named: name
+the ground, or a place under a tree gives the top of its crown. A file (or `-`
+for standard input) holds `[[x, z], ...]` or a place a line, and thousands take
+no longer than one. To stand things there `onSurface` does it by itself
+(`omablend guide operations`), and `ground` has a walk go over it
+(`omablend guide characters`).

@@ -588,6 +588,10 @@
   "Draws back first, then overshoots": "Tager tilløb og skyder over",
   "Swings past and back": "Svinger forbi og tilbage",
   "A curve of its own: %1": "Sin egen kurve: %1",
+  "Shape the curve": "Form kurven",
+  "The keys go on in different ways": "Nøglerne går videre på hver sin måde",
+  "First handle: %1 of the time, %2 of the way": "Første håndtag: %1 af tiden, %2 af vejen",
+  "Second handle: %1 of the time, %2 of the way": "Andet håndtag: %1 af tiden, %2 af vejen",
   "Retime": "Flyt i tid",
   "Later or earlier": "Senere eller tidligere",
   "Slower or faster": "Langsommere eller hurtigere",
@@ -605,6 +609,10 @@
   "%n keys moved; the last frame is %1": {
     "one": "%n nøgle flyttet; det sidste billede er %1",
     "other": "%n nøgler flyttet; det sidste billede er %1"
+  },
+  "%n objects can't be taken off the ground again": {
+    "one": "%n objekt kan ikke længere tages af jorden igen",
+    "other": "%n objekter kan ikke længere tages af jorden igen"
   },
   "The last frame has to be after the first": "Det sidste billede skal være efter det første",
   "%1 has a key in the way at frame %2": "%1 har en nøgle i vejen i billede %2",
