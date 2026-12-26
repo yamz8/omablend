@@ -62,7 +62,7 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
     for (qsizetype i = 0; i < count; ++i) {
         const auto link = [&](int row) { return row >= 0 && row < count ? row : -1; };
         rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh, &nodes[i].tracks,
-                   link(nodes[i].target), link(nodes[i].pole), nodes[i].limb, nodes[i].after};
+                   link(nodes[i].target), link(nodes[i].pole), nodes[i].limb, nodes[i].after, link(nodes[i].aimed)};
         reaching |= !nodes[i].limb.isEmpty();
     }
     QVector<Pose> rests;
@@ -113,6 +113,8 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
                 pose.scale = moved.scale;
             }
         }
+        if (rig.aimed >= 0)
+            applyAim(rigs, scope, index, poses[rig.aimed], &pose);
         poses[index] = pose;
         if (reaches)
             applyReach(rigs, index, rests, own, &poses);

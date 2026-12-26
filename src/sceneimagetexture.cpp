@@ -1,54 +1,32 @@
 #include "sceneimagetexture.h"
 
+#include <QHash>
+
 #include "sceneimage.h"
 
 void SceneImageTexture::setSource(const QString &source) {
-    if (source == m_source)
-        return;
-    m_source = source;
-    read();
-    emit sourceChanged();
+    PictureForm form = m_form;
+    form.source = source;
+    setForm(form);
 }
 
-void SceneImageTexture::setHoles(const QString &holes) {
-    if (holes == m_holes)
+void SceneImageTexture::setForm(const PictureForm &form) {
+    if (form == m_form)
         return;
-    m_holes = holes;
-    read();
-    emit holesChanged();
-}
-
-void SceneImageTexture::setByAlpha(bool byAlpha) {
-    if (byAlpha == m_byAlpha)
-        return;
-    m_byAlpha = byAlpha;
-    if (!m_holes.isEmpty())
-        read();
-    emit holesChanged();
-}
-
-void SceneImageTexture::setGrey(bool grey) {
-    if (grey == m_grey)
-        return;
-    m_grey = grey;
-    if (!m_source.isEmpty())
-        read();
-    emit greyChanged();
-}
-
-void SceneImageTexture::read() {
+    const bool another = form.source != m_form.source;
+    m_form = form;
     QString status;
     QImage image;
     bool holed = false;
-    const bool own = m_byAlpha && m_holes == m_source;
-    if (!m_source.isEmpty()) {
+    const bool own = m_form.byAlpha && m_form.holes == m_form.source;
+    if (!m_form.source.isEmpty()) {
         sceneimage::Status read;
-        image = own ? sceneimage::spread(m_source, &read) : sceneimage::load(m_source, &read);
+        image = own ? sceneimage::spread(m_form.source, &read) : sceneimage::load(m_form.source, &read);
         status = sceneimage::statusName(read);
         holed = own && !image.isNull();
     }
-    if (!m_holes.isEmpty() && !own)
-        if (const QImage both = sceneimage::withAlpha(image, sceneimage::load(m_holes), m_byAlpha ? 3 : 0); !both.isNull()) {
+    if (!m_form.holes.isEmpty() && !own)
+        if (const QImage both = sceneimage::withAlpha(image, sceneimage::load(m_form.holes), m_form.byAlpha ? 3 : 0); !both.isNull()) {
             image = both, holed = true;
             status = sceneimage::statusName(sceneimage::Status::Ok);
         }
@@ -64,7 +42,7 @@ void SceneImageTexture::read() {
     QByteArray bytes;
     // Rows of one byte a pixel are only sure to be read right where they end
     // at a whole four.
-    const bool grey = m_grey && !holed && image.width() % 4 == 0;
+    const bool grey = m_form.grey && !holed && image.width() % 4 == 0;
     if (grey) {
         bytes.resize(qsizetype(image.width()) * image.height());
         char *to = bytes.data();
@@ -83,8 +61,94 @@ void SceneImageTexture::read() {
     setFormat(grey ? R8 : RGBA8);
     setHasTransparency(holed);
     setTextureData(bytes);
+    if (another)
+        emit sourceChanged();
     if (status != m_status) {
         m_status = status;
         emit statusChanged();
     }
+}
+
+void SharedImage::setSource(const QString &source) {
+    if (source == m_form.source)
+        return;
+    m_form.source = source;
+    find();
+    emit sourceChanged();
+}
+
+void SharedImage::setHoles(const QString &holes) {
+    if (holes == m_form.holes)
+        return;
+    m_form.holes = holes;
+    find();
+    emit formChanged();
+}
+
+void SharedImage::setByAlpha(bool byAlpha) {
+    if (byAlpha == m_form.byAlpha)
+        return;
+    m_form.byAlpha = byAlpha;
+    // It says something of the holes alone.
+    if (!m_form.holes.isEmpty())
+        find();
+    emit formChanged();
+}
+
+void SharedImage::setGrey(bool grey) {
+    if (grey == m_form.grey)
+        return;
+    m_form.grey = grey;
+    find();
+    emit formChanged();
+}
+
+void SharedImage::itemChange(ItemChange change, const ItemChangeData &data) {
+    if (change == ItemSceneChange && data.sceneManager != m_scene) {
+        m_scene = data.sceneManager;
+        find();
+    }
+    QQuick3DObject::itemChange(change, data);
+}
+
+namespace {
+// A picture in one form, in one scene. By the pictures rather than their paths:
+// one that is written anew is another, and a copy of a file is the same. The
+// form is part of it, or one that is wanted for its grey would be handed to one
+// that wants its colours.
+struct Shared {
+    const void *scene;
+    qint64 image, holes;
+    bool byAlpha, grey;
+
+    bool operator==(const Shared &) const = default;
+};
+size_t qHash(const Shared &one, size_t seed = 0) {
+    return qHashMulti(seed, one.scene, one.image, one.holes, one.byAlpha, one.grey);
+}
+} // namespace
+
+void SharedImage::find() {
+    // All of it is the window's thread's.
+    static QHash<Shared, std::weak_ptr<SceneImageTexture>> all;
+    std::shared_ptr<SceneImageTexture> found;
+    const auto read = [this](const QString &path) { return m_scene && !path.isEmpty() ? sceneimage::load(path) : QImage(); };
+    const QImage image = read(m_form.source), holes = read(m_form.holes);
+    if (!image.isNull() || !holes.isNull()) {
+        std::weak_ptr<SceneImageTexture> &kept = all[{m_scene, image.isNull() ? 0 : image.cacheKey(), holes.isNull() ? 0 : holes.cacheKey(),
+                                                      !holes.isNull() && m_form.byAlpha, m_form.grey}];
+        found = kept.lock();
+        if (!found) {
+            // Let go of late, as a Texture may name it until its bindings are
+            // through.
+            found.reset(new SceneImageTexture, [](SceneImageTexture *gone) { gone->deleteLater(); });
+            found->setForm(m_form);
+            kept = found;
+            all.removeIf([](const auto &one) { return one.value().expired(); });
+        }
+    }
+    if (found == m_texture)
+        return;
+    const std::shared_ptr<SceneImageTexture> before = std::exchange(m_texture, found);
+    emit textureChanged();
 }

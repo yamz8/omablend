@@ -167,6 +167,7 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         if (const auto one = merger.pick(driveOf(base, drive.target), driveOf(mine, drive.target), driveOf(theirs, drive.target), "formulas"))
             merged.drives << *one;
     merged.follow = merger.pick(base.follow, mine.follow, theirs.follow, "follow");
+    merged.aim = merger.pick(base.aim, mine.aim, theirs.aim, "aim");
     merged.reach = merger.pick(base.reach, mine.reach, theirs.reach, "reach");
     merged.along = merged.follow.behind.isEmpty() && !merged.drivesChannel(Channel::Along) ? merger.pick(base.along, mine.along, theirs.along, "along") : mine.along;
     merged.within = merger.pick(base.within, mine.within, theirs.within, "rotation");
@@ -182,7 +183,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     // Where a formula or a path puts it is worked out again from those.
     if (!o.rig.drivesChannel(Channel::Position) && !o.rig.follow.isSet())
         o.position = merger.pick(b.position, m.position, t.position, "position");
-    if (!o.rig.drivesChannel(Channel::Rotation) && !o.rig.follow.isSet())
+    if (!o.rig.drivesChannel(Channel::Rotation) && !o.rig.follow.isSet() && !aimSettles(o))
         o.rotation = merger.pick(b.rotation, m.rotation, t.rotation, "rotation");
     o.scale = merger.pick(b.scale, m.scale, t.scale, "scale");
     const Shape shape = merger.pick(shapeOf(b), shapeOf(m), shapeOf(t), "mesh");

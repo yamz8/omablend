@@ -90,6 +90,8 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   towards. What is too far off is pointed at, unless it may `stretch`: lower
   the hips. No target can be under its own limb. Keys can't turn a reach on
   or off.
+- A head that looks at someone is an `aim` of its bone, with `most` as far as the
+  neck turns and `share` keyed for when it looks (`omablend guide follow`).
 - `describe scene.omablend --motion` says which feet slide and by how much, where
   a leg is too short for its target, and where a body goes into itself or a step
   (`omablend guide describe`).

@@ -464,6 +464,16 @@ const QVector<OpSpec> &specs() {
                        {"face", Type::Bool, 0, 0, "turn with the path, +Z ahead (a camera or a light looks ahead); default true"},
                        {"turn", Type::Vec3, 0, 0, "turned this much more, for one built facing another way: [0, 90, 0] has its -X ahead"}},
                       "{\"op\": \"follow\", \"objects\": [\"Loco\", \"Wagon 1\", \"Wagon 2\"], \"path\": \"Track\", \"along\": 6, \"gap\": 2.4}"};
+        ops << OpSpec{"aim", "Have objects go on facing another, wherever either goes: a camera, a lamp, a head, an eye. See omablend guide follow.",
+                      {objectField(), objectsField(),
+                       {"target", Type::RefOrNull, 0, 0, "what it faces; required the first time, null to stop"},
+                       {"offset", Type::Vec3, 0, 0, "where on it, from its place along its axes, in scene units; default its middle"},
+                       {"side", Type::Text, 0, 0, "x|-x|y|-y|z|-z, the side that faces it; default -z for a camera or a light, else z"},
+                       {"level", Type::Bool, 0, 0, "kept upright; false turns it the shortest way from how it is, the default for a bone"},
+                       {"share", Type::Weight, 0, 0, "0 to 1, how much of the turn, or a formula", "With a number of its own to key, \"share\": \"look\" "
+                        "and keys on number.look have a head turn to something and away again. Default 1"},
+                       {"most", Type::Number, 0, 180, "the furthest it turns from how it would be, in degrees, as 70 for a head; default 180"}},
+                      "{\"op\": \"aim\", \"object\": \"Camera\", \"target\": \"Runner\"}"};
         ops << OpSpec{"reach", "Have a foot or hand bone go with an object, its limb bending to bring it there.",
                       {objectField(), objectsField(),
                        {"target", Type::RefOrNull, 0, 0,
@@ -959,7 +969,7 @@ static QString operationFor(const QString &name) {
     static const QHash<QString, QString> meant{
         {"delete", "remove"}, {"move", "set"}, {"rotate", "set"}, {"scale", "set"}, {"transform", "set"}, {"rename", "set"}, {"color", "set"},
         {"material", "set"}, {"texture", "set"}, {"copy", "duplicate"}, {"group", "collection"}, {"union", "boolean"}, {"difference", "boolean"},
-        {"intersection", "boolean"}, {"cut", "boolean"}, {"join", "boolean"}, {"animate", "key"}, {"keyframe", "key"}, {"path", "follow"},
+        {"intersection", "boolean"}, {"cut", "boolean"}, {"join", "boolean"}, {"animate", "key"}, {"keyframe", "key"}, {"path", "follow"}, {"track", "aim"}, {"trackto", "aim"}, {"lookat", "aim"}, {"constraint", "aim"},
         {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},

@@ -656,6 +656,28 @@ private slots:
         QCOMPARE(cloth.position, QVector3D(0, 1.05f, 0));
     }
 
+    // What slides off an edge whips its corners round: over something of many small faces that
+    // was given up as thrown about.
+    void slidesOffWhatHasManyFaces() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [0, 1, 0], 'scale': [1, 0.5, 1],
+            'modifiers': [{'type': 'bevel', 'width': 0.05, 'segments': 4}, {'type': 'subdivision', 'levels': 4}]}])");
+        const SceneObject seat = named(backend.storedObjects(), "Seat");
+        const PolyMesh mesh = evaluatedMesh(seat);
+        const QMatrix4x4 place = objectTransform(seat);
+        std::vector<Vec> corners;
+        for (qsizetype f = 0; f < mesh.faces.size(); ++f)
+            for (int c = 1; c + 1 < mesh.faces.at(f).size(); ++c)
+                for (const int point : {mesh.faces.at(f)[0], mesh.faces.at(f)[c], mesh.faces.at(f)[c + 1]}) {
+                    const QVector3D at = place.map(mesh.vertices[point]);
+                    corners.push_back({at.x(), at.y(), at.z()});
+                }
+        Cloth cloth = moved(sheet(64, 1, 1.3), {0.35, 0, 0.3});
+        cloth.thickness = 0.0065;
+        const Settled settled = settle(cloth, {corners}, {0, -9.81, 0}, 0.5);
+        QVERIFY(!settled.lost);
+    }
+
     void pinnedPointsStay() {
         Backend backend;
         apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0, 2, 0]},

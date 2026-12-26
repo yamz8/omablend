@@ -1007,6 +1007,10 @@ bool checkShape(QJsonObject *op, QString *why) {
         *why = "reach changes nothing: give target, bones, pole, stretch or turn";
         return false;
     }
+    if (name == "aim" && op->size() == 2) {
+        *why = "aim changes nothing: give target, offset, side, level, share or most";
+        return false;
+    }
     if (name == "follow" && op->size() == 2) {
         *why = "follow changes nothing: give path, along, behind, gap, offset, face or turn";
         return false;

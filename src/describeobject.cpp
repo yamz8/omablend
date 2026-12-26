@@ -261,6 +261,14 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
             follow.insert("turn", typedVec(rig.follow.turn));
         entry->insert("follow", follow);
     }
+    if (rig.aim.isSet()) {
+        const int target = rowWith(stored, rig.aim.target);
+        QJsonObject aim{{"target", target < 0 ? QJsonValue() : QJsonValue(ref(stored, target))}, {"side", rigSideName(rig.aim.side)}, {"level", rig.aim.level},
+                        {"share", rig.aim.share.text.isEmpty() ? QJsonValue(rig.aim.share.value) : QJsonValue(rig.aim.share.text)}, {"most", rig.aim.most}};
+        if (!rig.aim.offset.isNull())
+            aim.insert("offset", typedVec(rig.aim.offset));
+        entry->insert("aim", aim);
+    }
     if (rig.reach.isSet()) {
         const int target = rowWith(stored, rig.reach.target), pole = rowWith(stored, rig.reach.pole);
         QJsonObject reach{{"target", target < 0 ? QJsonValue() : QJsonValue(ref(stored, target))}, {"bones", rig.reach.bones},

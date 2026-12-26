@@ -48,7 +48,7 @@ Q3D.PrincipledMaterial {
     baseColor: color
     metalness: viewMode === "material" ? metallic : 0
     // A picture of what glows has its own colours.
-    emissiveFactor: glowImage.ok ? Qt.vector3d(emission, emission, emission)
+    emissiveFactor: glowImage.texture ? Qt.vector3d(emission, emission, emission)
                                  : Qt.vector3d(linear(color.r) * emission, linear(color.g) * emission, linear(color.b) * emission)
     // Glass shows what is behind it, a little bent. The traced render does
     // it in full.
@@ -75,14 +75,14 @@ Q3D.PrincipledMaterial {
     // read as they are. Each repeats, or lies once, with mipmaps blended between levels
     // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
     // anisotropic filtering to turn on.
-    baseColorMap: colorImage.ok ? colorMap : null
+    baseColorMap: colorImage.texture ? colorMap : null
     // What glows with an image glows as the image is, a screen its picture,
     // unless another says what does.
-    emissiveMap: emission > 0 ? glowImage.ok ? glowMap : colorImage.ok && mapOf("image") !== "" ? colorMap : null : null
+    emissiveMap: emission > 0 ? glowImage.texture ? glowMap : colorImage.texture && mapOf("image") !== "" ? colorMap : null : null
     // Tells the glow's pass, which can't see the image, that there is one (see
     // emission.augment). It is how much an occlusion map counts, so without one
     // it does nothing, and with one nothing that shows.
-    occlusionAmount: !emissiveMap ? 1 : glowImage.ok ? 0.998 : 0.996
+    occlusionAmount: !emissiveMap ? 1 : glowImage.texture ? 0.998 : 0.996
     // What is cut out isn't there at all; what is soft is laid over what is
     // behind it. Quick 3D (6.12) leaves the holes out of the shadows, and out of
     // the depth it draws first, only with this way of drawing the depth, and has
@@ -92,13 +92,13 @@ Q3D.PrincipledMaterial {
              : holes === "cut" ? Q3D.PrincipledMaterial.Mask : Q3D.PrincipledMaterial.Blend
     alphaCutoff: holes === "cut" ? texture.cutoff : 0.5
     depthDrawMode: holes === "" ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
-    metalnessMap: metallicImage.ok ? metallicTexture : null
+    metalnessMap: metallicImage.texture ? metallicTexture : null
     metalnessChannel: Q3D.Material.R
     // Darkens the light from all around, as glTF has it, and no lamp's.
-    occlusionMap: occlusionImage.ok ? occlusionTexture : null
+    occlusionMap: occlusionImage.texture ? occlusionTexture : null
     occlusionChannel: Q3D.Material.R
-    normalMap: normalImage.ok ? normalTexture : null
-    roughnessMap: roughnessImage.ok ? roughnessTexture : null
+    normalMap: normalImage.texture ? normalTexture : null
+    roughnessMap: roughnessImage.texture ? roughnessTexture : null
     roughnessChannel: Q3D.Material.R
 
     component SceneMap: Q3D.Texture {
@@ -110,21 +110,21 @@ Q3D.PrincipledMaterial {
         tilingModeVertical: material.once ? Q3D.Texture.ClampToEdge : Q3D.Texture.Repeat
     }
 
-    SceneImageTexture {
+    SharedImage {
         id: colorImage
         holes: material.holes === "" ? "" : material.texture.opacity || material.texture.image || ""
         byAlpha: material.holes !== "" && !material.texture.opacity
         source: material.mapOf("image")
     }
-    SceneImageTexture { id: normalImage; source: material.mapOf("normal") }
-    SceneImageTexture { id: roughnessImage; grey: true; source: material.mapOf("roughness") }
-    SceneImageTexture { id: metallicImage; grey: true; source: material.mapOf("metallic") }
-    SceneImageTexture { id: occlusionImage; grey: true; source: material.mapOf("occlusion") }
-    SceneImageTexture { id: glowImage; source: material.emission > 0 ? material.mapOf("emission") : "" }
-    SceneMap { id: colorMap; textureData: colorImage }
-    SceneMap { id: metallicTexture; textureData: metallicImage }
-    SceneMap { id: occlusionTexture; textureData: occlusionImage }
-    SceneMap { id: glowMap; textureData: glowImage }
-    SceneMap { id: normalTexture; textureData: normalImage }
-    SceneMap { id: roughnessTexture; textureData: roughnessImage }
+    SharedImage { id: normalImage; source: material.mapOf("normal") }
+    SharedImage { id: roughnessImage; grey: true; source: material.mapOf("roughness") }
+    SharedImage { id: metallicImage; grey: true; source: material.mapOf("metallic") }
+    SharedImage { id: occlusionImage; grey: true; source: material.mapOf("occlusion") }
+    SharedImage { id: glowImage; source: material.emission > 0 ? material.mapOf("emission") : "" }
+    SceneMap { id: colorMap; textureData: colorImage.texture }
+    SceneMap { id: metallicTexture; textureData: metallicImage.texture }
+    SceneMap { id: occlusionTexture; textureData: occlusionImage.texture }
+    SceneMap { id: glowMap; textureData: glowImage.texture }
+    SceneMap { id: normalTexture; textureData: normalImage.texture }
+    SceneMap { id: roughnessTexture; textureData: roughnessImage.texture }
 }

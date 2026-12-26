@@ -114,28 +114,55 @@ struct RigReach {
 };
 inline constexpr int maxReachBones = 64;
 
+// Which side of an object faces what it aims at.
+enum class RigSide { X, MinusX, Y, MinusY, Z, MinusZ };
+QString rigSideName(RigSide side); // "x", "-x" and so on.
+bool rigSideFromName(const QString &name, RigSide *side);
+
+// What an object goes on facing, wherever either goes: a camera a runner, an
+// eye a fly. It is turned once all else has placed it, and what hangs from it
+// goes along.
+struct RigAim {
+    QString target;     // The lasting id of what it faces, or empty for nothing.
+    QVector3D offset;   // From that one's place, along its axes and in scene units.
+    RigSide side = RigSide::Z;
+    bool level = true;  // Kept upright, or turned the shortest way from how it is.
+    RigNumber share{1}; // How much of the turn it makes, 0 to 1.
+    double most = 180;  // The furthest it turns from how it would be, in degrees.
+    bool isSet() const { return !target.isEmpty(); }
+    // Whether it comes to the same however it was turned before, so that an object
+    // can be stored as aimed. Any other aim is only seen in what is shown.
+    bool settles() const {
+        return isSet() && level && side != RigSide::Y && side != RigSide::MinusY && share.text.isEmpty() && share.value >= 1 && most >= 180;
+    }
+    bool operator==(const RigAim &other) const {
+        return target == other.target && offset == other.offset && side == other.side && level == other.level && share == other.share && most == other.most;
+    }
+};
+
 struct Rig {
     QMap<QString, RigNumber> numbers;
     QMap<QString, RigShape> shapes; // Those of its mesh that weigh anything, by name.
     QVector<RigDrive> drives; // At most one to a target.
     RigFollow follow;
     RigReach reach;
+    RigAim aim;
     double along = 0;
     // With a formula on any axis of the rotation, all three as measured from
     // the parent. They can't be had back from the object's own rotation, as
     // the same turn can be said by other angles.
     QVector3D within;
 
-    bool isEmpty() const { return numbers.isEmpty() && shapes.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && along == 0; }
+    bool isEmpty() const { return numbers.isEmpty() && shapes.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && !aim.isSet() && along == 0; }
     // Whether it can put the object elsewhere at rest, or change it there, which a
     // reach never does.
-    bool acts() const { return !drives.isEmpty() || follow.isSet(); }
+    bool acts() const { return !drives.isEmpty() || follow.isSet() || aim.settles(); }
     bool drivesChannel(Channel channel) const;
     const RigDrive *drive(const RigTarget &target) const;
     // Whether anything in it depends on the frame by itself.
     bool usesFrame() const;
     bool operator==(const Rig &other) const {
-        return numbers == other.numbers && shapes == other.shapes && drives == other.drives && follow == other.follow && reach == other.reach && along == other.along
+        return numbers == other.numbers && shapes == other.shapes && drives == other.drives && follow == other.follow && reach == other.reach && aim == other.aim && along == other.along
             && (within == other.within || !drivesChannel(Channel::Rotation));
     }
     bool operator!=(const Rig &other) const { return !(*this == other); }
@@ -172,6 +199,8 @@ struct RigNode {
     QVector<int> limb;
     // The ends of limbs to be worked out first, as this one goes by a bone of theirs.
     QVector<int> after;
+    // What it aims at.
+    int aimed = -1;
 };
 
 // The numbers known to a row, looked up from it upward.
@@ -208,6 +237,10 @@ private:
 // that couldn't be done goes in why, and is left as it was.
 void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, const Pose *parentRest, const Pose *path, double along,
               Pose *pose, QString *why = nullptr);
+// Turns a pose, which is where all else has it, to what its row aims at, whose pose is given.
+void applyAim(const QVector<RigNode> &nodes, const RigScope &scope, int row, const Pose &target, Pose *pose);
+// Whether an object is stored as its aim has it. A bone never is: how it lies at rest is what its skin goes by.
+bool aimSettles(const SceneObject &object);
 // How far a row has come: by its keys or at rest, by its formula, or behind.
 double rigAlong(const QVector<RigNode> &nodes, const RigScope &scope, int row, double present, const QVector<double> &alongs);
 

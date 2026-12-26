@@ -6,7 +6,8 @@ import QtQuick.Layouts
 // The active object's numbers and the path it follows (see rig.h), in the
 // properties panel. A number has a name, and any field that shows it can be
 // driven takes a formula of such names after "=". With a curve selected as
-// well, the object can be made to follow it. Each change is one undo step.
+// well, the object can be made to follow it, and with any other to go on
+// facing that. Each change is one undo step.
 ColumnLayout {
     id: section
 
@@ -18,6 +19,9 @@ ColumnLayout {
     readonly property var follow: selected.follow
     readonly property bool follows: follow !== undefined
     readonly property bool canFollow: backend.selectedCount > 1 && backend.pathToFollow(backend.selectedIds) >= 0
+    readonly property var aim: selected.aim
+    readonly property bool aims: aim !== undefined
+    readonly property bool canAim: !aims && backend.selectedCount === 2
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
     spacing: 6
@@ -262,6 +266,38 @@ ColumnLayout {
             visible: section.follows
             text: qsTr("Stop following")
             onActivated: backend.stopFollowing(section.selected.id)
+        }
+    }
+    Name {
+        objectName: "aimSummary"
+        visible: section.aims
+        text: section.aims ? qsTr("Aims at %1").arg(section.aim.target) : ""
+    }
+    Flow {
+        Layout.fillWidth: true
+        visible: section.aims || section.canAim
+        spacing: 6
+        PanelButton {
+            objectName: "aimSelected"
+            keyHome: section.keyHome
+            visible: section.canAim
+            text: qsTr("Aim at the other object")
+            onActivated: backend.aimSelected()
+        }
+        PanelButton {
+            objectName: "aimLevel"
+            keyHome: section.keyHome
+            visible: section.aims
+            text: qsTr("Keep level")
+            on: section.aims && section.aim.level
+            onActivated: backend.setAim(section.selected.id, "level", !on)
+        }
+        PanelButton {
+            objectName: "stopAiming"
+            keyHome: section.keyHome
+            visible: section.aims
+            text: qsTr("Stop aiming")
+            onActivated: backend.stopAiming(section.selected.id)
         }
     }
     Label {

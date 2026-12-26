@@ -177,7 +177,8 @@ constexpr int tooMany = 16384, fewGroups = 8192;
 // How alike two faces' directions must be to share a normal: exactly alike
 // for flat, anything at all for smooth.
 float sharingLimit(Shading shading) {
-    return shading == Shading::Flat ? 2.0f : shading == Shading::Smooth ? -2.0f : std::cos(smoothAngle * Pi / 180);
+    return shading == Shading::Flat ? 2.0f : shading == Shading::Smooth ? -2.0f
+        : std::cos((shading == Shading::Rounded ? roundedAngle : smoothAngle) * Pi / 180);
 }
 
 // How much a corner's face has to say in a normal it shares. One much shorter

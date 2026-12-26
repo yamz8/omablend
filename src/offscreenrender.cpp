@@ -129,6 +129,11 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
         w.window.show();
     }
     Window &w = *m_window;
+    // The meshes of the frame before are JavaScript's to let go of, which
+    // doesn't know how large they are and would leave them for hundreds of
+    // frames.
+    if (!starting)
+        w.engine.collectGarbage();
     if (!starting)
         for (auto it = properties.cbegin(); it != properties.cend(); ++it)
             w.root->setProperty(it.key().toUtf8().constData(), it.value());

@@ -16,6 +16,7 @@
 #include <QQmlEngine>
 #include <QQmlListReference>
 #include <QtQuick3D/QQuick3DObject>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtMath>
@@ -29,6 +30,7 @@
 #include "orbitcamera.h"
 #include "picking.h"
 #include "qmltypes.h"
+#include "sceneimagetexture.h"
 #include "scenefile.h"
 #include "shadowfit.h"
 #include "transformtool.h"
@@ -892,6 +894,97 @@ private slots:
         QCOMPARE(fit().value("scale").toDouble(), 32.0);
         backend.undo();
         QCOMPARE(fit().value("scale").toDouble(), 1.0);
+    }
+
+    // An image is on the graphics card once however many show it, each of
+    // another size and so drawn by itself, and gone when none does.
+    void oneImageServesAll() {
+        registerQmlTypes();
+        Backend backend;
+        for (int i = 0; i < 6; ++i) {
+            const int id = backend.add("cube");
+            backend.setTransform(id, {}, {}, QVector3D(1, 1 + i, 1));
+            QVERIFY(backend.setTexture({id}, QVariantMap{{"image", "builtin:wood"}}));
+        }
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/RenderScene.qml"));
+        std::unique_ptr<QObject> view(component.createWithInitialProperties({{"objects", QVariant::fromValue(&backend)}}));
+        QVERIFY2(view, qPrintable(component.errorString()));
+        const auto shown = [&] {
+            QCoreApplication::processEvents();
+            QSet<QObject *> images;
+            int wearing = 0;
+            for (auto *image : view->findChildren<SharedImage *>())
+                if (image->source() == "builtin:wood" && image->texture()) {
+                    images << image->texture();
+                    ++wearing;
+                }
+            return QPair<int, int>(wearing, int(images.size()));
+        };
+        QCOMPARE(shown(), (QPair<int, int>(6, 1)));
+        QPointer<QQuick3DTextureData> image;
+        for (auto *one : view->findChildren<SharedImage *>())
+            if (one->texture())
+                image = one->texture();
+        QVERIFY(image);
+        backend.setTexture({backend.objects()[0].id}, QVariant());
+        QCOMPARE(shown(), (QPair<int, int>(5, 1)));
+        QVERIFY(image);
+        for (const SceneObject &object : backend.objects())
+            backend.setTexture({object.id}, QVariant());
+        QCOMPARE(shown().first, 0);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!image);
+    }
+
+    // One file that is wanted as colours, for its grey alone and with its clear
+    // parts cut out: each form is there once, and nobody gets another's.
+    void oneImageInSeveralForms() {
+        registerQmlTypes();
+        QTemporaryDir folder;
+        const QString path = folder.filePath("both.png");
+        QImage both(8, 8, QImage::Format_RGBA8888);
+        both.fill(QColor(200, 100, 50));
+        for (int y = 0; y < 8; ++y)
+            both.setPixelColor(0, y, QColor(0, 0, 0, 0));
+        QVERIFY(both.save(path));
+        Backend backend;
+        const QList<QVariantMap> worn{{{"image", path}, {"alpha", "solid"}}, {{"image", path}, {"alpha", "cut"}}, {{"image", path}, {"alpha", "soft"}},
+                                      {{"roughness", path}}, {{"metallic", path}, {"occlusion", path}}, {{"image", path}, {"opacity", path}, {"alpha", "cut"}}};
+        for (int i = 0; i < 2 * worn.size(); ++i) {
+            const int id = backend.add("cube");
+            backend.setTransform(id, {}, {}, QVector3D(1, 1 + i, 1));
+            QVERIFY(backend.setTexture({id}, worn[i % worn.size()]));
+        }
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/RenderScene.qml"));
+        std::unique_ptr<QObject> view(component.createWithInitialProperties({{"objects", QVariant::fromValue(&backend)}}));
+        QVERIFY2(view, qPrintable(component.errorString()));
+        QCoreApplication::processEvents();
+        QSet<QQuick3DTextureData *> solid, grey, byAlpha, byGrey;
+        int wearing = 0;
+        for (auto *image : view->findChildren<SharedImage *>()) {
+            if (image->source() != path)
+                continue;
+            QQuick3DTextureData *texture = image->texture();
+            QVERIFY(texture);
+            ++wearing;
+            QCOMPARE(texture->format(), image->grey() ? QQuick3DTextureData::R8 : QQuick3DTextureData::RGBA8);
+            QCOMPARE(texture->textureData().size(), image->grey() ? 64 : 256);
+            QCOMPARE(texture->hasTransparency(), !image->holes().isEmpty());
+            // The second pixel is there to see, and as solid as its form says.
+            const QByteArray data = texture->textureData();
+            if (!image->grey())
+                QCOMPARE(int(uchar(data[7])), image->holes().isEmpty() || image->byAlpha() ? 255 : 200);
+            QCOMPARE(int(uchar(data[image->grey() ? 1 : 4])), 200);
+            (image->grey() ? grey : image->holes().isEmpty() ? solid : image->byAlpha() ? byAlpha : byGrey) << texture;
+        }
+        QCOMPARE(wearing, 14);
+        QCOMPARE(solid.size(), 1);
+        QCOMPARE(grey.size(), 1);
+        QCOMPARE(byAlpha.size(), 1);
+        QCOMPARE(byGrey.size(), 1);
+        QCOMPARE((solid + grey + byAlpha + byGrey).size(), 4);
     }
 
     void theRenderSceneLoadsCleanly() {

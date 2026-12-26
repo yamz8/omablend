@@ -39,7 +39,8 @@ key per frame:
 - Rotation keys are degrees exactly as keyed, never wrapped: 0 to 720 turns
   twice, and 170 to -170 goes the long way, by 0. What `edit` works out for
   itself (`lookAt` at a `frame`) is keyed with the angles nearest the keys
-  beside it, so it goes the short way.
+  beside it, so it goes the short way. To keep facing what moves, don't key it
+  at all: `aim` (`omablend guide follow`).
 - `ease` is a key's own, and says how the value goes on from it to the next
   key; the last key's says nothing. Before the first key a channel holds the
   first key's value, after the last the last's. Visibility always steps.

@@ -97,6 +97,9 @@ Item {
         target: job.render
         enabled: job.drawsFrames
         function onFrameRequested(frame) {
+            // The picture and the meshes of the frame before are JavaScript's to
+            // let go of, which doesn't know how large they are.
+            gc()
             (loader.item as RenderScene)?.lightRoom()
             frames.count = 0
             frames.wanted = frame
