@@ -169,5 +169,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `variants`: trying ideas on copies, and taking what is good
 - `person`: working on a scene that is open in the window
 - `import`: glTF, FBX, USD and OBJ in
+- `bake`: an object's look, or a more detailed one's, as pictures on a light
+  one, for games and other programs
 - `export`: OBJ, glTF, USD and STL out, and what each leaves out
 - `file`: the scene file itself, and `check`
