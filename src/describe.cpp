@@ -872,7 +872,30 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                         "once over its broadest side, \"keep\" repeats it in its own proportions.")
                                     .arg(refPlain(stored, row)).arg(pixels[0].toInt()).arg(pixels[1].toInt()),
                                 QJsonArray{ref(stored, row)});
+        if (report.toObject().value("clearDrawnSolid").toBool())
+            warnings << warning("clear-drawn-solid",
+                                QString("%1's image has clear parts, and they are drawn solid. \"alpha\" in its texture: \"cut\" leaves them out, as for "
+                                        "leaves, \"soft\" lets through as much as they are clear, and \"solid\" says they are meant to be.")
+                                    .arg(refPlain(stored, row)),
+                                QJsonArray{ref(stored, row)});
     });
+    // A picture is multiplied by the material's own number, and by 0 it is nothing.
+    for (int row = 0; row < count; ++row) {
+        const auto idle = [&](const SurfaceMaterial &material) {
+            const bool own = &material == &stored[row].material;
+            for (const auto &[picture, field, number, channel] :
+                 {std::tuple(material.texture.metallic, "metallic", material.metallic, Channel::Metallic),
+                  std::tuple(material.texture.emission, "emission", material.emission, Channel::Emission)})
+                if (!picture.isEmpty() && number <= 0 && !(own && trackFor(stored[row].tracks, channel)))
+                    warnings << warning("idle-picture",
+                                        QString("%1's %2 picture does nothing, as it is multiplied by the material's %2, which is 0: set that to 1.")
+                                            .arg(refPlain(stored, row), QLatin1StringView(field)),
+                                        QJsonArray{ref(stored, row)});
+        };
+        idle(stored[row].material);
+        for (const MaterialPart &part : stored[row].parts)
+            idle(part.material);
+    }
     QVector<float> largest;
     for (int row : std::as_const(meshRows)) {
         const QVector3D size = shapes[row].box.size();

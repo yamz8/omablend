@@ -661,8 +661,7 @@ private slots:
             const ObjImport model = import(fbx);
             QVERIFY(model.ok());
             QVERIFY2(!model.objects[0].material.texture.normal.isEmpty(), slot);
-            // A texture always has a colour image, so there is a white one.
-            QCOMPARE(imageOf(model, model.objects[0].material.texture.image).pixelColor(1, 1), QColor(Qt::white));
+            QVERIFY(model.objects[0].material.texture.image.isEmpty());
         }
         Fbx fbx = surfaced({});
         fbx.texture(40, 30, "Bump", "heights.png");

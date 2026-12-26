@@ -10,6 +10,7 @@
 #include <QtEndian>
 #include <charconv>
 #include <cmath>
+#include <functional>
 
 #include "gltfanim.h"
 #include "gltflayers.h"
@@ -529,8 +530,8 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
             const SceneTexture &texture = surface.texture;
             const int colorTexture = colorFor(texture);
             std::optional<TextureMapping> mapping;
-            if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false, once) >= 0
-                                                                         || textureFor(texture.roughnessMap(), true, once) >= 0)))
+            if (colorTexture >= 0 || ownTextureCoordinates(shape) || textureFor(texture.normalMap(), liesOnce(texture.fit)) >= 0 || roughFor(texture) >= 0
+                || occlusionFor(texture) >= 0 || (surface.emission > 0 && textureFor(texture.emission, liesOnce(texture.fit)) >= 0))
                 mapping = textureMapping(object.kind, object.scale, texture);
             const int kind = like.numberOf(shape, drawnShading(object), mapping);
             QVector<int> piece{kind};

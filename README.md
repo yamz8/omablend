@@ -32,7 +32,7 @@ It does:
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and
   its changes appear in the window.
-- Image and built-in textures on materials.
+- Image and built-in textures on materials: colour, normal, roughness, metallic, occlusion, emission and opacity, with leaves and fences cut out by an image's own clear parts.
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
 - Parenting: an object linked to another moves, turns and scales with it.
@@ -531,7 +531,7 @@ primitive, a `GeomSubset` or a `usemtl` for each, and a part's material is named
 after the part. An import does the same the other way: the first material of a mesh is
 the object's own, and the others its parts.
 
-Importing a glTF, an FBX or a USD brings each material's colour, normal and roughness images.
+Importing a glTF, an FBX or a USD brings each material's images (colour, normal, roughness, metallic, occlusion, emission and what is clear).
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is

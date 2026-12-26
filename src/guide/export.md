@@ -7,6 +7,7 @@ in one collection alone:
   faces as the polygons they are, and `scene.mtl` beside it with the
   colours, the roughness and metallic as `Pr` and `Pm`, a glow as `Ke`,
   and glass, coat and sheen as Blender reads them (`Ni`, `Tf`, `Pc`, `Ps`).
+  Its pictures go beside it, metallic as `map_Pm` and what is clear as `map_d`; it has none for occlusion.
   Its colours are as shown (sRGB), as three.js takes them; Blender takes them
   as linear and shows them paler: send Blender a `.glb` instead. An object of several materials is one group with a `usemtl` before
   each run of faces, a part's material named after the part ("Legs", or
@@ -23,7 +24,9 @@ in one collection alone:
   1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
   use their glTF extensions; glTF has none for subsurface yet, so it is
   kept in the material's `extras`, which only Omablend reads. A texture's
-  images are embedded, with the coordinates they are drawn by. Y up, metres,
+  images are embedded, with the coordinates they are drawn by; roughness,
+  metallic and occlusion joined in one, as glTF has them, and an `opacity`
+  picture as the alpha of the colours (`MASK` for `cut`, `BLEND` for `soft`). Y up, metres,
   as the scene is. An object of several materials is one mesh with a
   primitive for each, so it is one object in the next program too.
   Cameras go along, with perspective or without, and lights but area lights as `KHR_lights_punctual`

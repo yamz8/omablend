@@ -40,13 +40,36 @@ An object with a mesh may carry a `"texture"`, an image on its surface:
 "texture": {"image": "builtin:wood", "size": 1.0, "rotation": 0}
 ```
 
-- `"image"` (required): a builtin pattern (below), or a PNG or JPEG file,
+- `"image"`: a builtin pattern (below), or a PNG or JPEG file,
   relative to the scene's folder. It multiplies the object's colour, so set
   the colour to `"#ffffff"` to see it as it is, or tint it (fabric is white
-  for that).
+  for that). One picture of any kind is enough: a texture may be without an
+  `image`.
 - `"normal"`, `"roughness"`: optional maps, files as the image is. A normal
   map is OpenGL style (green up); the roughness map's red multiplies the
   `roughness` value. A builtin brings its own of both.
+- `"metallic"`: a grey picture, white where it is metal, times the material's
+  `metallic`: set that to 1, or the picture does nothing (`describe` says so).
+- `"emission"`: a picture in colour of what glows, black where nothing does,
+  times the material's `emission` and not its colour. Without it a glowing
+  object glows all over, as its `image`.
+- `"occlusion"`: a grey picture, dark in corners that little light gets into.
+  It darkens the light from all around in the quick render and the window, and
+  goes into exports. The traced render finds what lies in shade by itself and
+  leaves the picture out, or corners would be dark twice.
+- `"opacity"`: a grey picture, white where there is a surface, in the place of
+  the image's own alpha.
+- `"alpha"`: what the clear parts of the `image`, or of the `opacity` picture,
+  do. `"cut"`: where they are less solid than `"cutoff"` (0.5) there is
+  nothing, as for leaves, fences and decals with crisp edges. `"soft"`: they
+  let through as much as they are clear, as smoke or a worn label. `"solid"`:
+  they are drawn like the rest. `edit` chooses `cut` or `soft` by the picture
+  itself when it is put on and says no `alpha`. Prefer `cut` where it will do:
+  soft surfaces behind one another can be drawn in the wrong order in the quick
+  render. Shadows, `look`, `match`, `render --passes` and clicks in the window
+  all go through what is clear; what is soft counts there as solid from half.
+  A file without an `alpha` draws its image solid, clear parts too, as every
+  scene did before there was one, and `describe` says when that is so.
 - `"size"`: the scene units one tile of the image covers, whatever the
   object's scale: a 4 × 3 wall with brick at 0.9 shows about 4.4 tiles
   across. Leave it out for the builtin's own size.
@@ -96,4 +119,5 @@ about 0.15 s more; a room using all seven builtins 1.36 s against 0.69 s without
 The first use of a builtin on a machine draws it, about half a second each,
 and keeps it in the cache folder. glTF export embeds the images and the
 coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
-.mtl. The window shows textures in the material view, not in solid.
+.mtl. The window shows textures in the material view, not in solid, but for
+what they cut out, which is gone in every view.
