@@ -440,6 +440,16 @@ private slots:
         QCOMPARE(read[0].mesh, m_scene.storedObjects()[0].mesh);
         QCOMPARE(sceneToJson(read), file);
 
+        // What changed is told by the parts' names.
+        Backend changed;
+        changed.startFrom(m_scene);
+        QString refused;
+        QJsonArray made;
+        int at = -1;
+        QVERIFY(applyOps(changed, json("[{'op': 'blend', 'object': 'Bird', 'part': 'neck', 'to': [0.5, 1, 0], 'soft': 0.1}, {'op': 'blend', 'object': 'Bird', 'part': 'miss', 'remove': true}]").array(), &made, &refused, &at));
+        const QString changes = diffText(diffScenes(SceneState::of(m_scene), SceneState::of(changed)));
+        QVERIFY2(changes.contains("parts.neck.to 0.5 1.05 0 → 0.5 1 0") && changes.contains("parts.neck.soft none → 0.1") && changes.contains("parts.miss at 0 3 0 ball 0.05 cut yes → none") && !changes.contains("parts.body"), qPrintable(changes));
+
         // Copies have parts of their own.
         QCOMPARE(edit("[{'op': 'duplicate', 'object': 'Bird', 'name': 'Other'}, {'op': 'blend', 'object': 'Other', 'part': 'neck', 'remove': true}]"), QString());
         QCOMPARE(m_scene.storedObjects()[0].mesh.blend->parts.size(), 6);

@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "agentcommands.h"
+#include "blend.h"
 #include "curve.h"
 #include "cuts.h"
 #include "describe.h"
@@ -68,6 +69,31 @@ QJsonObject meshSize(const SceneObject &object) {
     if (object.mesh.blend)
         size.insert("blendParts", int(object.mesh.blend->parts.size()));
     return size;
+}
+
+// What is different of a blend, by the names of its parts.
+void blendChanges(Changes *c, const Blend &a, const Blend &b) {
+    c->number("reshaped", "soft", a.soft, b.soft);
+    c->number("reshaped", "detail", a.detail, b.detail);
+    for (const BlendPart &part : a.parts)
+        if (b.part(part.name) < 0)
+            c->field("reshaped", "parts." + part.name, blendPartToJson(part), QJsonValue());
+    for (const BlendPart &part : b.parts) {
+        const QJsonObject now = blendPartToJson(part);
+        const int place = a.part(part.name);
+        if (place < 0) {
+            c->field("reshaped", "parts." + part.name, QJsonValue(), now);
+            continue;
+        }
+        const QJsonObject was = blendPartToJson(a.parts[place]);
+        QStringList keys = was.keys();
+        for (const QString &key : now.keys())
+            if (!keys.contains(key))
+                keys << key;
+        for (const QString &key : std::as_const(keys))
+            if (was.value(key) != now.value(key))
+                c->field("reshaped", "parts." + part.name + "." + key, was.contains(key) ? was.value(key) : QJsonValue(), now.contains(key) ? now.value(key) : QJsonValue());
+    }
 }
 
 QJsonValue orNull(const QString &text) { return text.isEmpty() ? QJsonValue() : QJsonValue(text); }
@@ -202,6 +228,8 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.field("scaled", "scale", vec(a.scale), vec(b.scale));
     if (a.mesh != b.mesh)
         c.field("reshaped", "mesh", meshSize(a), meshSize(b));
+    if (a.mesh.blend && b.mesh.blend)
+        blendChanges(&c, *a.mesh.blend, *b.mesh.blend);
     if (a.color != b.color)
         c.field("recoloured", "color", a.color.name(), b.color.name());
     const SurfaceMaterial &m = a.material, &n = b.material;
@@ -453,6 +481,15 @@ QString valueText(const QJsonValue &value) {
         return value.toBool() ? "yes" : "no";
     if (value.isDouble())
         return QString::number(value.toDouble());
+    if (value.isObject() && !value.toObject().contains("vertices")) {
+        // A blend's part.
+        QStringList fields;
+        const QJsonObject part = value.toObject();
+        for (auto it = part.begin(); it != part.end(); ++it)
+            if (it.key() != "name")
+                fields << it.key() + ' ' + valueText(it.value());
+        return fields.join(' ');
+    }
     if (value.isObject())
         return QString("%1 vertices, %2 faces").arg(value.toObject().value("vertices").toInt()).arg(value.toObject().value("faces").toInt());
     if (value.isArray()) {
