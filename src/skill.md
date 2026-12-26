@@ -128,7 +128,7 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
   each object's index. `--object Name` looks closer, `--frame N` at a moment.
 - `render scene.omablend out.png --size 960x540` is the finished picture.
   `--traced` bounces light and bends it through glass; it is slow, so try it
-  with `--seconds 5`, and only when the picture itself matters.
+  with `--seconds 5`, ask how long with `--estimate`, and only when the picture matters.
 
 If a drawing fails for want of a display, set `DISPLAY`.
 
