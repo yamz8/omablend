@@ -238,6 +238,25 @@ private slots:
         QVERIFY2(took < 5000 * slower, qPrintable(QString("%1 ms").arg(took)));
     }
 
+    // Many such walls in one another: past so many pairs each two get only some
+    // of theirs, which finds that they overlap all the same.
+    void wallsInOneAnotherAreSampled() {
+        QJsonArray walls;
+        for (int n = 0; n < 24; ++n) {
+            QJsonObject one = object(n, {array(100, 1.1, 0, 0), array(100, 0, 1.1, 0)});
+            one.insert("position", QJsonArray{n * 1.1 + n * 0.01, 0.2 * (n % 3), 0});
+            walls << one;
+        }
+        QElapsedTimer timer;
+        timer.start();
+        const QJsonObject said = describeScene(read(sceneOf(walls)), Timing(), 1, "scene.omablend", DescribeOptions());
+        const qint64 took = timer.elapsed();
+        const QJsonArray overlaps = said.value("relations").toObject().value("overlaps").toArray();
+        QCOMPARE(overlaps.size(), qsizetype(24 * 23 / 2));
+        QVERIFY(overlaps[0].toObject().value("sampled").toBool());
+        QVERIFY2(took < 15000 * slower, qPrintable(QString("%1 ms").arg(took)));
+    }
+
     // The command, with the room as it is: forty that each reach their limit.
     void checkSaysWhatIsLeftOut() {
         QJsonArray objects;

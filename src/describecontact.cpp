@@ -111,13 +111,15 @@ static void partsNear(const Shape &shape, const Box &box, float within, std::vec
 }
 
 // How many pairs of parts of the two lie within the tolerance by their boxes.
-double candidatePairs(const Shape &a, const Shape &b) {
+double candidatePairs(const Shape &a, const Shape &b, double most) {
     const float tol = toleranceOf(a, b);
     double pairs = 0;
     std::vector<int> close;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return 0;
     for (const Part &pa : a.parts) {
+        if (pairs >= most)
+            break;
         if (pa.wall || boxGap(pa.box, b.box) > tol)
             continue;
         partsNear(b, pa.box, tol, &close);
@@ -190,7 +192,7 @@ PairResult compareParts(const Shape &a, int i, const Shape &b, int j, float tol,
 
 } // namespace
 
-PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
+PairResult compare(const Shape &a, const Shape &b, double pairBudget, double mostParts) {
     const float tol = toleranceOf(a, b);
     PairResult result;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
@@ -204,6 +206,10 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
         for (const int j : close) {
             if (b.parts[j].wall || boxGap(pa.box, b.parts[j].box) > tol)
                 continue;
+            if (--mostParts < 0) {
+                result.sampled = true;
+                return result;
+            }
             const PairResult one = compareParts(a, i, b, j, tol, pairBudget);
             result.sampled = result.sampled || one.sampled;
             result.byHull = result.byHull || one.byHull;
@@ -224,7 +230,7 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
     return result;
 }
 
-Stand restsOn(const Shape &a, const Shape &b, Contact contact) {
+Stand restsOn(const Shape &a, const Shape &b, Contact contact, double mostParts) {
     const float tol = toleranceOf(a, b);
     Stand stand = Stand::None;
     std::vector<int> close;
@@ -236,6 +242,8 @@ Stand restsOn(const Shape &a, const Shape &b, Contact contact) {
             const Part &pb = b.parts[j];
             if (pa.wall || pb.wall)
                 continue;
+            if (--mostParts < 0)
+                return stand;
             // By their levels, where neither is hollow.
             const bool hulls = pa.convex && pb.convex;
             const bool level = std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top, tol);
@@ -283,6 +291,7 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
         int row, part;
     };
     std::vector<Candidate> candidates;
+    std::vector<int> close;
     for (int other : others) {
         if (other == row)
             continue;
@@ -290,7 +299,8 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
         // What is within it would come along.
         if (isIn(shapes[other].box, shape.box, tol) || shapes[other].box.min.y() > shape.box.max.y() || !patchesMeet(mine, groundOf(shapes[other].box), tol))
             continue;
-        for (int p = 0; p < shapes[other].parts.size(); ++p) {
+        partsNear(shapes[other], upright(shape.box), 2e-5f, &close);
+        for (const int p : close) {
             const Part &part = shapes[other].parts[p];
             const float away = std::max(0.0f, shape.box.min.y() - part.box.max.y());
             if (!part.wall && away < support->belowGap && part.box.min.y() <= shape.box.max.y() && patchesMeet(mine, groundOf(part.box), tol))
@@ -298,7 +308,6 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
         }
     }
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.least < b.least; });
-    std::vector<int> close;
     for (const Candidate &one : candidates) {
         if (one.least >= std::abs(support->belowGap))
             break;
@@ -363,11 +372,16 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
             int row, part;
         };
         std::vector<Candidate> candidates;
+        std::vector<int> close;
         for (int other : others) {
             if (other == row)
                 continue;
             const float tol = toleranceOf(shape, shapes[other]);
-            for (int p = 0; p < shapes[other].parts.size(); ++p) {
+            const Box column{{patch.x0, -1e30f, patch.z0}, {patch.x1, 1e30f, patch.z1}};
+            if (boxGap(shapes[other].box, column) > 2e-5f)
+                continue;
+            partsNear(shapes[other], column, 2e-5f, &close);
+            for (const int p : close) {
                 const Part &part = shapes[other].parts[p];
                 if (part.wall)
                     continue;
@@ -380,7 +394,6 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
             }
         }
         std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.least < b.least; });
-        std::vector<int> close;
         float &gap = upwards ? support.aboveGap : support.belowGap;
         int &found = upwards ? support.above : support.below;
         for (const Candidate &one : candidates) {
@@ -495,7 +508,9 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
     // --object as without.
     double candidates = 0;
     for (const auto &[a, b] : pairs)
-        candidates += candidatePairs(shapes[a], shapes[b]);
+        if (candidates += candidatePairs(shapes[a], shapes[b], mostPartPairs - candidates); candidates >= mostPartPairs)
+            break;
+    const double mostParts = candidates < mostPartPairs ? inf : std::max(fewestPartPairs, mostPartPairs / double(pairs.size()));
     const double budget = std::clamp(sceneBudget / std::max(1.0, candidates), minPairBudget, maxPairBudget);
     constexpr qsizetype stretch = 1 << 16;
     std::vector<PairContact> contacts(size_t(std::min(stretch, pairs.size())));
@@ -525,11 +540,11 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
                 const qsizetype i = distinct[size_t(at)];
                 const auto [a, b] = pairs[from + i];
                 PairContact &one = contacts[size_t(i)];
-                one.result = compare(shapes[a], shapes[b], budget);
+                one.result = compare(shapes[a], shapes[b], budget, mostParts);
                 if (!resting)
                     continue;
-                one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact);
-                one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact);
+                one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact, mostParts);
+                one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact, mostParts);
             }
         });
         for (qsizetype i = 0; i < count; ++i)

@@ -233,6 +233,9 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
 // take up to maxPairBudget of them, and all pairs together about
 // sceneBudget, a fraction of a second; past its share a pair's face
 // normals are sampled evenly to keep within it.
+// How many pairs of parts are compared in all before each two objects get only so
+// many: some seconds of them. No scene that isn't made to has a tenth of it.
+inline constexpr double mostPartPairs = 2e6, fewestPartPairs = 64;
 inline constexpr double maxPairBudget = 4e6, minPairBudget = 1e5, sceneBudget = 1.5e8;
 
 enum class Contact { Apart, Touching, Overlapping };
@@ -247,9 +250,12 @@ struct PairResult {
 };
 
 // How many pairs of parts of the two lie within the tolerance by their boxes.
-double candidatePairs(const Shape &a, const Shape &b);
+// No more than `most` are counted.
+double candidatePairs(const Shape &a, const Shape &b, double most);
 
-PairResult compare(const Shape &a, const Shape &b, double pairBudget);
+// Of two with very many parts near each other only the first mostParts pairs of
+// them are compared, and the result is then sampled.
+PairResult compare(const Shape &a, const Shape &b, double pairBudget, double mostParts = inf);
 
 // How one stands on another: by its lowest points, or only by some other place of
 // its underside, on a slope or an edge. The second matters to what would float
@@ -257,7 +263,7 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget);
 enum class Stand { None, Leans, Stands };
 
 // How some part of a stands on some part of b. contact is what compare() said.
-Stand restsOn(const Shape &a, const Shape &b, Contact contact);
+Stand restsOn(const Shape &a, const Shape &b, Contact contact, double mostParts = inf);
 
 // The nearest part of the others under the shape's lowest points and over its
 // highest, by their place in the list, -1 for none: under it that is the floor.
