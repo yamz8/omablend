@@ -482,7 +482,7 @@ Baked bake(const Job &job, const Progress &progress) {
     }
 
     const Surface surface = surfaceOf(job.onto, size);
-    const Raster raster = rasterOf(surface, size);
+    Raster raster = rasterOf(surface, size);
     SceneCopy own;
     for (int i = 0; i < job.of.size(); ++i)
         own.bodies << SceneCopy::bodiesOf(job.of[i], job.rows.value(i, -1));
@@ -707,6 +707,9 @@ Baked bake(const Job &job, const Progress &progress) {
     baked.texelsAUnit = area > 0 ? std::sqrt(square / area) : 0;
     if (missed == covered.size())
         return baked;
+    // A large picture takes a lot of memory from here on, and needs these no more.
+    raster = {};
+    std::vector<quint32>().swap(covered);
 
     std::vector<char> found(texels, 0);
     for (size_t i = 0; i < texels; ++i)
@@ -753,20 +756,22 @@ Baked bake(const Job &job, const Progress &progress) {
         return false;
     }();
     if ((light || look || shaded) && Cleaner::available()) {
-        Cleaner cleaner;
+        constexpr int most = 400; // Megabytes, beside the pictures themselves.
         // Filled first, or the edges of islands would run out into the black.
-        const std::vector<V3> white(texels, V3{1, 1, 1});
+        std::vector<V3> white;
+        if (light || shaded)
+            white.assign(texels, V3{1, 1, 1});
         bool all = true;
         if (light) {
             lit.fill(found, size);
-            all = cleaner.clean(lit.texels, white, normal.texels, {size, size}, false, {}) && all;
+            all = Cleaner::cleanWithin(most, lit.texels, white, normal.texels, {size, size}) && all;
         }
         if (look) {
             looked.fill(found, size);
             std::vector<V3> guide = color.texels;
             for (V3 &is : guide)
                 is = {std::min(1.0f, is.x), std::min(1.0f, is.y), std::min(1.0f, is.z)};
-            all = cleaner.clean(looked.texels, guide, normal.texels, {size, size}, false, {}) && all;
+            all = Cleaner::cleanWithin(most, looked.texels, guide, normal.texels, {size, size}) && all;
         }
         if (shaded) {
             std::vector<V3> open(texels);
@@ -774,7 +779,7 @@ Baked bake(const Job &job, const Progress &progress) {
                 open[i] = V3{1, 1, 1} * grey.texels[i].z;
             Plane plane{std::move(open)};
             plane.fill(found, size);
-            all = cleaner.clean(plane.texels, white, normal.texels, {size, size}, false, {}) && all;
+            all = Cleaner::cleanWithin(most, plane.texels, white, normal.texels, {size, size}) && all;
             for (size_t i = 0; i < texels; ++i)
                 grey.texels[i].z = std::clamp(plane.texels[i].x, 0.0f, 1.0f);
         }
