@@ -293,6 +293,14 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             QStringList said;
             for (auto it = all.begin(); it != all.end(); ++it) {
                 const QJsonObject one = it.value().toObject();
+                if (const QJsonObject read = one.value("read").toObject(); !read.isEmpty()) {
+                    const QString what = read.contains("distance")
+                        ? QString("distance from %1 to %2").arg(refText(read["distance"][0]), refText(read["distance"][1]))
+                        : QString("%1 of %2").arg(read.contains("number") ? read.value("number").toString() : read.value("channel").toString(), refText(read.value("object")))
+                            + (read.contains("space") ? QString(" in the world") : read.contains("from") ? " measured from " + refText(read.value("from")) : QString());
+                    said << it.key() + " = " + what + (one.value("value").isDouble() ? QString(" (%1)").arg(one.value("value").toDouble()) : QString(" (unknown)"));
+                    continue;
+                }
                 said << it.key() + " = " + (it.value().isObject() ? one.value("formula").toString() + QString(" (%1)").arg(one.value("value").toDouble())
                                             : it.value().isString() ? it.value().toString() : QString::number(it.value().toDouble()));
             }

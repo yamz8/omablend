@@ -1,5 +1,7 @@
 #include "rig.h"
 
+#include <QJsonArray>
+#include <QMultiHash>
 #include <QQuaternion>
 #include <QtMath>
 #include <algorithm>
@@ -34,6 +36,44 @@ bool samePose(const Pose &a, const Pose &b) {
     return true;
 }
 
+// The angles that say a turn. Those of a turn about one axis alone are had back
+// all the way round, where the usual way folds them past a quarter turn.
+QVector3D anglesOf(QQuaternion turn) {
+    turn.normalize();
+    if (turn.scalar() < 0)
+        turn = -turn;
+    const QVector3D way = turn.vector();
+    for (int axis = 0; axis < 3; ++axis) {
+        QVector3D aside = way;
+        aside[axis] = 0;
+        if (aside.length() > 1e-6f)
+            continue;
+        QVector3D angles;
+        angles[axis] = float(qRadiansToDegrees(2 * std::atan2(double(way[axis]), double(turn.scalar()))));
+        return angles;
+    }
+    return tidyAngles(turn.toEulerAngles());
+}
+
+// The row whose number of a name a row knows, or -1.
+int ownerOf(const QVector<RigNode> &nodes, const QString &name, int row, bool aboveOnly) {
+    int at = aboveOnly ? nodes[row].parent : row;
+    for (qsizetype steps = 0; at >= 0 && steps <= nodes.size(); ++steps, at = nodes[at].parent)
+        if (nodes[at].rig->numbers.contains(name))
+            return at;
+    return -1;
+}
+// That of the nearest that follows a path, itself or one above, or -1.
+int followerOf(const QVector<RigNode> &nodes, int row) {
+    for (qsizetype steps = 0; row >= 0 && steps <= nodes.size(); ++steps, row = nodes[row].parent)
+        if (nodes[row].rig->follow.isSet())
+            return row;
+    return -1;
+}
+// A number of another object counts for as many as this, as each of them takes
+// more work to look up.
+constexpr int readDepth = 10;
+
 bool hasFormulas(const SceneObject &object) {
     return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return !one.formulas.isEmpty(); });
 }
@@ -61,6 +101,99 @@ bool rigTargetFromName(const QString &name, RigTarget *target) {
 QString rigTargetName(const RigTarget &target) {
     const QString name = channelName(target.channel);
     return channelSize(target.channel) == 1 ? name : name + '.' + QString(target.channel == Channel::Color ? "rgb" : "xyz")[target.axis];
+}
+
+void putParts(Pose *to, const Pose &from, int parts) {
+    const Pose had = *to;
+    if (parts & LooksPart) {
+        *to = from;
+        to->position = had.position, to->along = had.along;
+        to->rotation = had.rotation;
+        to->scale = had.scale;
+    }
+    if (parts & PlacePart)
+        to->position = from.position, to->along = from.along;
+    if (parts & TurnPart)
+        to->rotation = from.rotation;
+    if (parts & SizePart)
+        to->scale = from.scale;
+}
+
+RigPart rigPartOf(Channel channel) {
+    switch (channel) {
+    case Channel::Position:
+    case Channel::Along: return PlacePart;
+    case Channel::Rotation: return TurnPart;
+    case Channel::Scale: return SizePart;
+    default: return LooksPart;
+    }
+}
+
+QJsonObject RigRead::json(const std::function<QJsonValue(const QString &)> &named) const {
+    if (what == Distance)
+        return {{"distance", QJsonArray{named(object), named(other)}}};
+    if (what == OfNumber)
+        return {{"object", named(object)}, {"number", number}};
+    QJsonObject said{{"object", named(object)}, {"channel", rigTargetName(target)}};
+    if (space == World)
+        said.insert("space", "world");
+    else if (space == Object)
+        said.insert("from", named(other));
+    return said;
+}
+
+QString RigRead::text(const std::function<QString(const QString &)> &named) const {
+    if (what == Distance)
+        return QString("distance(%1, %2)").arg(named(object), named(other));
+    const QString said = named(object) + '.' + (what == OfNumber ? number : rigTargetName(target));
+    return space == World ? said + " (world)" : space == Object ? said + QString(" (from %1)").arg(named(other)) : said;
+}
+
+QString RigRead::take(const QJsonObject &json) {
+    *this = RigRead();
+    if (json.contains("distance")) {
+        if (json.size() > 1)
+            return "distance is between where the two are in the scene, and takes nothing beside it: no space, from, object or channel";
+        what = Distance;
+        return json.value("distance").toArray().size() == 2 ? QString() : QString("distance is between two objects: [\"Door\", \"Visitor\"]");
+    }
+    for (auto it = json.begin(); it != json.end(); ++it)
+        if (!QStringList{"object", "channel", "number", "space", "from"}.contains(it.key()))
+            return QString("there is no \"%1\" in what is read; it has distance alone, or object with channel or number, and space or from").arg(it.key());
+    if (!json.contains("object"))
+        return "say what to read: {\"distance\": [\"Door\", \"Visitor\"]}, {\"object\": \"Crank\", \"channel\": \"rotation.x\"} or {\"object\": \"Sofa\", \"number\": \"width\"}";
+    if (json.contains("channel") == json.contains("number"))
+        return "say one of channel, like \"position.y\", and number, like \"width\"";
+    QString name = json.value("channel").toString();
+    if (json.contains("number") || name.startsWith("number.")) {
+        what = OfNumber;
+        number = json.contains("number") ? json.value("number").toString() : name.mid(7);
+        if (!isRigNumberName(number))
+            return QString("number: \"%1\" can't be the name of a number").arg(number);
+    } else if (!rigTargetFromName(name, &target)) {
+        Channel channel;
+        const QString first = name.section('.', 0, 0);
+        if (channelFromName(first, &channel) && channel != Channel::Active && channelSize(channel) > 1)
+            return QString("channel: %1 is three numbers: say which, as in \"%1.%2\"").arg(first, channel == Channel::Color ? "r" : "x");
+        if (name.startsWith("shape."))
+            return "channel: how much of a shape shows can't be read: read what says it, as a number of its object that its weight and this both go by";
+        return QString("channel: \"%1\" can't be read; those are position.x, rotation.y, scale.z, color.r and the like, and metallic, roughness, emission, "
+                       "strength, fov, height, focus, blur, visible and along").arg(name);
+    }
+    if (!json.contains("space") && !json.contains("from"))
+        return {};
+    if (json.contains("space") && json.contains("from"))
+        return "give space or from, not both: from is another object to measure by";
+    const bool sized = what == OfChannel && target.channel == Channel::Scale;
+    if (what != OfChannel || (target.channel != Channel::Position && target.channel != Channel::Rotation && !(sized && json.contains("space"))))
+        return json.contains("from") ? QString("from: only a position or a rotation is measured from an object") : QString("space: only a position, a rotation or a scale has one");
+    if (json.contains("from")) {
+        space = Object;
+        return {};
+    }
+    const QString by = json.value("space").toString();
+    space = by == "world" ? World : Parent;
+    return by == "world" || by == "parent" ? QString() : QString("space: parent, as a formula on the channel has it, or world");
 }
 
 bool Rig::drivesChannel(Channel channel) const {
@@ -170,9 +303,7 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
         } else if (const qsizetype bend = m_bend ? bendNames.indexOf(name) : -1; bend >= 0) {
             number = (*m_bend)[size_t(bend)];
         } else if (name == "along") {
-            int at = row;
-            for (qsizetype steps = 0; at >= 0 && steps <= m_nodes.size() && !m_nodes[at].rig->follow.isSet(); ++steps)
-                at = m_nodes[at].parent;
+            const int at = followerOf(m_nodes, row);
             if (at >= 0)
                 number = m_alongs.value(at, none);
             else if (why && why->isEmpty())
@@ -204,7 +335,7 @@ bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, F
             *result = keyed.x();
             return true;
         }
-        if (found->text.isEmpty()) {
+        if (found->isPlain()) {
             *result = found->value;
             return std::isfinite(*result);
         }
@@ -218,13 +349,69 @@ bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, F
             return std::isfinite(*result);
         }
         known->insert(which, std::nullopt);
-        *result = value(found->formula, at, name, found->value, depth, known, why);
+        const RigReads *reads = found->read ? m_nodes[at].reads.get() : nullptr;
+        *result = found->read ? (reads ? readOff(*found->read, *reads, depth, known, why) : none) : value(found->formula, at, name, found->value, depth, known, why);
         known->insert(which, *result);
         return std::isfinite(*result);
     }
     if (why && why->isEmpty())
         *why = QString("there is no number \"%1\" on it or on anything above it").arg(name);
     return false;
+}
+
+double RigScope::readOff(const RigRead &read, const RigReads &reads, int depth, Found *known, QString *why) const {
+    const int row = reads.rows.value(read.object, -1), other = read.other.isEmpty() ? -1 : reads.rows.value(read.other, -1);
+    if (row < 0 || (other < 0 && !read.other.isEmpty())) {
+        if (why && why->isEmpty())
+            *why = "what it reads is gone";
+        return none;
+    }
+    if (read.what == RigRead::OfNumber) {
+        double value = none;
+        QString trouble;
+        if (!number(read.number, row, false, depth + readDepth, known, &value, &trouble) && why && why->isEmpty())
+            *why = trouble.startsWith("of what") ? trouble : "of what it reads, " + trouble;
+        return value;
+    }
+    if (!m_seen)
+        return none;
+    const QVector<Pose> &poses = m_seen->poses;
+    if (read.what == RigRead::Distance)
+        return double((poses[row].position - poses[other].position).length());
+    const Channel channel = read.target.channel;
+    if (channel == Channel::Along)
+        return m_alongs.value(row, none);
+    if (read.space == RigRead::Parent && (channel == Channel::Position || channel == Channel::Rotation || channel == Channel::Scale))
+        return double(within(row, channel, reads)[read.target.axis]);
+    if (read.space == RigRead::Object) {
+        const QQuaternion back = turned(poses[other].rotation).inverted();
+        const QVector3D from = channel == Channel::Position ? back.rotatedVector(poses[row].position - poses[other].position)
+                                                            : anglesOf(back * turned(poses[row].rotation));
+        return double(from[read.target.axis]);
+    }
+    return double(channelValue(poses[row], channel)[read.target.axis]);
+}
+
+QVector3D RigScope::within(int row, Channel channel, const RigReads &reads) const {
+    const RigNode &node = m_nodes[row];
+    const Pose &shown = m_seen->poses[row], &own = m_seen->own[row];
+    // What is put in its place after its parent has taken it along has no place of
+    // its own to go by, so it is measured as it is shown.
+    const bool put = (node.rig->follow.isSet() && node.path >= 0 && node.measured) || reads.ends[row] >= 0 || (node.target >= 0 && !node.limb.isEmpty())
+        || (channel == Channel::Rotation && node.aimed >= 0);
+    if (channel == Channel::Scale)
+        return put ? shown.scale : own.scale;
+    if (node.parent < 0)
+        return channelValue(shown, channel);
+    const Pose &from = put ? m_seen->poses[node.parent] : m_seen->rests[node.parent], &pose = put ? shown : own;
+    if (channel == Channel::Position)
+        return turned(from.rotation).inverted().rotatedVector(pose.position - from.position);
+    // Its turns are counted as long as they can be: a crank keyed to 720 reads as that.
+    if (!put && m_seen->turns[row])
+        return *m_seen->turns[row];
+    if (!put && from.rotation.isNull())
+        return own.rotation;
+    return anglesOf(turned(from.rotation).inverted() * turned(pose.rotation));
 }
 
 double rigAlong(const QVector<RigNode> &nodes, const RigScope &scope, int row, double present, const QVector<double> &alongs) {
@@ -238,13 +425,13 @@ double rigAlong(const QVector<RigNode> &nodes, const RigScope &scope, int row, d
 }
 
 void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, const Pose *parentRest, const Pose *path, double along,
-              Pose *pose, QString *why) {
+              Pose *pose, int later, std::optional<QVector3D> *turn, QString *why) {
     const RigNode &node = nodes[row];
     const Rig &rig = *node.rig;
     pose->along = float(along);
     for (Channel channel : {Channel::Position, Channel::Rotation, Channel::Scale, Channel::Color, Channel::Metallic, Channel::Roughness,
                             Channel::Emission, Channel::Strength, Channel::FieldOfView, Channel::Height, Channel::Focus, Channel::Blur, Channel::Visible}) {
-        if (!rig.drivesChannel(channel))
+        if (!rig.drivesChannel(channel) || (later & rigPartOf(channel)))
             continue;
         const QQuaternion parent = parentRest ? turned(parentRest->rotation) : QQuaternion();
         QVector3D value = channelValue(*pose, channel);
@@ -253,7 +440,7 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
         else if (channel == Channel::Rotation)
             value = rig.within;
         for (const RigDrive &drive : rig.drives) {
-            if (drive.target.channel != channel)
+            if (drive.target.channel != channel || (node.reads && node.reads->led.contains({row, int(&drive - rig.drives.constData())})))
                 continue;
             QString trouble;
             const double driven = scope.value(drive.formula, row, value[drive.target.axis], &trouble);
@@ -262,6 +449,8 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
             else if (why && why->isEmpty())
                 *why = rigTargetName(drive.target) + ": " + (trouble.isEmpty() ? QString("it comes to too large a number") : trouble);
         }
+        if (channel == Channel::Rotation && turn)
+            *turn = value;
         if (channel == Channel::Position && parentRest)
             value = parentRest->position + parent.rotatedVector(value);
         else if (channel == Channel::Rotation && parentRest && !parentRest->rotation.isNull())
@@ -306,7 +495,7 @@ void applyAim(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
     if (!(way.length() > 1e-6f))
         return;
     double share = aim.share.value;
-    if (!aim.share.text.isEmpty())
+    if (!aim.share.text.isEmpty() && !(nodes[row].reads && nodes[row].reads->led.contains({row, -1})))
         share = scope.value(aim.share.formula, row, share);
     share = std::isfinite(share) ? std::clamp(share, 0.0, 1.0) : 1;
     const QVector3D sides[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -410,6 +599,17 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
     return orderOf(nodes, &lost);
 }
 
+QVector<RigStep> rigSteps(QVector<RigNode> *nodes) {
+    const QVector<int> order = rigOrder(nodes);
+    if (!nodes->isEmpty() && nodes->first().reads && nodes->first().reads->ends.size() == nodes->size())
+        return nodes->first().reads->steps;
+    QVector<RigStep> steps;
+    steps.reserve(order.size());
+    for (int row : order)
+        steps << RigStep{row};
+    return steps;
+}
+
 bool hasRig(const SceneObject &object) { return !object.rig.isEmpty() || hasFormulas(object); }
 
 bool hasRigs(const QVector<SceneObject> &objects) { return std::any_of(objects.cbegin(), objects.cend(), hasRig); }
@@ -451,6 +651,19 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
                 if (dropped.isEmpty() || dropped.last() != row)
                     dropped << row;
             }
+        for (auto it = list[row].rig.numbers.cbegin(); it != list[row].rig.numbers.cend(); ++it) {
+            // One that never was worked out has nothing to stay at.
+            if (!it->read || !std::isfinite(it->value) || (keys.contains(it->read->object) && (it->read->other.isEmpty() || keys.contains(it->read->other))))
+                continue;
+            const QString name = it.key();
+            const double value = it->value;
+            RigNumber plain;
+            plain.value = value;
+            (*objects)[row].rig.numbers.insert(name, plain);
+            it = std::as_const(*objects)[row].rig.numbers.constFind(name);
+            if (dropped.isEmpty() || dropped.last() != row)
+                dropped << row;
+        }
         if (follow.isSet() && !keys.contains(follow.path)) {
             (*objects)[row].rig.follow = {};
             (*objects)[row].rig.along = 0;
@@ -471,7 +684,7 @@ bool canKey(const SceneObject &object, const Keyed &channel) {
     if (channel.channel != Channel::Number)
         return channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera());
     const auto found = object.rig.numbers.constFind(channel.number);
-    return found != object.rig.numbers.cend() && found->text.isEmpty();
+    return found != object.rig.numbers.cend() && found->isPlain();
 }
 
 double numberAt(const SceneObject &object, const QString &name, double frame) {
@@ -500,6 +713,13 @@ void exchangePaths(Rig *rig, const QHash<QString, QString> &keys) {
     rig->aim.target = keys.value(rig->aim.target, rig->aim.target);
     for (RigShape &shape : rig->shapes)
         shape.bone = keys.value(shape.bone, shape.bone);
+    for (RigNumber &number : rig->numbers)
+        if (number.read && (keys.contains(number.read->object) || keys.contains(number.read->other))) {
+            RigRead read = *number.read;
+            read.object = keys.value(read.object, read.object);
+            read.other = keys.value(read.other, read.other);
+            number.read = std::make_shared<const RigRead>(read);
+        }
 }
 
 namespace {
@@ -544,6 +764,432 @@ void findLimbs(const QVector<SceneObject> &objects, const QHash<QString, int> &r
 }
 } // namespace
 
+namespace {
+// Works out what the formulas of a scene read, and what has to come first for it.
+// Each object is up to four things that wait for others: its place, turn, size and
+// looks. What waits for the same is one, so most objects stay whole.
+class ReadOrder {
+public:
+    ReadOrder(const QVector<SceneObject> &objects, const QVector<RigNode> &asked) : m_objects(objects), m_nodes(asked), m_reads(std::make_shared<RigReads>()) {
+        // Without the links that close a loop of their own. Of those that are left
+        // none does, so any other loop has something read in it.
+        rigOrder(&m_nodes);
+        const qsizetype count = objects.size();
+        for (const SceneObject &object : objects)
+            for (const RigNumber &number : object.rig.numbers)
+                if (number.read)
+                    for (const QString &key : {number.read->object, number.read->other})
+                        if (!key.isEmpty())
+                            m_reads->rows.insert(key, -1);
+        for (int row = 0; row < count; ++row)
+            if (const auto found = m_reads->rows.find(objects[row].key); found != m_reads->rows.end())
+                *found = row;
+        m_reads->leans.resize(count);
+        m_reads->ends.fill(-1, count);
+        for (int row = 0; row < count; ++row)
+            for (int bone : m_nodes[row].limb)
+                m_reads->ends[bone] = row;
+        m_has.fill(0, count);
+        for (int row = 0; row < count; ++row) {
+            const Rig &rig = objects[row].rig;
+            for (int i = 0; i < rig.drives.size(); ++i)
+                look(rig.drives[i].formula, row, placeOf(rigPartOf(rig.drives[i].target.channel)), i);
+            if (m_nodes[row].aimed >= 0 && !rig.aim.share.text.isEmpty())
+                look(rig.aim.share.formula, row, 1, -1);
+        }
+        for (const Need &need : std::as_const(m_needs))
+            m_has[need.row] |= 1 << need.part;
+        link();
+        QVector<int> order = sorted();
+        for (const Edge &edge : std::as_const(m_edges))
+            if (edge.need >= 0 && m_together[edge.from] == m_together[edge.to]) {
+                if (m_reads->led.isEmpty())
+                    m_reads->circle = said(edge);
+                m_reads->led.insert({m_needs[edge.need].row, m_needs[edge.need].drive});
+            }
+        if (!m_reads->led.isEmpty()) {
+            m_edges.removeIf([this](const Edge &edge) { return edge.need >= 0 && m_reads->led.contains({m_needs[edge.need].row, m_needs[edge.need].drive}); });
+            order = sorted();
+        }
+        QSet<int> selfish; // Rows that read themselves, whose parts can't be put together again.
+        for (const Need &need : std::as_const(m_needs))
+            if (need.row == need.of)
+                selfish << need.row;
+        for (int thing : std::as_const(order)) {
+            const int row = thing / 4;
+            int parts = 0;
+            for (int part = 0; part < 4; ++part)
+                if (thingOf(row, part) == thing)
+                    parts |= 1 << part;
+            if (!m_reads->steps.isEmpty() && m_reads->steps.last().row == row && !selfish.contains(row))
+                m_reads->steps.last().parts |= parts;
+            else
+                m_reads->steps << RigStep{row, parts, 0};
+        }
+        for (RigStep &step : m_reads->steps)
+            step.later = m_has[step.row] & ~step.parts;
+    }
+    std::shared_ptr<const RigReads> made() const { return m_reads; }
+
+private:
+    // A formula of a row that goes by a part of another.
+    struct Need {
+        int row, part, drive, of, ofPart;
+        QString by; // The name the formula has for it.
+    };
+    enum Why { UnderIt, OnIt, BehindIt, AimsAt, WithLimb, ReachesFor, Itself, Reading };
+    struct Edge {
+        int from, to;
+        Why why;
+        int need = -1;
+    };
+
+    static int placeOf(RigPart part) { return part == PlacePart ? 0 : part == TurnPart ? 1 : part == SizePart ? 2 : 3; }
+
+    // Finds all that a formula reads, through the numbers it is made of.
+    void look(const Formula &formula, int row, int part, int drive) {
+        struct Ahead {
+            const Formula *formula;
+            int at;
+            QString own, by;
+            int depth;
+            bool elsewhere; // Whether it is a formula of what is read.
+        };
+        if (formula.isConstant())
+            return;
+        QVector<Ahead> ahead{{&formula, row, {}, {}, 0, false}};
+        QSet<QPair<int, QString>> met;
+        const auto need = [&](int of, int ofPart, const QString &by) {
+            m_needs << Need{row, part, drive, of, ofPart, by};
+            if (of != row && !m_reads->leans[row].contains(of))
+                m_reads->leans[row] << of;
+        };
+        for (qsizetype next = 0; next < ahead.size(); ++next) {
+            const Ahead one = ahead[next];
+            for (const QString &name : one.formula->names()) {
+                const QString by = one.by.isEmpty() ? name : one.by;
+                if (name == "frame") {
+                    if (one.at != row && !m_reads->leans[row].contains(one.at))
+                        m_reads->leans[row] << one.at;
+                    continue;
+                }
+                if (name == "along") {
+                    if (const int at = followerOf(m_nodes, one.at); at >= 0 && one.elsewhere)
+                        need(at, 0, by);
+                    else if (at >= 0)
+                        m_alongs << QPair<int, int>(4 * row + part, at);
+                    continue;
+                }
+                if (name == "value")
+                    continue;
+                int at = ownerOf(m_nodes, name, one.at, name == one.own), depth = one.depth + 1;
+                bool elsewhere = one.elsewhere;
+                QString known = name;
+                while (at >= 0 && depth <= maxDepth && !met.contains({at, known})) {
+                    met << QPair<int, QString>(at, known);
+                    if (trackFor(m_objects[at].tracks, {Channel::Number, known})) {
+                        if (at != row && !m_reads->leans[row].contains(at))
+                            m_reads->leans[row] << at;
+                        break;
+                    }
+                    const RigNumber &number = *m_nodes[at].rig->numbers.constFind(known);
+                    if (!number.read) {
+                        if (!number.text.isEmpty())
+                            ahead << Ahead{&number.formula, at, known, by, depth, elsewhere};
+                        break;
+                    }
+                    const RigRead &read = *number.read;
+                    const int of = m_reads->rows.value(read.object, -1), other = m_reads->rows.value(read.other, -1);
+                    if (of < 0)
+                        break;
+                    if (read.what != RigRead::OfNumber) {
+                        need(of, read.what == RigRead::Distance ? 0 : placeOf(rigPartOf(read.target.channel)), by);
+                        if (other >= 0 && !(read.what == RigRead::OfChannel && read.target.channel == Channel::Rotation))
+                            need(other, 0, by);
+                        if (other >= 0 && read.what == RigRead::OfChannel)
+                            need(other, 1, by);
+                        break;
+                    }
+                    elsewhere = true;
+                    known = read.number;
+                    at = ownerOf(m_nodes, known, of, false);
+                    depth += readDepth;
+                }
+            }
+        }
+    }
+
+    // The thing that has a part of a row: the first of those put together.
+    int thingOf(int row, int part) const {
+        const RigNode &node = m_nodes[row];
+        const int has = m_has[row];
+        // A limb is bent as one.
+        if (part == 0 || !node.limb.isEmpty() || m_reads->ends[row] >= 0 || (part == 1 && !(has & 3) && node.aimed < 0) || (part == 2 && !(has & 7))
+            || (part == 3 && !(has & 9)))
+            return 4 * row;
+        return 4 * row + part;
+    }
+
+    void link() {
+        const int count = int(m_nodes.size());
+        const auto add = [&](int row, int part, int of, int ofPart, Why why) {
+            const int from = thingOf(row, part), to = thingOf(of, ofPart);
+            if (from != to)
+                m_edges << Edge{from, to, why};
+        };
+        for (int row = 0; row < count; ++row) {
+            const RigNode &node = m_nodes[row];
+            if (const int parent = node.parent; parent >= 0) {
+                add(row, 0, parent, 0, UnderIt);
+                for (int part = 0; part < 3; ++part)
+                    add(row, part, parent, 1, UnderIt);
+                // A size that a formula gives is the parent's alone.
+                if (!m_nodes[parent].rig->drivesChannel(Channel::Scale))
+                    for (int part : {0, 2})
+                        add(row, part, parent, 2, UnderIt);
+            }
+            if (node.path >= 0) {
+                add(row, 0, node.path, 0, OnIt);
+                add(row, 0, node.path, 1, OnIt);
+                add(row, 1, node.path, 1, OnIt);
+                add(row, 1, row, 0, Itself);
+            }
+            if (node.behind >= 0)
+                add(row, 0, node.behind, 0, BehindIt);
+            if (node.aimed >= 0) {
+                add(row, 1, node.aimed, 0, AimsAt);
+                add(row, 1, node.aimed, 1, AimsAt);
+                add(row, 1, row, 0, Itself);
+            }
+            // It grows along its own axes.
+            if (m_has[row] & TurnPart)
+                add(row, 2, row, 1, Itself);
+            for (int end : node.after)
+                for (int part = 0; part < 3; ++part)
+                    add(row, part, end, 0, WithLimb);
+            for (int other : {node.target, node.pole})
+                for (int part = 0; other >= 0 && part < 3; ++part)
+                    add(row, 0, other, part, ReachesFor);
+        }
+        for (const auto &[thing, at] : std::as_const(m_alongs))
+            add(thing / 4, thing % 4, at, 0, Itself);
+        for (int i = 0; i < m_needs.size(); ++i) {
+            const Need &need = m_needs[i];
+            const int end = m_reads->ends[need.of];
+            m_edges << Edge{thingOf(need.row, need.part), end >= 0 ? thingOf(end, 0) : thingOf(need.of, need.ofPart), Reading, i};
+        }
+    }
+
+    // Every thing after what it waits for, by Tarjan's way of finding what goes round:
+    // m_together has the same number for things that wait for each other.
+    QVector<int> sorted() {
+        const int count = 4 * int(m_nodes.size());
+        QVector<int> first(count + 1, 0), to(m_edges.size());
+        for (const Edge &edge : std::as_const(m_edges))
+            ++first[edge.from + 1];
+        for (int i = 0; i < count; ++i)
+            first[i + 1] += first[i];
+        QVector<int> next = first;
+        for (const Edge &edge : std::as_const(m_edges))
+            to[next[edge.from]++] = edge.to;
+        next = first;
+        QVector<int> order, met(count, -1), low(count, 0), under, held;
+        m_together.fill(-1, count);
+        int seen = 0, groups = 0;
+        for (int start = 0; start < count; ++start) {
+            if (met[start] >= 0 || thingOf(start / 4, start % 4) != start)
+                continue;
+            under << start;
+            while (!under.isEmpty()) {
+                const int at = under.last();
+                if (met[at] < 0) {
+                    met[at] = low[at] = seen++;
+                    held << at;
+                }
+                if (next[at] < first[at + 1]) {
+                    const int other = to[next[at]++];
+                    if (met[other] < 0)
+                        under << other;
+                    else if (m_together[other] < 0)
+                        low[at] = std::min(low[at], met[other]);
+                    continue;
+                }
+                under.removeLast();
+                if (!under.isEmpty())
+                    low[under.last()] = std::min(low[under.last()], low[at]);
+                if (low[at] != met[at])
+                    continue;
+                int one;
+                do {
+                    one = held.takeLast();
+                    m_together[one] = groups;
+                    order << one;
+                } while (one != at);
+                ++groups;
+            }
+        }
+        return order;
+    }
+
+    // The way round from something read back to who reads it.
+    QString said(const Edge &closing) const {
+        QHash<int, int> came; // The edge each thing was come to by.
+        QVector<int> ahead{closing.to};
+        QMultiHash<int, int> out;
+        for (int i = 0; i < m_edges.size(); ++i)
+            if (m_together[m_edges[i].from] == m_together[closing.from] && m_together[m_edges[i].to] == m_together[closing.from])
+                out.insert(m_edges[i].from, i);
+        for (qsizetype next = 0; next < ahead.size() && !came.contains(closing.from) && closing.from != closing.to; ++next)
+            for (int i : out.values(ahead[next]))
+                if (const int to = m_edges[i].to; to != closing.to && !came.contains(to)) {
+                    came.insert(to, i);
+                    ahead << to;
+                }
+        QVector<Edge> round;
+        for (int at = closing.from; at != closing.to && came.contains(at); at = m_edges[came.value(at)].from)
+            round.prepend(m_edges[came.value(at)]);
+        round.prepend(closing);
+        static const char *const parts[] = {"place", "turn", "size", "look"};
+        QStringList steps;
+        for (const Edge &edge : std::as_const(round)) {
+            const QString name = m_objects[edge.from / 4].name, other = m_objects[edge.to / 4].name;
+            if (edge.need >= 0) {
+                const Need &need = m_needs[edge.need];
+                const QString what = need.drive < 0 ? QString("aim") : rigTargetName(m_objects[need.row].rig.drives[need.drive].target);
+                steps << QString("%1's %2 goes by the %3 of %4 (\"%5\")").arg(m_objects[need.row].name, what, parts[need.ofPart], need.of == need.row ? "itself" : m_objects[need.of].name, need.by);
+            } else if (edge.why != Itself) {
+                const char *const whys[] = {"is under", "follows", "keeps behind", "aims at", "goes with the limb of", "reaches for"};
+                steps << QString("%1 %2 %3").arg(name, whys[edge.why], other);
+            }
+        }
+        // Of many the first few tell as much.
+        if (steps.size() > 6)
+            steps = steps.first(5) << QString("and so on through %1 more").arg(steps.size() - 5);
+        return QString("what a formula reads can't go by it in turn: ") + steps.join(", ");
+    }
+
+    const QVector<SceneObject> &m_objects;
+    QVector<RigNode> m_nodes;
+    std::shared_ptr<RigReads> m_reads;
+    QVector<int> m_has, m_together; // The parts of each row whose formulas read something.
+    QVector<Need> m_needs;
+    QVector<Edge> m_edges;
+    QVector<QPair<int, int>> m_alongs;
+};
+} // namespace
+
+QString readCircle(const QVector<SceneObject> &objects) {
+    if (std::none_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.rig.reads(); }))
+        return {};
+    const QVector<RigNode> nodes = rigNodes(objects);
+    const RigReads &reads = *nodes.first().reads;
+    if (!reads.circle.isEmpty())
+        return reads.circle;
+    // Numbers can go round among themselves, with nothing's place in it.
+    using Named = QPair<int, QString>;
+    const auto goesBy = [&](const Named &one) {
+        QVector<Named> all;
+        const RigNumber &number = *nodes[one.first].rig->numbers.constFind(one.second);
+        const auto add = [&](const QString &name, int row, bool aboveOnly) {
+            if (const int at = ownerOf(nodes, name, row, aboveOnly); at >= 0)
+                all << Named(at, name);
+        };
+        if (number.read && number.read->what == RigRead::OfNumber) {
+            if (const int row = reads.rows.value(number.read->object, -1); row >= 0)
+                add(number.read->number, row, false);
+        } else {
+            for (const QString &name : number.formula.names())
+                if (name != "frame" && name != "value" && name != "along")
+                    add(name, one.first, name == one.second);
+        }
+        return all;
+    };
+    QHash<Named, bool> met; // Whether all it goes by has been looked at.
+    for (int row = 0; row < objects.size(); ++row)
+        for (auto it = objects[row].rig.numbers.cbegin(); it != objects[row].rig.numbers.cend(); ++it) {
+            if (!it->read || it->read->what != RigRead::OfNumber || met.contains({row, it.key()}))
+                continue;
+            QVector<QPair<Named, QVector<Named>>> under{{Named(row, it.key()), goesBy({row, it.key()})}};
+            met.insert({row, it.key()}, false);
+            while (!under.isEmpty()) {
+                if (under.last().second.isEmpty()) {
+                    met.insert(under.takeLast().first, true);
+                    continue;
+                }
+                const Named next = under.last().second.takeLast();
+                const auto found = met.constFind(next);
+                if (found == met.cend()) {
+                    met.insert(next, false);
+                    under << QPair<Named, QVector<Named>>(next, goesBy(next));
+                } else if (!*found) {
+                    QStringList steps;
+                    bool reading = false;
+                    qsizetype from = 0;
+                    while (under[from].first != next)
+                        ++from;
+                    for (qsizetype i = from; i < under.size(); ++i) {
+                        const Named one = under[i].first, other = i + 1 < under.size() ? under[i + 1].first : next;
+                        reading |= bool(nodes[one.first].rig->numbers.constFind(one.second)->read);
+                        if (steps.size() < 6)
+                            steps << QString("%1's %2 goes by %3's %4").arg(objects[one.first].name, one.second, objects[other.first].name, other.second);
+                    }
+                    if (reading)
+                        return QString("a number can't go by one that goes by it in turn: ") + steps.join(", ");
+                }
+            }
+        }
+    return {};
+}
+
+QStringList keptReads(const QVector<SceneObject> &before, const QVector<SceneObject> &after) {
+    if (std::none_of(before.cbegin(), before.cend(), [](const SceneObject &object) { return object.rig.reads(); }))
+        return {};
+    QHash<QString, int> had, has;
+    for (int row = 0; row < before.size(); ++row)
+        had.insert(before[row].key, row);
+    for (int row = 0; row < after.size(); ++row)
+        has.insert(after[row].key, row);
+    QStringList said;
+    QVector<bool> moved;
+    for (const SceneObject &object : before) {
+        const int now = has.value(object.key, -1);
+        for (auto it = object.rig.numbers.cbegin(); now >= 0 && it != object.rig.numbers.cend(); ++it) {
+            if (!it->read)
+                continue;
+            const auto kept = after[now].rig.numbers.constFind(it.key());
+            if (kept == after[now].rig.numbers.cend() || !kept->isPlain())
+                continue;
+            QStringList gone;
+            bool moves = false;
+            for (const QString &key : {it->read->object, it->read->other}) {
+                const int row = had.value(key, -1);
+                if (key.isEmpty() || row < 0 || has.contains(key))
+                    continue;
+                if (moved.isEmpty())
+                    moved = animatedRows(before);
+                gone << before[row].name;
+                moves |= moved[row] || !before[row].rig.drives.isEmpty();
+            }
+            if (!gone.isEmpty())
+                said << QString("%1's number %2 was read off %3, which %4 gone: it stays at %5%6")
+                            .arg(after[now].name, it.key(), gone.join(" and "), gone.size() > 1 ? "are" : "is", QString::number(kept->value, 'g', 6),
+                                 moves ? QString(" and stands still from now on, though %1 moved").arg(gone.join(" or ")) : QString());
+        }
+    }
+    return said;
+}
+
+QVector<bool> readingRows(const QVector<SceneObject> &objects) {
+    QVector<bool> rows(objects.size(), false);
+    if (std::none_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.rig.reads(); }))
+        return rows;
+    const QVector<int> parents = parentRows(objects);
+    for (int row = 0; row < objects.size(); ++row)
+        for (int up = row, steps = 0; up >= 0 && !rows[row] && steps <= objects.size(); ++steps, up = parents[up])
+            rows[row] = objects[up].rig.reads();
+    return rows;
+}
+
 QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
     const QVector<int> parents = parentRows(objects);
     QHash<QString, int> rows;
@@ -578,6 +1224,11 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
         node.measured = path;
     }
     findLimbs(objects, rows, &nodes);
+    if (std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.rig.reads(); })) {
+        const std::shared_ptr<const RigReads> reads = ReadOrder(objects, nodes).made();
+        for (RigNode &node : nodes)
+            node.reads = reads;
+    }
     return nodes;
 }
 
@@ -609,13 +1260,26 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
     if (!hasRigs(before))
         return {};
     QVector<RigNode> nodes = rigNodes(before);
-    const QVector<int> order = rigOrder(&nodes);
-    QVector<double> alongs(before.size(), 0);
-    const RigScope scope(nodes, alongs, 1);
-    QVector<Pose> rest(before.size());
-    QVector<bool> moved(before.size(), false);
-    QVector<int> changed;
-    for (int row : order) {
+    const QVector<RigStep> steps = rigSteps(&nodes);
+    const bool reading = bool(nodes.first().reads);
+    RigSeen seen;
+    seen.alongs.fill(0, before.size());
+    QVector<Pose> &rest = seen.poses;
+    rest.resize(before.size());
+    if (reading) {
+        // At rest what is shown is what it is at rest, and its own.
+        for (int row = 0; row < before.size(); ++row)
+            rest[row] = restPose(before[row]);
+        seen.rests = seen.own = rest;
+        seen.turns.resize(before.size());
+    }
+    QVector<double> &alongs = seen.alongs;
+    RigScope scope(nodes, alongs, 1);
+    if (reading)
+        scope.setSeen(&seen);
+    QVector<bool> moved(before.size(), false), differs(before.size(), false);
+    for (const RigStep &step : steps) {
+        const int row = step.row;
         const SceneObject &object = before[row];
         const RigNode &node = nodes[row];
         const Pose stored = restPose(object);
@@ -630,29 +1294,53 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
             pose.position = taken.position;
             pose.rotation = taken.rotation;
         }
-        if (object.rig.follow.isSet())
+        if (object.rig.follow.isSet() && (step.parts & PlacePart))
             alongs[row] = rigAlong(nodes, scope, row, object.rig.along, alongs);
+        std::optional<QVector3D> turn;
         if (object.rig.acts())
             applyRig(nodes, scope, row, node.parent >= 0 ? &rest[node.parent] : nullptr, node.path >= 0 ? &rest[node.path] : nullptr,
-                     alongs[row], &pose);
-        if (node.aimed >= 0 && aimSettles(object))
+                     alongs[row], &pose, step.later, &turn);
+        if (node.aimed >= 0 && aimSettles(object) && (step.parts & TurnPart)) {
+            if (!(step.parts & PlacePart))
+                pose.position = rest[row].position;
             applyAim(nodes, scope, row, rest[node.aimed], &pose);
-        bool differs = false;
+        }
+        if (step.parts != WholeRig) {
+            Pose whole = rest[row];
+            putParts(&whole, pose, step.parts);
+            pose = whole;
+        }
         if (samePose(pose, stored)) {
             pose = stored;
+            moved[row] = differs[row] = false;
         } else {
             moved[row] = !near(pose.position, stored.position) || !near(pose.rotation, stored.rotation);
-            setPose(&(*objects)[row], pose);
-            differs = true;
+            differs[row] = true;
         }
         rest[row] = pose;
+        if (reading) {
+            seen.rests[row] = seen.own[row] = pose;
+            if (step.parts & TurnPart)
+                seen.turns[row] = turn;
+        }
+    }
+    // What is made of the numbers comes when every place is known, as they may be
+    // read off any of them.
+    QVector<int> changed;
+    for (const RigStep &step : steps) {
+        if (!(step.parts & PlacePart))
+            continue;
+        const int row = step.row;
+        const SceneObject &object = before[row];
+        if (differs[row])
+            setPose(&(*objects)[row], rest[row]);
         if (hasFormulas(object) && setInputs(&(*objects)[row], scope, row))
-            differs = true;
+            differs[row] = true;
         for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it) {
             double value = 0;
-            if (!it->text.isEmpty() && scope.number(it.key(), row, &value) && value != it->value) {
+            if (!it->isPlain() && scope.number(it.key(), row, &value) && value != it->value) {
                 (*objects)[row].rig.numbers[it.key()].value = value;
-                differs = true;
+                differs[row] = true;
             }
         }
         RigScope still = scope;
@@ -661,27 +1349,30 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
             const double value = it->text.isEmpty() ? it->value : (it->bone.isEmpty() ? scope : still).value(it->formula, row, it->value);
             if (std::isfinite(value) && value != it->value) {
                 (*objects)[row].rig.shapes[it.key()].value = value;
-                differs = true;
+                differs[row] = true;
             }
         }
         if (object.rig.follow.isSet() && std::abs(alongs[row] - object.rig.along) > 1e-9) {
             (*objects)[row].rig.along = alongs[row];
-            differs = true;
+            differs[row] = true;
         }
-        if (differs)
+        if (differs[row])
             changed << row;
     }
     return changed;
 }
 
-void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame) {
+void settleInputs(QVector<SceneObject> *shown, const RigSeen &seen, double frame) {
     const QVector<SceneObject> objects = *shown;
     if (!hasRigs(objects))
         return;
     QVector<RigNode> nodes = rigNodes(objects);
     for (int row = 0; row < objects.size(); ++row)
         nodes[row].tracks = &objects[row].tracks;
-    const RigScope scope(nodes, alongs, frame);
+    const QVector<double> &alongs = seen.alongs;
+    RigScope scope(nodes, alongs, frame);
+    if (!seen.own.isEmpty())
+        scope.setSeen(&seen);
     for (int row = 0; row < objects.size(); ++row) {
         const Rig &rig = objects[row].rig;
         if (rig.follow.isSet() && alongs.value(row, rig.along) != rig.along)
@@ -689,7 +1380,7 @@ void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, do
         if (hasFormulas(objects[row]))
             setInputs(&(*shown)[row], scope, row);
         for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
-            if (double value = 0; (!it->text.isEmpty() || trackFor(objects[row].tracks, {Channel::Number, it.key()}))
+            if (double value = 0; (!it->isPlain() || trackFor(objects[row].tracks, {Channel::Number, it.key()}))
                 && scope.number(it.key(), row, &value) && value != it->value)
                 (*shown)[row].rig.numbers[it.key()].value = value;
     }
@@ -718,7 +1409,7 @@ std::array<double, 4> bendOf(const QVector<SceneObject> &rest, const QVector<Sce
 }
 } // namespace
 
-void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown, const QVector<double> &alongs, double frame) {
+void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown, const RigSeen &seen, double frame) {
     const auto shapes = [](const SceneObject &object) { return !object.mesh.shapes.isEmpty() && (!object.rig.shapes.isEmpty() || !object.tracks.isEmpty()); };
     if (rest.size() != shown->size() || std::none_of(rest.cbegin(), rest.cend(), shapes))
         return;
@@ -742,7 +1433,9 @@ void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown,
                     nodes[each].tracks = &objects[each].tracks;
                 parents = parentRows(objects);
             }
-            RigScope scope(nodes, alongs, frame);
+            RigScope scope(nodes, seen.alongs, frame);
+            if (!seen.own.isEmpty())
+                scope.setSeen(&seen);
             if (!shape.bone.isEmpty()) {
                 if (rows.isEmpty())
                     for (int each = 0; each < objects.size(); ++each)
@@ -775,7 +1468,16 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
     alongs.reserve(objects.size());
     for (const SceneObject &one : objects)
         alongs << one.rig.along;
-    const RigScope scope(nodes, alongs, 1);
+    RigScope scope(nodes, alongs, 1);
+    RigSeen seen;
+    const RigReads *reads = nodes.first().reads.get();
+    if (reads) {
+        for (const SceneObject &one : objects)
+            seen.poses << restPose(one);
+        seen.rests = seen.own = seen.poses;
+        seen.turns.resize(objects.size());
+        scope.setSeen(&seen);
+    }
     for (const int row : rows) {
         const SceneObject &object = objects[row];
         if (!hasRig(object))
@@ -821,9 +1523,16 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
             if (!scope.number(it.key(), row, &value, &why))
                 troubles << QString("%1: %2").arg(it.key(), why);
         }
-        for (const RigDrive &drive : object.rig.drives)
-            check(rigTargetName(drive.target), drive.formula);
-        if (!object.rig.aim.share.text.isEmpty())
+        for (int i = 0; i < object.rig.drives.size(); ++i) {
+            const RigDrive &drive = object.rig.drives[i];
+            if (reads && reads->led.contains({row, i}))
+                troubles << rigTargetName(drive.target) + ": what it reads goes by it in turn, so it does nothing";
+            else
+                check(rigTargetName(drive.target), drive.formula);
+        }
+        if (reads && reads->led.contains({row, -1}))
+            troubles << "the share of its aim: what it reads goes by it in turn, so it does nothing";
+        else if (!object.rig.aim.share.text.isEmpty())
             check("the share of its aim", object.rig.aim.share.formula);
         for (auto it = object.rig.shapes.cbegin(); it != object.rig.shapes.cend(); ++it) {
             if (it->text.isEmpty())

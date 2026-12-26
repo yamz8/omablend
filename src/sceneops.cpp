@@ -25,6 +25,7 @@
 #include "environment.h"
 #include "lightlevel.h"
 #include "picking.h"
+#include "rig.h"
 #include "sceneindex.h"
 #include "sceneopsparts.h"
 #include "shapeops.h"
@@ -779,7 +780,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const SceneObject object = run.object(copy);
-        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet() || object.rig.aim.isSet())
+        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet() || object.rig.aim.isSet() || object.rig.reads())
             for (const QHash<QString, QString> &made : std::as_const(copies)) {
                 if (std::find(made.cbegin(), made.cend(), object.key) == made.cend())
                     continue;
@@ -1208,6 +1209,16 @@ namespace {
 bool changesPart(const QJsonObject &op) { return op.value("op").toString() == "blend" && op.contains("object") && op.contains("part"); }
 } // namespace
 
+namespace {
+// Whether an operation may have what formulas read go by them in turn, or take away
+// what they read.
+bool changesReading(const QJsonObject &op) {
+    static const QSet<QString> all{"number", "drive", "aim", "reach", "follow", "parent", "unparent", "duplicate", "remove", "boolean", "skeleton"};
+    return all.contains(op.value("op").toString()) || op.contains("parent") || op.value("modifiers").isArray();
+}
+bool removesObjects(const QJsonObject &op) { return op.value("op").toString() == "remove" || op.value("op").toString() == "boolean"; }
+} // namespace
+
 bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt) {
     *failedAt = -1;
     // The whole batch's shape first, so a typo in the last operation is
@@ -1237,6 +1248,10 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
     const auto done = qScopeGuard([&] { backend.endBatch(); });
     QVector<Outcome> outcomes;
     QHash<int, QString> lastName;
+    std::optional<QString> round; // Who already read whom in a circle, once asked.
+    const auto anyReads = [&run] {
+        return std::any_of(run.stored().cbegin(), run.stored().cend(), [](const SceneObject &object) { return object.rig.reads(); });
+    };
     for (qsizetype i = 0; i < checked.size(); ++i) {
         Outcome outcome;
         QString why;
@@ -1265,15 +1280,34 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
         std::optional<RoughBlends> later;
         if (i + 1 < checked.size() && changesPart(checked[i]) && changesPart(checked[i + 1]) && checked[i].value("object") == checked[i + 1].value("object"))
             later.emplace(0);
+        const bool rereads = changesReading(checked[i]), read = rereads && anyReads();
+        if (read && !round)
+            round = readCircle(run.stored());
+        const QVector<SceneObject> had = read && removesObjects(checked[i]) ? run.stored() : QVector<SceneObject>();
+        // Whichever operation closes it, a circle is refused as it is made. One that a
+        // file came with can be worked on until it is gone.
+        const auto noCircle = [&] {
+            if (!rereads || !anyReads())
+                return true;
+            const QString now = readCircle(run.stored());
+            if (!now.isEmpty() && now != round.value_or(QString())) {
+                why = now;
+                return false;
+            }
+            round = now;
+            return true;
+        };
         const bool applied = applyOne(run, checked[i], &outcome, &why);
         later.reset();
-        if (!applied || !keptShapes()) {
+        if (!applied || !keptShapes() || !noCircle()) {
             *failedAt = int(i);
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;
         }
         if (const int others = alsoChanged(run, checked[i], outcome.ids); others > 0)
             outcome.extra.insert("alsoChanged", others);
+        if (const QStringList kept = keptReads(had, run.stored()); !kept.isEmpty())
+            outcome.extra.insert("keptNumbers", QJsonArray::fromStringList(kept));
         for (int id : std::as_const(outcome.ids))
             if (run.rowOf(id) >= 0)
                 lastName.insert(id, run.object(id).name);

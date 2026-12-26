@@ -186,7 +186,11 @@ void Backend::addRigTo(QVariantMap *map, int row) const {
     const SceneObject &object = objects()[row];
     QVariantList numbers;
     for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it)
-        numbers << QVariantMap{{"name", it.key()}, {"value", it->value}, {"formula", it->text}};
+        numbers << QVariantMap{{"name", it.key()}, {"value", it->value},
+                               {"formula", it->read ? it->read->text([this](const QString &key) {
+                                   const int of = rowOf(withKey(key));
+                                   return of < 0 ? QStringLiteral("?") : m_objects[of].name;
+                               }) : it->text}};
     QVariantMap drives;
     for (const RigDrive &drive : object.rig.drives)
         drives.insert(rigTargetName(drive.target), drive.text);

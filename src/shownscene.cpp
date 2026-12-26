@@ -67,6 +67,7 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
             nodes[row].limb = rigs[row].limb;
             nodes[row].after = rigs[row].after;
             nodes[row].aimed = rigs[row].aimed;
+            nodes[row].reads = rigs[row].reads;
         }
     }
     return nodes;
@@ -79,6 +80,30 @@ QVector<bool> animatedRows(const QVector<SceneObject> &objects) {
     // Parents first, and a path and what goes ahead before what follows: each
     // moves by itself or with one of those.
     QVector<RigNode> nodes = rigNodes(objects);
+    if (nodes.first().reads) {
+        // What is read may be anywhere, so each that moves tells those that go by it.
+        const QVector<QVector<int>> &leans = nodes.first().reads->leans;
+        QVector<QVector<int>> tells(nodes.size());
+        QVector<int> moving;
+        for (int row = 0; row < nodes.size(); ++row) {
+            const RigNode &node = nodes[row];
+            for (int other : QVector<int>{node.parent, node.path, node.behind, node.target, node.pole, node.aimed} + leans[row])
+                if (other >= 0)
+                    tells[other] << row;
+            if (node.target >= 0)
+                tells[row] += node.limb;
+            if (changesWithFrame(objects[row]))
+                moving << row;
+        }
+        while (!moving.isEmpty()) {
+            const int row = moving.takeLast();
+            if (rows[row])
+                continue;
+            rows[row] = true;
+            moving += tells[row];
+        }
+        return rows;
+    }
     for (const int row : rigOrder(&nodes)) {
         const RigNode &node = nodes[row];
         const auto moves = [&](int other) { return other >= 0 && rows[other]; };
@@ -150,8 +175,8 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
     QVector<SceneObject> shown = objects;
     if (isAnimated(objects)) {
         const QVector<bool> animated = animatedRows(objects);
-        QVector<double> alongs;
-        QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &alongs);
+        RigSeen seen;
+        QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &seen);
         if (held.poses)
             held.poses(&poses);
         for (qsizetype row = 0; row < shown.size(); ++row)
@@ -161,8 +186,8 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
                     shown[row].hairScale = objects[row].scale;
                 setPose(&shown[row], poses[row]);
             }
-        settleInputs(&shown, alongs, frame);
-        settleShapes(objects, &shown, alongs, frame);
+        settleInputs(&shown, seen, frame);
+        settleShapes(objects, &shown, seen, frame);
         if (const int camera = cameraAt(objects, held.poses ? held.frame : frame); camera >= 0)
             for (qsizetype row = 0; row < shown.size(); ++row)
                 if (std::as_const(shown)[row].activeCamera != (row == camera))

@@ -50,6 +50,7 @@ enum class Type {
     ModifierType,
     Recipe,       // A recipe: the name of one, or the whole of it.
     Inputs,       // {"name": number or object}, a recipe's own.
+    Reads,        // {"name": {"distance": [a, b]}}, numbers read off other objects (see rig.h).
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
     LightShape,      // "rectangle" or "disc" (see lightpanel.h).

@@ -2,6 +2,8 @@
 
 #include <QJsonObject>
 #include <cmath>
+#include <limits>
+#include <memory>
 #include <tuple>
 
 #include "backend.h"
@@ -86,6 +88,8 @@ QString keyRefused(const SceneObject &object, const Keyed &keyed) {
             return QString("%1 has no number \"%2\" of its own%3: give it one with the number operation, or key the object that has it")
                 .arg(nameOf(object), keyed.number,
                      object.rig.numbers.isEmpty() ? QString() : ", only " + object.rig.numbers.keys().join(", "));
+        if (found->read)
+            return QString("%1's %2 is read off another object, and has either that or keys: key what it reads, or give it a plain number first").arg(nameOf(object), keyed.number);
         return found->text.isEmpty() ? QString()
                                      : QString("%1's %2 is a formula (%3), and has either that or keys: key a number it is made of, or put frame in it")
                                            .arg(nameOf(object), keyed.number, found->text);
@@ -151,8 +155,56 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
     Backend &backend = run.backend;
     const bool drives = op.value("op").toString() == "drive";
     const QJsonObject given = op.value(drives ? "drives" : "numbers").toObject();
-    QHash<QString, RigNumber> read;
+    const QJsonObject reads = op.value("reads").toObject();
+    QHash<QString, RigNumber> read, offs;
     QHash<QString, RigTarget> targets;
+    for (auto it = reads.begin(); it != reads.end(); ++it) {
+        const QString field = "reads." + it.key();
+        if (!isRigNumberName(it.key())) {
+            *error = QString("%1: \"%2\" can't name a number: a name is letters, digits and _, and none of the words formulas have").arg(field, it.key());
+            return false;
+        }
+        if (!drives && given.contains(it.key())) {
+            *error = QString("%1: numbers has a \"%2\" too: a number is read or given, not both").arg(field, it.key());
+            return false;
+        }
+        if (it.value().isNull())
+            continue;
+        const QJsonObject said = it.value().toObject();
+        RigRead one;
+        if (const QString why = one.take(said); !why.isEmpty()) {
+            *error = field + ": " + why;
+            return false;
+        }
+        const bool apart = one.what == RigRead::Distance;
+        const int of = run.resolve(apart ? said["distance"][0] : said.value("object"), field + (apart ? ".distance" : ".object"), error);
+        if (of < 0)
+            return false;
+        one.object = run.object(of).key;
+        if (apart || one.space == RigRead::Object) {
+            const int other = run.resolve(apart ? said["distance"][1] : said.value("from"), field + (apart ? ".distance" : ".from"), error);
+            if (other < 0)
+                return false;
+            if (other == of) {
+                *error = QString("%1: %2 is measured from itself, which is always 0: name two").arg(field, nameOf(run.object(of)));
+                return false;
+            }
+            one.other = run.object(other).key;
+        }
+        const SceneObject &object = run.object(of);
+        const Channel channel = one.target.channel;
+        if (one.what == RigRead::OfChannel) {
+            if (channel == Channel::Along ? !object.rig.follow.isSet() : !channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasScale())) {
+                *error = channel == Channel::Along ? QString("%1: %2 follows no path, so it has come along none").arg(field, nameOf(object))
+                                                   : QString("%1: %2 is %3, which has no %4").arg(field, nameOf(object), kindOf(object), channelName(channel));
+                return false;
+            }
+        }
+        RigNumber number;
+        number.value = std::numeric_limits<double>::quiet_NaN();
+        number.read = std::make_shared<const RigRead>(one);
+        offs.insert(it.key(), number);
+    }
     for (auto it = given.begin(); it != given.end(); ++it) {
         if (drives) {
             RigTarget target;
@@ -218,9 +270,26 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 return false;
             }
     }
+    for (int id : ids)
+        for (auto it = reads.begin(); it != reads.end(); ++it) {
+            const SceneObject &object = run.object(id);
+            if (const auto had = object.rig.numbers.constFind(it.key()); it.value().isNull() && (had == object.rig.numbers.cend() || !had->read)) {
+                *error = QString("reads: %1 reads no \"%2\"").arg(nameOf(object), it.key());
+                return false;
+            }
+            if (trackFor(object.tracks, {Channel::Number, it.key()})) {
+                *error = QString("reads: %1's %2 has keys, which say what it is: remove them with unkey first, or take another name").arg(nameOf(object), it.key());
+                return false;
+            }
+        }
     // All as one change, as everything is put in its place after each.
     const QVector<SceneObject> stored = run.stored();
     backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [&](SceneObject &one) {
+        for (auto it = reads.begin(); it != reads.end(); ++it)
+            if (it.value().isNull())
+                one.rig.numbers.remove(it.key());
+            else
+                one.rig.numbers.insert(it.key(), offs.value(it.key()));
         for (auto it = given.begin(); it != given.end(); ++it) {
             if (!drives) {
                 if (it.value().isNull())
@@ -253,12 +322,27 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 *error = QString("%1: %2").arg(it.key(), why);
                 return false;
             }
+    for (auto it = offs.cbegin(); it != offs.cend(); ++it) {
+        if (it->read->what != RigRead::OfNumber)
+            continue;
+        const int of = run.rowOf(backend.withKey(it->read->object));
+        QStringList known;
+        for (int up = of, steps = 0; up >= 0 && steps <= nodes.size(); ++steps, up = nodes[up].parent)
+            known << nodes[up].rig->numbers.keys();
+        if (!known.contains(it->read->number)) {
+            known.removeDuplicates();
+            *error = QString("reads.%1: %2 has no number \"%3\", nor has anything above it; %4").arg(it.key(), nameOf(run.stored()[of]), it->read->number,
+                         known.isEmpty() ? QString("it knows none: give it one with the number operation") : "it knows " + known.join(", "))
+                + didYouMean(it->read->number, known);
+            return false;
+        }
+    }
     outcome->ids = ids;
     // What the numbers now come to, so that needn't be asked for.
     QJsonObject come;
     for (int id : ids)
         for (auto it = run.object(id).rig.numbers.cbegin(); it != run.object(id).rig.numbers.cend(); ++it)
-            if (!it->text.isEmpty() && read.contains(it.key()))
+            if (!it->isPlain() && ((!drives && read.contains(it.key())) || offs.contains(it.key())))
                 come.insert(it.key(), it->value);
     if (ids.size() == 1 && !come.isEmpty())
         outcome->extra.insert("numbers", come);

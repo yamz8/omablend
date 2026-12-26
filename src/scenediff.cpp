@@ -328,17 +328,18 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.fields.insert("keys", QJsonObject{{"from", keyCount(a)}, {"to", keyCount(b)}, {"channels", animationChanges(a.tracks, b.tracks)}});
     }
     // Number by number and formula by formula, by the names they are given by.
-    const auto said = [](const Rig &rig) {
+    const auto said = [](const Rig &rig, const Names &names) {
         QMap<QString, QJsonValue> all;
         for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
-            all.insert("numbers." + it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
+            all.insert("numbers." + it.key(), it->read ? QJsonValue(it->read->json([&](const QString &key) { return QJsonValue(names.byKey.value(key, '#' + key)); }))
+                                                  : it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
         for (auto it = rig.shapes.cbegin(); it != rig.shapes.cend(); ++it)
             all.insert("shapes." + it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
         for (const RigDrive &drive : rig.drives)
             all.insert("drives." + rigTargetName(drive.target), drive.text);
         return all;
     };
-    const QMap<QString, QJsonValue> rigA = said(a.rig), rigB = said(b.rig);
+    const QMap<QString, QJsonValue> rigA = said(a.rig, namesA), rigB = said(b.rig, namesB);
     QStringList names = rigA.keys() + rigB.keys();
     names.removeDuplicates();
     for (const QString &name : std::as_const(names))

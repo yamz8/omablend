@@ -2,12 +2,14 @@
 
 #include <QJsonObject>
 #include <cmath>
+#include <limits>
 
 #include "rig.h"
 
 // Numbers, formulas and paths in the file (see rig.h):
 //
-//   "numbers": {"width": 2.1, "seat": "width / 3"},
+//   "numbers": {"width": 2.1, "seat": "width / 3", "near": {"distance": ["<id>", "<id>"]},
+//               "turn": {"object": "<id>", "channel": "rotation.x", "space": "world"}, "load": {"object": "<id>", "number": "width"}},
 //   "shapes": {"smile": 0.5, "elbow": {"weight": "min(bend / 90, 1)", "bone": "<id>"}},
 //   "drives": {"position.x": "seat / 2", "along": "frame * 0.1"},
 //   "within": [0, 90, 0],
@@ -26,7 +28,10 @@ namespace scenefile {
 void rigToJson(const Rig &rig, QJsonObject *entry) {
     QJsonObject numbers, drives;
     for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
-        numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
+        if (it->read)
+            numbers.insert(it.key(), it->read->json([](const QString &key) { return QJsonValue(key); }));
+        else
+            numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
     for (const RigDrive &drive : rig.drives)
         drives.insert(rigTargetName(drive.target), drive.text);
     if (!numbers.isEmpty())
@@ -97,6 +102,21 @@ bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field) {
         return bad("drives");
     for (auto it = numbers.begin(); it != numbers.end(); ++it) {
         RigNumber number;
+        if (it.value().isObject()) {
+            const QJsonObject said = it.value().toObject();
+            RigRead read;
+            if (!isRigNumberName(it.key()) || !read.take(said).isEmpty())
+                return bad("numbers." + it.key());
+            const bool apart = read.what == RigRead::Distance;
+            read.object = (apart ? said["distance"][0] : said.value("object")).toString();
+            read.other = (apart ? said["distance"][1] : said.value("from")).toString();
+            if (read.object.isEmpty() || (read.other.isEmpty() && (apart || read.space == RigRead::Object)))
+                return bad("numbers." + it.key());
+            number.value = std::numeric_limits<double>::quiet_NaN();
+            number.read = std::make_shared<const RigRead>(read);
+            rig->numbers.insert(it.key(), number);
+            continue;
+        }
         number.value = it.value().toDouble();
         number.text = it.value().toString();
         if (!isRigNumberName(it.key()) || (!it.value().isDouble() && !it.value().isString())

@@ -35,7 +35,8 @@ QStringList emptyAtRest(const QVector<SceneObject> &objects) {
 
 QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
     QStringList cut;
-    const QVector<bool> animated = animatedRows(objects);
+    const QVector<bool> animated = animatedRows(objects), reading = readingRows(objects);
+    const bool any = animated.contains(true);
     QHash<QString, int> rows;
     for (int row = 0; row < objects.size(); ++row)
         rows.insert(objects[row].key, row);
@@ -45,7 +46,7 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
         // Nor does a recipe whose numbers go by the frame or by a path.
         const bool remade = std::any_of(objects[row].modifiers.cbegin(), objects[row].modifiers.cend(), [&](const Modifier &one) {
             return std::any_of(one.formulas.cbegin(), one.formulas.cend(), [&](const RigNumber &number) {
-                return number.formula.uses("frame") || (animated[row] && !number.formula.isConstant());
+                return number.formula.uses("frame") || ((animated[row] || (any && reading[row])) && !number.formula.isConstant());
             });
         });
         if (remade) {
