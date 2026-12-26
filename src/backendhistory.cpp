@@ -37,8 +37,9 @@ void visitOwn(const SceneObject &object, const Visit &visit) {
     visitMesh(object.mesh, visit);
     for (const ModifierPiece &piece : object.pieces)
         visitMesh(piece.mesh, visit);
-    for (const Track &track : object.tracks)
-        visitArray(track.keys, visit);
+    for (const QVector<Track> *tracks : {&object.tracks, &object.ground.flat, &object.ground.made})
+        for (const Track &track : *tracks)
+            visitArray(track.keys, visit);
 }
 
 // And those of what its modifiers made, which could be made again.
@@ -65,7 +66,7 @@ bool holdsTheSame(const SceneObject &a, const SceneObject &b) {
     return a.mesh.vertices.constData() == b.mesh.vertices.constData() && a.mesh.faces.isSameAs(b.mesh.faces)
         && a.mesh.attributes.constData() == b.mesh.attributes.constData() && a.mesh.shapes.constData() == b.mesh.shapes.constData()
         && a.pieces.constData() == b.pieces.constData()
-        && a.tracks.constData() == b.tracks.constData() && a.evaluated == b.evaluated && (!b.evaluated || b.evaluated->holdsFor(b));
+        && a.tracks.constData() == b.tracks.constData() && a.ground.made.constData() == b.ground.made.constData() && a.evaluated == b.evaluated && (!b.evaluated || b.evaluated->holdsFor(b));
 }
 } // namespace
 
