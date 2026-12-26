@@ -66,7 +66,8 @@ is one text file written whole.
   and several materials per object, and tracing in the viewport are here; next, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
-- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
+- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, parts that flow
+  into one another, sculpting and
   remeshing, with brushes in the window, bevels and walls as modifiers (here), knife, bridge, brushes that
   make faces as they go.
 - **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, shape keys, rigid

@@ -15,6 +15,7 @@
 #include "curveops.h"
 #include "modelling.h"
 #include "textops.h"
+#include "blendops.h"
 #include "agentcommands.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -627,11 +628,11 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     int id = -1;
     if (makesShape(made)) {
         QString note;
-        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : made == "text" ? textFrom(op, error) : shapeFrom(op, error, &note);
+        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : made == "text" ? textFrom(op, error) : made == "blend" ? blendFrom(op, error, &note) : shapeFrom(op, error, &note);
         if (!mesh)
             return false;
         if (!note.isEmpty())
-            outcome->extra.insert("closed", note);
+            outcome->extra.insert(made == "blend" ? "chosen" : "closed", note);
         id = backend.addMesh(*mesh);
         // Named after what made it until it is given a name.
         backend.rename(id, made.left(1).toUpper() + made.mid(1));
@@ -654,7 +655,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     for (const char *field : {"op", "kind", "mesh", "modifiers"})
         fields.remove(field);
     if (makesShape(made))
-        for (const char *field : {"profile", "segments", "degrees", "thickness", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps"})
+        for (const char *field : {"profile", "segments", "degrees", "thickness", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps", "parts", "soft", "detail"})
             fields.remove(field);
     if (made == "text")
         for (const QString &field : textFields())
@@ -772,8 +773,8 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     return true;
 }
 
-// Tells which of the objects were curves or text before an operation and are
-// plain meshes after it, as they can't be bent or reworded any more.
+// Tells which of the objects were curves, text or blends before an operation and
+// are plain meshes after it, as they can't be bent or reworded any more.
 class CurveWatch {
 public:
     CurveWatch(const Run &run, const QVector<int> &ids, Outcome *outcome) : m_run(run), m_outcome(outcome) {
@@ -782,6 +783,8 @@ public:
                 m_curves << id;
             else if (run.object(id).mesh.text)
                 m_texts << id;
+            else if (run.object(id).mesh.blend)
+                m_blends << id;
     }
     ~CurveWatch() {
         QJsonArray plain;
@@ -796,6 +799,12 @@ public:
                 plain << m_run.object(id).name;
         if (!plain.isEmpty())
             m_outcome->extra.insert("noLongerText", plain);
+        plain = {};
+        for (int id : std::as_const(m_blends))
+            if (m_run.rowOf(id) >= 0 && !m_run.object(id).mesh.blend)
+                plain << m_run.object(id).name;
+        if (!plain.isEmpty())
+            m_outcome->extra.insert("noLongerBlend", plain);
     }
     CurveWatch(const CurveWatch &) = delete;
     CurveWatch &operator=(const CurveWatch &) = delete;
@@ -803,13 +812,14 @@ public:
 private:
     const Run &m_run;
     Outcome *m_outcome;
-    QVector<int> m_curves, m_texts;
+    QVector<int> m_curves, m_texts, m_blends;
 };
 
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("op").toString();
-    if (name == "add" || makesShape(name))
+    // A blend that names an object changes that one.
+    if (name == "add" || (makesShape(name) && !(name == "blend" && (op.contains("object") || op.contains("objects")))))
         return applyAdd(run, op, outcome, error);
     if (name == "import") {
         const int parent = op.contains("parent") ? run.resolve(op.value("parent"), "parent", error) : -1;
@@ -870,7 +880,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const CurveWatch watch(run, ids, outcome);
     if (name == "sculpt" || name == "remesh" || name == "simplify")
         return applySculpting(run, ids, op, outcome, error);
-    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
+    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "blend" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -912,10 +922,10 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             for (int id : std::as_const(ids)) {
                 const SceneObject object = run.object(id);
                 if (std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty()
-                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : changeShape)(backend, object, op, error))
+                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : name == "blend" ? changeBlend : changeShape)(backend, object, op, error))
                     return false;
             }
-            if (name == "editText")
+            if (name == "editText" || name == "blend")
                 reportTroubles(run, ids, outcome);
             return true;
         }

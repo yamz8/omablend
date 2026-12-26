@@ -61,6 +61,9 @@ enum class Type {
     Bones,        // A list of bones to make: {"name", "head", "tail", "parent", "roll"}.
     Turns,        // How a pose turns bones: {"Thigh.L": [30, 0, 0], ...}.
     CurvePoints,  // A curve's points, as curve.h has them.
+    BlendParts,   // A blend's parts, as blend.h has them.
+    Radii,        // A number, or a list of them.
+    Sides,        // MirrorAxes, or "" for none.
     Outlines,     // A list of those, for holes.
     Sizes,        // [number, ...], none below 0.
     Faces,        // A side's name, or a list of face numbers.

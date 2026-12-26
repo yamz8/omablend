@@ -9,6 +9,7 @@
 
 #include "curveops.h"
 #include "textops.h"
+#include "blendops.h"
 #include "agentcommands.h"
 #include "attributejson.h"
 #include "attributes.h"
@@ -329,6 +330,21 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
+    }
+    case Type::BlendParts: {
+        Blend blend;
+        return blendFromJson(QJsonObject{{"parts", value}}, &blend, why);
+    }
+    case Type::Radii: {
+        const QJsonArray list = value.toArray();
+        return (isFinite(value) && value.toDouble() >= 0)
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isFinite(one) && one.toDouble() >= 0; }))
+            || fail("a number, or one for each point, none below 0");
+    }
+    case Type::Sides: {
+        const QString axes = value.toString();
+        return (value.isString() && std::all_of(axes.begin(), axes.end(), [](QChar axis) { return QString("xyz").contains(axis); }))
+            || fail("\"x\", \"y\", \"z\", several of them together like \"xz\", or \"\" for none");
     }
     case Type::Outlines: {
         const QJsonArray list = value.toArray();
@@ -825,6 +841,11 @@ bool checkShape(QJsonObject *op, QString *why) {
     if (name == "editText" && std::none_of(textFields().cbegin(), textFields().cend(), [&](const QString &field) { return op->contains(field); })) {
         *why = "editText changes nothing: give " + textFields().join(", ");
         return false;
+    }
+    if (name == "blend") {
+        *why = blendProblem(*op);
+        if (!why->isEmpty())
+            return false;
     }
     if (name == "editCurve") {
         const bool onePoint = op->contains("point") || op->contains("insertAfter");

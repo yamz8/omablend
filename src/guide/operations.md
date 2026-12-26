@@ -90,6 +90,9 @@ positions in scene units, Y up; angles in degrees):
   Omablend's own, with a warning; that is the default, the same everywhere.
 - `editText`: change any of `text`'s fields. What changes its
   faces or corners makes it a plain mesh, told in `noLongerText`.
+- `blend`: balls, limbs and boxes that flow into one another with a `soft`
+  radius, kept as named parts that the same operation changes, given the
+  `object`. `omablend guide blend` has it all. `boolean` leaves a hard seam.
 - `boolean`: cuts `with` [objects] out of `object`, or joins or intersects them
   (`how`). They are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the

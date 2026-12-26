@@ -288,6 +288,7 @@ class Backend : public QAbstractListModel {
     // Why the last formula typed in the window wasn't taken or doesn't work, or empty.
     Q_PROPERTY(QString formulaTrouble READ formulaTrouble NOTIFY formulaTroubleChanged)
     Q_PROPERTY(QVariantMap text READ text NOTIFY curveChanged)
+    Q_PROPERTY(QVariantMap blend READ blend NOTIFY curveChanged)
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
@@ -1221,6 +1222,16 @@ public:
     Q_INVOKABLE void previewText(int id, const QString &words);
     // Forgets the words, so that its mesh can be edited.
     Q_INVOKABLE bool textToMesh(int id);
+    // Gives the object the mesh blendMesh() made (see blend.h), as setCurve() does.
+    bool setBlend(int id, const PolyMesh &mesh);
+    // The active object's blend for the window: its soft and detail, and its
+    // parts, each with its name, soft, cut and hidden. Empty for anything else.
+    QVariantMap blend() const;
+    // The softness or the detail of all of it, or the softness of the part
+    // named, in one step; false for one it makes no mesh with.
+    Q_INVOKABLE bool setBlendValue(int id, const QString &part, const QString &field, double value);
+    // Forgets the parts, so that its mesh can be edited.
+    Q_INVOKABLE bool blendToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
     // The range and speed of their keys, if given, become the scene's when it
@@ -1287,7 +1298,7 @@ signals:
     void selectionChanged();
     void selectedChanged();
     void formulaTroubleChanged();
-    void curveChanged(); // Or the text.
+    void curveChanged(); // Or the text, or the blend.
     void undoChanged();
     void dirtyChanged();
     void fileChanged();
@@ -1420,7 +1431,7 @@ private:
     void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
     bool setEditedCurve(const Curve &curve, QSet<int> controls);
-    // Gives the object the mesh made from its curve or its text, in one step.
+    // Gives the object the mesh made from its curve, its text or its blend, in one step.
     bool setMadeMesh(int id, const PolyMesh &mesh);
     // Leaves it the mesh alone, in one step.
     bool forgetSource(int row);

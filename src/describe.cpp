@@ -541,6 +541,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("curve", curveReport(*object.mesh.curve));
         if (object.mesh.text)
             entry.insert("text", textToJson(*object.mesh.text));
+        if (object.mesh.blend)
+            entry.insert("blend", blendReport(*object.mesh.blend));
         if (object.hasMesh() && !object.mesh.attributes.isEmpty())
             entry.insert("attributes", attributesReport(object.mesh));
         if (shape.parts.size() > describeMaxParts)

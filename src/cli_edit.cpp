@@ -221,10 +221,14 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  \"" + name.toString() + "\" has a mesh of its own now, as others share its shape and not its material");
             if (one.contains("closed"))
                 print(stdout, "  " + one.value("closed").toString());
+            if (one.contains("chosen"))
+                print(stdout, "  " + one.value("chosen").toString());
             for (const QJsonValue &name : one.value("noLongerCurve").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer a curve");
             for (const QJsonValue &name : one.value("noLongerText").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
+            for (const QJsonValue &name : one.value("noLongerBlend").toArray())
+                print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, its parts no longer known");
             for (const QString &said : retimeText(one.value("retimed").toObject()))
                 print(stdout, "  " + said);
             for (const QJsonValue &sentence : one.value("said").toArray())

@@ -188,6 +188,8 @@ void SculptTool::sync() {
         notes << "curve";
     if (stored->mesh.text)
         notes << "text";
+    if (stored->mesh.blend)
+        notes << "blend";
     if (!stored->parts.isEmpty())
         notes << "parts";
     if (stored->material.texture.isSet() && !laidByItsOwn(stored->mesh, stored->material.texture.fit))
