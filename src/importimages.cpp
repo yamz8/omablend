@@ -9,8 +9,10 @@
 #include <QSaveFile>
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 #include "heldimages.h"
+#include "materialparts.h"
 #include "objimport.h"
 #include "sceneimage.h"
 
@@ -76,7 +78,7 @@ QSize sizeOf(const QByteArray &bytes, QString *why) {
 }
 
 uchar channelOf(QRgb pixel, int channel) {
-    return uchar(channel == 0 ? qRed(pixel) : channel == 1 ? qGreen(pixel) : qBlue(pixel));
+    return uchar(channel == 0 ? qRed(pixel) : channel == 1 ? qGreen(pixel) : channel == 2 ? qBlue(pixel) : qAlpha(pixel));
 }
 } // namespace
 
@@ -145,17 +147,10 @@ QImage ImageStore::pixels(const QByteArray &bytes, QString *why) {
     return importedPixels(bytes, why);
 }
 
-QString ImageStore::white() {
-    QImage image(4, 4, QImage::Format_RGB888);
-    image.fill(Qt::white);
-    QString ignored;
-    return add(QStringLiteral("white.png"), image, &ignored);
-}
-
 ChannelLook lookAtChannel(const QImage &pixels, int channel) {
     // A JPEG of one flat value still wavers a little.
     constexpr int waver = 6;
-    const QImage image = pixels.convertToFormat(QImage::Format_RGB32);
+    const QImage image = pixels.convertToFormat(channel == 3 ? QImage::Format_ARGB32 : QImage::Format_RGB32);
     std::array<qint64, 256> counts{};
     for (int y = 0; y < image.height(); ++y) {
         const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
@@ -178,7 +173,7 @@ ChannelLook lookAtChannel(const QImage &pixels, int channel) {
 }
 
 QImage greyOf(const QImage &pixels, int channel) {
-    const QImage image = pixels.convertToFormat(QImage::Format_RGB32);
+    const QImage image = pixels.convertToFormat(channel == 3 ? QImage::Format_ARGB32 : QImage::Format_RGB32);
     QImage grey(image.size(), QImage::Format_Grayscale8);
     for (int y = 0; y < image.height(); ++y) {
         const QRgb *from = reinterpret_cast<const QRgb *>(image.constScanLine(y));
@@ -187,6 +182,49 @@ QImage greyOf(const QImage &pixels, int channel) {
             to[x] = channelOf(from[x], channel);
     }
     return grey;
+}
+
+QString nameOfChannel(const QString &name, const QString &what) { return name.section('.', 0, 0) + '-' + what; }
+
+TextureAlpha alphaOf(const QImage &pixels, bool grey) {
+    switch (sceneimage::clearOf(pixels, grey)) {
+    case sceneimage::Clear::None: break;
+    case sceneimage::Clear::Cut: return TextureAlpha::Cut;
+    case sceneimage::Clear::Soft: return TextureAlpha::Soft;
+    }
+    return TextureAlpha::Unsaid;
+}
+
+QString glowImage(ImageStore *images, const QString &name, const QByteArray &bytes, std::array<double, 3> times, float *emission, QString *why) {
+    why->clear();
+    const double most = std::max({times[0], times[1], times[2]});
+    *emission = 0;
+    if (!(most > 0))
+        return {};
+    QString mark;
+    if (std::min({times[0], times[1], times[2]}) > 0.99 * most) {
+        mark = images->add(name, bytes, why);
+    } else {
+        QImage pixels = images->pixels(bytes, why);
+        if (pixels.isNull())
+            return {};
+        pixels = pixels.convertToFormat(QImage::Format_RGB32);
+        std::array<std::array<uchar, 256>, 3> table;
+        for (size_t c = 0; c < 3; ++c)
+            for (int i = 0; i < 256; ++i) {
+                const double shown = i / 255.0, light = (shown <= 0.04045 ? shown / 12.92 : std::pow((shown + 0.055) / 1.055, 2.4)) * times[c] / most;
+                table[c][size_t(i)] = uchar(std::lround(255 * (light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055)));
+            }
+        for (int y = 0; y < pixels.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(pixels.scanLine(y));
+            for (int x = 0; x < pixels.width(); ++x)
+                line[x] = qRgb(table[0][size_t(qRed(line[x]))], table[1][size_t(qGreen(line[x]))], table[2][size_t(qBlue(line[x]))]);
+        }
+        mark = images->add(nameOfChannel(name, "glow"), pixels, why);
+    }
+    if (!mark.isEmpty())
+        *emission = float(std::min(most, double(SurfaceMaterial::maxEmission)));
+    return mark;
 }
 
 void placeImages(ObjImport *model, HeldImages *held) {
@@ -225,11 +263,16 @@ void placeImages(ObjImport *model, HeldImages *held) {
     };
     for (SceneObject &object : model->objects) {
         forEachTexture(&object, [&](SceneTexture &texture) {
-            settle(&texture.image);
-            settle(&texture.normal);
-            settle(&texture.roughness);
-            // A texture is nothing without its colour image.
-            if (texture.image.isEmpty())
+            const bool colored = !texture.image.isEmpty(), hadOpacity = !texture.opacity.isEmpty();
+            for (const TexturePicture &picture : texturePictures())
+                settle(&(texture.*picture.path));
+            // What was to be clear by a picture that isn't there is whole.
+            if (texture.alpha != TextureAlpha::Unsaid && (hadOpacity ? texture.opacity.isEmpty() : texture.image.isEmpty())) {
+                texture.alpha = TextureAlpha::Unsaid;
+                texture.cutoff = SceneTexture::defaultCutoff;
+            }
+            // One is nothing without the colour image it had.
+            if ((colored && texture.image.isEmpty()) || !texture.isSet())
                 texture = SceneTexture();
         });
     }

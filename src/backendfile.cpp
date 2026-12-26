@@ -276,7 +276,8 @@ void Backend::followImages(const QHash<QString, QString> &moved) {
     for (int row = 0; row < m_objects.size(); ++row) {
         bool names = false;
         forEachTexture(std::as_const(m_objects)[row], [&](const SceneTexture &texture) {
-            names = names || moved.contains(texture.image) || moved.contains(texture.normal) || moved.contains(texture.roughness);
+            for (const TexturePicture &picture : texturePictures())
+                names = names || moved.contains(texture.*picture.path);
         });
         if (names)
             rows << row;

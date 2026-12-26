@@ -859,7 +859,8 @@ private slots:
                                                           "rel material:binding = </Paint>")
             + "def Material \"Paint\" { token outputs:surface.connect = </Paint/S.outputs:surface>\n token inputs:where = \"map\"\n"
               " def Shader \"S\" { uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor.connect = </Paint/C.outputs:rgb>\n"
-              "  normal3f inputs:normal.connect = </Paint/N.outputs:rgb>\n float inputs:roughness.connect = </Paint/R.outputs:g>\n float inputs:occlusion.connect = </Paint/R.outputs:r> }\n"
+              "  normal3f inputs:normal.connect = </Paint/N.outputs:rgb>\n float inputs:roughness.connect = </Paint/R.outputs:g>\n float inputs:occlusion.connect = </Paint/O.outputs:r> }\n"
+              " def Shader \"O\" { uniform token info:id = \"UsdUVTexture\"\n asset inputs:file = @tex/shade.png@\n float2 inputs:st.connect = </Paint/T.outputs:result> }\n"
               " def Shader \"C\" { uniform token info:id = \"UsdUVTexture\"\n asset inputs:file = @tex/red.png@\n float4 inputs:scale = (0.5, 1, 1, 1)\n"
               "  float2 inputs:st.connect = </Paint/T.outputs:result>\n token inputs:wrapS = \"repeat\" }\n"
               " def Shader \"N\" { uniform token info:id = \"UsdUVTexture\"\n asset inputs:file = @tex/bumps.png@\n float4 inputs:scale = (2, 2, 2, 1)\n float4 inputs:bias = (-1, -1, -1, 0)\n"
@@ -868,13 +869,14 @@ private slots:
               " def Shader \"T\" { uniform token info:id = \"UsdTransform2d\"\n float2 inputs:in.connect = </Paint/P.outputs:result>\n float2 inputs:scale = (2, 1)\n"
               "  float inputs:rotation = 90\n float2 inputs:translation = (0.5, 0) }\n"
               " def Shader \"P\" { uniform token info:id = \"UsdPrimvarReader_float2\"\n string inputs:varname.connect = </Paint.inputs:where> }\n}\n";
-        const ObjImport model = import(package({{"scene.usda", scene}, {"tex/red.png", png(Qt::red)}, {"tex/bumps.png", png(QColor(128, 128, 255))}}), "wall.usdz");
+        const ObjImport model = import(package({{"scene.usda", scene}, {"tex/red.png", png(Qt::red)}, {"tex/bumps.png", png(QColor(128, 128, 255))}, {"tex/shade.png", png(QColor(90, 90, 90))}}), "wall.usdz");
         QVERIFY2(model.ok(), qPrintable(whyOf(model)));
         const SceneObject &wall = model.objects[0];
         QVERIFY(!wall.material.texture.image.isEmpty());
         QVERIFY(!wall.material.texture.normal.isEmpty());
         QVERIFY(wall.material.texture.roughness.isEmpty());
-        QCOMPARE(model.images.size(), 2);
+        QVERIFY(!wall.material.texture.occlusion.isEmpty());
+        QCOMPARE(model.images.size(), 3);
         const Attribute *uv = attributeNamed(wall.mesh, uvName);
         QVERIFY(uv);
         // Sized, then turned a quarter to the left, then moved.
@@ -882,7 +884,7 @@ private slots:
         for (int i = 0; i < 8; ++i)
             QVERIFY2(std::abs(uv->values[i] - wanted[i]) < 1e-5f, qPrintable(QString("%1: %2").arg(i).arg(uv->values[i])));
         QVERIFY2(says(model, "none.png (it isn't in the package)"), qPrintable(model.leftOut.join('\n')));
-        QVERIFY(says(model, "occlusion"));
+        QVERIFY(!says(model, "cclusion"));
     }
 
     void lightsAndCameras() {

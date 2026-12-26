@@ -138,7 +138,7 @@ struct MtlEntry {
     std::optional<Vector> color, glow, ambient, through;
     std::optional<float> opacity, roughness, metallic, ior, shininess, coat, coatRoughness, sheen;
     int illum = -1;
-    MapLine colorMap, glowMap, normalMap, roughnessMap;
+    MapLine colorMap, glowMap, normalMap, roughnessMap, metallicMap, opacityMap;
     bool isNormal = false; // The map was said to be of normals, not heights.
     bool cutout = false;
     QStringList otherMaps;
@@ -268,8 +268,12 @@ bool readMaterials(const QString &path, qint64 limit, QStringList *order, QHash<
         } else if (keyword == "map_bump" || keyword == "bump" || keyword == "map_kn" || keyword == "norm") {
             entry.normalMap = mapLine(line, w);
             entry.isNormal = keyword == "norm" || keyword == "map_kn";
-        } else if (keyword == "map_d" || keyword == "map_tr") {
-            entry.cutout = true;
+        } else if (keyword == "map_pm") {
+            entry.metallicMap = mapLine(line, w);
+        } else if (keyword == "map_d") {
+            entry.opacityMap = mapLine(line, w);
+        } else if (keyword == "map_tr") {
+            entry.cutout = true; // Some mean by white what is clear, and some what isn't.
         } else if (keyword.startsWith("map_") || keyword == "disp" || keyword == "decal" || keyword == "refl") {
             // An ambient image is most often the colour's own again.
             if (keyword != "map_ka")
@@ -392,11 +396,32 @@ void MtlLooks::readTextures(const MtlEntry &entry, Worn *worn) {
         else // There is no strength to set here, so it is put into the map.
             texture.normal = lay(entry.normalMap, images.add(nameOf(entry.normalMap).section('.', 0, 0) + "-normal", strengthened(pixels, entry.normalMap.strength), &why), why);
     }
-    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty()))
-        texture.image = images.white();
-    if (!texture.image.isEmpty())
+    if (read(entry.metallicMap, &bytes))
+        texture.metallic = lay(entry.metallicMap, images.add(nameOf(entry.metallicMap), bytes, &why), why);
+    if (read(entry.opacityMap, &bytes)) {
+        // Of an image with an alpha it is that, as Blender has it, and most often
+        // the colour's own; of a grey one, the grey.
+        const QImage pixels = images.pixels(bytes, &why);
+        const bool own = entry.opacityMap.name == entry.colorMap.name && !texture.image.isEmpty();
+        const bool alpha = own || alphaOf(pixels, false) != TextureAlpha::Unsaid;
+        texture.alpha = alphaOf(pixels, !alpha);
+        if (pixels.isNull())
+            gone(entry.opacityMap.name, why);
+        else if (texture.alpha != TextureAlpha::Unsaid && !own)
+            texture.opacity = lay(entry.opacityMap, images.add(alpha ? nameOfChannel(nameOf(entry.opacityMap), "opacity") : nameOf(entry.opacityMap),
+                                                               greyOf(pixels, alpha ? 3 : 0), &why), why);
+        if (!own && texture.opacity.isEmpty())
+            texture.alpha = TextureAlpha::Unsaid;
+    }
+    cutouts = cutouts || (entry.cutout && entry.opacityMap.name.isEmpty());
+    if (entry.glowMap.name != entry.colorMap.name && read(entry.glowMap, &bytes)) {
+        const Vector glow = entry.glow.value_or(Vector{1, 1, 1});
+        texture.emission = glowImage(&images, nameOf(entry.glowMap), bytes, glow, &worn->look.material.emission, &why);
+        if (!texture.emission.isEmpty() || !why.isEmpty())
+            lay(entry.glowMap, texture.emission, why);
+    }
+    if (texture.isSet())
         worn->look.material.texture = texture;
-    cutouts = cutouts || entry.cutout;
     for (const QString &kind : entry.otherMaps)
         noteTexture(&maps, kind);
 }
@@ -426,11 +451,9 @@ const Worn &MtlLooks::worn(const QString &name) {
     if (imaged && (entry.blender || !entry.color || std::max({color[0], color[1], color[2]}) <= 0))
         color = {1, 1, 1};
     const Vector given = color;
-    // An image of what glows is the colour's own here.
+    // One with an image of what glows has its glow by now.
     const bool glowsAlike = entry.glowMap.name.isEmpty() || (imaged && entry.glowMap.name == entry.colorMap.name);
-    if (!glowsAlike) {
-        noteTexture(&maps, "map_Ke");
-    } else {
+    if (glowsAlike) {
         const Vector full = entry.glowMap.name.isEmpty() ? Vector{0, 0, 0} : Vector{1, 1, 1};
         const Vector glow = entry.glow.value_or(full);
         takeGlow(glow, &color, &material);
@@ -458,7 +481,9 @@ const Worn &MtlLooks::worn(const QString &name) {
     // Blender doesn't mean the number beside an image of it.
     if (!material.texture.roughness.isEmpty() && (entry.blender || !entry.roughness || *entry.roughness <= 0))
         material.roughness = 1;
-    if (entry.metallic)
+    if (!material.texture.metallic.isEmpty() && (entry.blender || !entry.metallic || *entry.metallic <= 0))
+        material.metallic = 1;
+    else if (entry.metallic)
         material.metallic = unit(*entry.metallic);
     else if (entry.blender && entry.illum == 3 && entry.ambient)
         material.metallic = unit(float((*entry.ambient)[0]));
@@ -821,7 +846,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     if (!shadedNear.isEmpty())
         result.leftOut << nearestShading(shadedNear);
     if (looksOf.cutouts)
-        result.leftOut << "See-through parts of images are drawn solid.";
+        result.leftOut << "Images of what is see-through that say it by map_Tr were left out; those surfaces are solid.";
     if (looksOf.layings)
         result.leftOut << "Images laid differently from their surface's first one were left out.";
     if (unlaid)
