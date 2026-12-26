@@ -72,6 +72,10 @@ key per frame:
 A channel the object can't have, a track with no keys, and more than 10000
 keys in a track make the file fail to check.
 
+**Seeing what is wrong.** `describe scene.omablend --motion` looks at every
+frame and says what jumps, stops at a key, slides, goes into something or hangs
+over the ground, when and by how much (`omablend guide describe`).
+
 **Changing the timing.** Never work new frames out key by key: `retime` moves
 everything alike, so what happened together still does. A director's notes:
 

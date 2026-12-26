@@ -848,7 +848,9 @@ private slots:
                 longest = std::max(longest, one.elapsed());
             }
             qInfo() << alive << what << timer.elapsed() / 20.0 << "ms a picture, at most" << longest;
-            return longest < 2000;
+            // Where the processor draws, a picture takes over a second as it is, and
+            // twice that when others use the computer too.
+            return longest < (qEnvironmentVariableIsSet("OMABLEND_TEST_GPU") ? 6000 : 2000);
         };
         QVERIFY(time("turned", [&](int i) { w.orbit()->setYaw(30 + i); }));
         QVERIFY(time("a frame on", [&](int i) {

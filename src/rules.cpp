@@ -7,6 +7,7 @@
 
 #include "describe.h"
 #include "describeremarks.h"
+#include "motionreport.h"
 #include "scenediff.h"
 #include "sceneindex.h"
 #include "shadowfit.h"
@@ -71,8 +72,8 @@ QString ruleProblem(const Rule &rule, QString *field) {
         return wrong("is", "give \"is\", or \"min\" and \"max\", not both");
     if (rule.min && rule.max && *rule.min > *rule.max)
         return wrong("min", "min is more than max");
-    if (accepts && rule.what != "all" && !findingKinds().contains(rule.what))
-        return wrong("what", "\"what\" to accept is all or one of " + findingKinds().join(", "));
+    if (accepts && rule.what != "all" && rule.what != everyMotion && !findingKinds().contains(rule.what) && !motionKinds().contains(rule.what))
+        return wrong("what", "\"what\" to accept is all or one of " + findingKinds().join(", ") + ", or of an animation motion or one of " + motionKinds().join(", "));
     if (!accepts && (!rule.what.isEmpty() || !rule.cases.isEmpty()))
         return wrong(rule.what.isEmpty() ? "cases" : "what", "only accept takes \"what\"");
     if (accepts && rule.must)

@@ -2,6 +2,7 @@
 
 #include <QVector3D>
 #include <QVector>
+#include <limits>
 #include <vector>
 
 // Where two surfaces touch or pass into each other, by their own triangles:
@@ -45,8 +46,8 @@ public:
         int triangle = -1;
         bool hits() const { return triangle >= 0; }
     };
-    // The first triangle a ray meets, from either side; way is of length 1.
-    Hit first(const QVector3D &from, const QVector3D &way) const;
+    // The first triangle a ray meets within most, from either side; way is of length 1.
+    Hit first(const QVector3D &from, const QVector3D &way, float most = std::numeric_limits<float>::infinity()) const;
     // Whether the point is in the solid; never, when the surface is open.
     bool holds(const QVector3D &point) const;
     // How far the point is from the surface, or within when it is farther.
@@ -66,6 +67,8 @@ struct SurfaceContact {
     bool touching = false, overlapping = false;
     // How far one would have to move to come clear, in the way it is least.
     float depth = 0;
+    // That way for the first of them, or none where it isn't known.
+    QVector3D out;
     // The box round where they meet.
     QVector3D low, high;
 };

@@ -113,6 +113,9 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
   to move a thing. "overlap A and B, 0.1 deep" may be meant, or a mistake. A thing
   on a wall "floats" rightly. `--frame N` for a moment of an animation,
   and `--frames` for all of it: what moves, touches and overlaps, and when.
+- After animating anything, `describe scene.omablend --motion`: feet that slide,
+  jumps, stops, what goes into what, what hangs in the air, joints that cave in,
+  each with its frames and how much. Mend those before you render.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
   reads it: it is long.
@@ -156,7 +159,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `physics`: things that fall and stack, cloth laid over things,
   and cloth that moves: flags, capes, curtains
 - `render`: sequences, videos, ray tracing, what is at a pixel
-- `describe`: every line it prints, large scenes, accepting what is meant
+- `describe`: every line it prints, large scenes, faults in an animation, accepting what is meant
 - `look`: its views and labels
 - `match`: a scene after a photograph or drawings: what is off, and finding the
   camera, the light, places and sizes by itself

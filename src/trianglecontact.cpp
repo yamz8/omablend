@@ -476,9 +476,9 @@ float TriangleTree::looksUp(int which) const {
 
 float TriangleTree::looksDown(int which) const { return m_closed ? -looksUp(which) : looksUp(which); }
 
-TriangleTree::Hit TriangleTree::first(const QVector3D &from, const QVector3D &way) const {
+TriangleTree::Hit TriangleTree::first(const QVector3D &from, const QVector3D &way, float most) const {
     Hit hit;
-    float nearest = inf;
+    float nearest = most;
     const V inverse = inverseOf(way);
     std::array<int, mostLevels> stack;
     int waiting = 0;
@@ -596,7 +596,10 @@ SurfaceContact contactOf(const TriangleTree &a, const TriangleTree &b, float rea
         out.push_back(-a.normal(ofB.nearest));
     float least = inf;
     for (const V &way : out)
-        least = std::min(least, std::max(wayOut(b, ofA.points, way, least), wayOut(a, ofB.points, -way, least)));
+        if (const float far = std::max(wayOut(b, ofA.points, way, least), wayOut(a, ofB.points, -way, least)); far < least) {
+            least = far;
+            contact.out = way;
+        }
     contact.overlapping = true;
     contact.depth = least;
     contact.low = V(inf, inf, inf);

@@ -5,7 +5,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 
 #include "backend.h"
 #include "describe.h"
@@ -13,6 +17,8 @@
 #include "describeremarks.h"
 #include "framelist.h"
 #include "livesession.h"
+#include "motionmeasure.h"
+#include "motionreport.h"
 #include "scenediff.h"
 
 // omablend describe: the scene in numbers, worked out by describeScene()
@@ -24,6 +30,32 @@ void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(obje
 
 // A description longer than this is told in short unless it is asked for.
 constexpr int mostFullLines = 80;
+
+// Says on stderr that there is work going on, once that has taken some seconds.
+class StillWorking {
+public:
+    explicit StillWorking(const QString &message)
+        : m_waits([this, message] {
+              std::unique_lock lock(m_lock);
+              if (!m_woken.wait_for(lock, std::chrono::seconds(3), [this] { return m_done; }))
+                  print(stderr, message);
+          }) {}
+    ~StillWorking() {
+        {
+            const std::lock_guard lock(m_lock);
+            m_done = true;
+        }
+        m_woken.notify_all();
+        m_waits.join();
+    }
+
+private:
+    std::mutex m_lock;
+    std::condition_variable m_woken;
+    bool m_done = false;
+    // Last, as it uses the others from when it begins.
+    std::thread m_waits;
+};
 } // namespace
 
 int describeCommand(const QStringList &arguments) {
@@ -41,6 +73,9 @@ int describeCommand(const QStringList &arguments) {
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
     parser.addOption({"frame", "Describe the scene as shown at this frame", "N"});
     parser.addOption({"frames", "Say what moves, touches and overlaps over the scene's range, or over these frames: 1-48, 1,40,90 or 1-216/24", "FRAMES"});
+    parser.addOption({"motion", "Say what an animator would see wrong over the scene's range, or over --frames 1-48: feet that slide, jumps, "
+                                "things that go into each other, what hangs in the air, joints that lose their form"});
+    parser.addOption({"loop", "With --motion: the end is to meet the beginning, so say where it doesn't"});
     parser.addOption({"object", "List only this object, by place or name (repeatable)", "ref"});
     parser.addOption({"collection", "List only what is in this collection, by name (repeatable)", "name"});
     parser.addOption({"tree", "List only this object and its children, by place or name (repeatable)", "ref"});
@@ -112,6 +147,34 @@ int describeCommand(const QStringList &arguments) {
         for (int id : inside)
             if (const int row = backend.rowOf(id); !only.contains(row))
                 only << row;
+    }
+    if (parser.isSet("loop") && !parser.isSet("motion"))
+        return refuse("--loop goes with --motion.", file);
+    if (parser.isSet("motion")) {
+        for (const char *option : {"frame", "list", "brief", "all"})
+            if (parser.isSet(option))
+                return refuse(QString("--motion looks at a stretch of frames; leave out --%1.").arg(option), file);
+        MotionOptions options;
+        options.first = timing.first;
+        options.last = timing.last;
+        options.only = only;
+        options.loop = parser.isSet("loop");
+        options.rules = backend.rules();
+        if (const QString text = parser.value("frames"); !text.isEmpty()) {
+            const QList<int> frames = parseFrames(text);
+            if (frames.size() < 2 || frames.last() - frames.first() + 1 != frames.size())
+                return refuse("With --motion, --frames takes one range without gaps, like 1-48.", file);
+            options.first = frames.first();
+            options.last = frames.last();
+        }
+        if (options.last - options.first >= motion::mostFrames)
+            return refuse(QString("--motion looks at %1 frames at most in one go: give a range, as --frames %2-%3.")
+                              .arg(motion::mostFrames).arg(options.first).arg(options.first + motion::mostFrames - 1), file);
+        // It may take half a minute, and says so rather than seem to hang.
+        const StillWorking working(QString("Looking at frames %1 to %2. This may take half a minute.").arg(options.first).arg(options.last));
+        const QJsonObject report = motionReport(backend.storedObjects(), timing, options, file);
+        print(stdout, json ? QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact)) : motionText(report));
+        return 0;
     }
     if (parser.isSet("frames")) {
         for (const char *option : {"frame", "list", "brief", "all"})
