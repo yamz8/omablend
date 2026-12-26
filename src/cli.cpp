@@ -1013,6 +1013,7 @@ int render(const QStringList &arguments) {
     trace.transparent = backend.renderTransparent();
     trace.view = backend.renderSettings().view;
     trace.halo = backend.renderSettings().tracedHalo();
+    trace.haloTimes = inPart ? regionDetail(region) : 1;
     trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
     // Of all that was drawn: a smear too long for the moments it is made of.
@@ -1022,6 +1023,13 @@ int render(const QStringList &arguments) {
                                                    "small or sharp thing may show as several. --traced, a shorter shutter or a smaller picture has it even.")
                                                .arg(std::round(farthest))
                                                .arg(mostMoments);
+    };
+    // Why it took so long, and the way out. The JSON has it in numbers.
+    const auto momentsLine = [&](bool several) {
+        return mostDrawn == 0 ? QString()
+                              : QString("Motion blur: %1 moments %2, as the scene's shutter is open for %3 of a frame. --shutter 0 leaves it out and is faster.")
+                                    .arg(several ? QString("up to %1").arg(mostDrawn) : QString::number(mostDrawn), several ? "drawn for each frame" : "drawn and added up")
+                                    .arg(backend.shutter());
     };
     // A file from before the setting has a halo drawn and none traced, which
     // would else be found by laying the two beside each other.
@@ -1252,7 +1260,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, shutterNote(), haloNote(), fewerNote()})
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), haloNote(), fewerNote()})
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1403,8 +1411,9 @@ int render(const QStringList &arguments) {
             print(stdout, cutsNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
-        if (const QString note = shutterNote(); !note.isEmpty())
-            print(stdout, note);
+        for (const QString &note : {momentsLine(false), shutterNote()})
+            if (!note.isEmpty())
+                print(stdout, note);
         if (const QString note = haloNote(); !note.isEmpty())
             print(stdout, note);
         if (const QString fewer = fewerNote(); !fewer.isEmpty())

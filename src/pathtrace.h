@@ -49,6 +49,7 @@ struct Settings {
     PictureView view;
     // The halo round what glows (see halo.h), which the passes leave out.
     bool halo = false;
+    double haloTimes = 1; // How much finer than the finished picture this one is.
     // Finds the exposure itself, whatever the view's, and says it in Result.
     bool autoExposure = false;
     bool transparent = false;

@@ -33,7 +33,7 @@ public:
     // from the trees that were finished.
     bool setScene(const SceneCopy &scene, const Stopped &stopped);
     // Begins a picture. Needs a scene.
-    void look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view = {}, bool halo = false);
+    void look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view = {}, bool halo = false, double haloTimes = 1);
     // Adds so many paths to each pixel. False when it was stopped: the next
     // call then finishes what that one began, whatever it asks for.
     bool add(int paths, const Stopped &stopped);

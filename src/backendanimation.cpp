@@ -207,18 +207,23 @@ void Backend::showMoment(const QVector<SceneObject> &shown, double ahead) {
 QObject *Backend::renderScene() {
     if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects)))
         return this;
-    m_renderCopy = std::make_unique<Backend>();
-    m_renderCopy->startFrom(*this);
-    m_renderCopy->setCurrentFrame(m_frame);
-    m_renderCopy->lookFrom(m_lookFrom);
-    QQmlEngine::setObjectOwnership(m_renderCopy.get(), QQmlEngine::CppOwnership);
-    return m_renderCopy.get();
+    m_renderCopies.push_back(std::make_unique<Backend>());
+    Backend *copy = m_renderCopies.back().get();
+    copy->startFrom(*this);
+    copy->setCurrentFrame(m_frame);
+    copy->lookFrom(m_lookFrom);
+    QQmlEngine::setObjectOwnership(copy, QQmlEngine::CppOwnership);
+    return copy;
 }
 
-void Backend::endRenderScene() {
+void Backend::endRenderScene(QObject *scene) {
     // Whoever still shows it lets go of it first.
-    if (m_renderCopy)
-        m_renderCopy.release()->deleteLater();
+    for (auto it = m_renderCopies.begin(); it != m_renderCopies.end(); ++it)
+        if (it->get() == scene) {
+            it->release()->deleteLater();
+            m_renderCopies.erase(it);
+            return;
+        }
 }
 
 void Backend::endMoments() {

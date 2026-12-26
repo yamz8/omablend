@@ -29,8 +29,6 @@ struct Sheet {
     }
 };
 
-QSize shareOf(const QSize &size, int part) { return {std::max(1, size.width() / part), std::max(1, size.height() / part)}; }
-
 template <typename Read>
 Sheet made(const QSize &size, const Read &read) {
     Sheet sheet(size);
@@ -58,20 +56,29 @@ Sheet blurred(const Sheet &from, const QSize &size) {
 
 } // namespace
 
-std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shining) {
+std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shining, double times) {
     if (size.isEmpty() || std::none_of(shining.cbegin(), shining.cend(), [](const QVector4D &one) { return one.x() > 0 || one.y() > 0 || one.z() > 0; }))
         return {};
-    // glowdownsample.frag: each pixel the mean of the four it covers.
-    Sheet half(shareOf(size, 2));
-    for (int y = 0; y < half.size.height(); ++y)
-        for (int x = 0; x < half.size.width(); ++x) {
-            QVector4D sum;
-            for (const int j : {2 * y, 2 * y + 1})
-                for (const int i : {2 * x, 2 * x + 1})
-                    sum += shining[size_t(std::min(j, size.height() - 1)) * size_t(size.width()) + size_t(std::min(i, size.width() - 1))];
-            half.all[size_t(y) * size_t(half.size.width()) + size_t(x)] = sum / 4;
-        }
-    const Sheet near = blurred(half, half.size), mid = blurred(near, shareOf(size, 4)), far = blurred(mid, shareOf(size, 8));
+    // glowdownsample.frag: each pixel the mean of the four it covers, or as many
+    // as that comes to.
+    if (times > 1)
+        times = std::max(1.0, std::min(times, std::min(size.width(), size.height()) / 16.0));
+    const auto shareOf = [&](int part) {
+        return QSize(std::max(1, int(size.width() / (part * times))), std::max(1, int(size.height() / (part * times))));
+    };
+    Sheet given(size);
+    given.all = shining;
+    const int across = times > 1 ? int(std::min(2 * std::ceil(times), 8.0)) : 2;
+    const Sheet half = made(shareOf(2), [&](float u, float v) {
+        QVector4D sum;
+        for (int j = 0; j < across; ++j)
+            for (int i = 0; i < across; ++i) {
+                const float right = float(times) * 2 * ((float(i) + 0.5f) / float(across) - 0.5f), below = float(times) * 2 * ((float(j) + 0.5f) / float(across) - 0.5f);
+                sum += given.read(u + right / float(size.width()), v + below / float(size.height()));
+            }
+        return sum / float(across * across);
+    });
+    const Sheet near = blurred(half, half.size), mid = blurred(near, shareOf(4)), far = blurred(mid, shareOf(8));
     Sheet whole = made(size, [&](float u, float v) { return (near.read(u, v) * nearWeight + mid.read(u, v) * midWeight + far.read(u, v) * farWeight) * intensity; });
     for (size_t i = 0; i < whole.all.size(); ++i) {
         const float detail = 1 - (1 - overPicture) * std::clamp(shining[i].w(), 0.0f, 1.0f);

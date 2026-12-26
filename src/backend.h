@@ -18,6 +18,7 @@
 #include <QVector>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include "collections.h"
 #include "hair.h"
@@ -518,11 +519,11 @@ public:
     // stored changes, and the frame stays what it is.
     void showMoment(const QVector<SceneObject> &shown, double ahead);
     void endMoments();
-    // What F12's render draws: this scene, or while something may move in it as
+    // What the window's renders draw: this scene, or while something may move in it as
     // the shutter is open, a copy of it at this frame, so that the window goes on
-    // showing the frame and not its moments. It is here until endRenderScene().
+    // showing the frame and not its moments. It is here until endRenderScene(it).
     Q_INVOKABLE QObject *renderScene();
-    Q_INVOKABLE void endRenderScene();
+    Q_INVOKABLE void endRenderScene(QObject *scene);
     bool inMoment() const { return m_inMoment; }
     double momentAhead() const { return m_inMoment ? m_momentAhead : 0; }
 
@@ -1686,7 +1687,7 @@ private:
     mutable QVector<SceneObject> m_shown;
     mutable bool m_shownValid = false;
     mutable bool m_shownIsStored = true;
-    std::unique_ptr<Backend> m_renderCopy;
+    std::vector<std::unique_ptr<Backend>> m_renderCopies;
     bool m_inMoment = false;
     double m_momentAhead = 0;
     QVector<SceneObject> m_shownAtFrame; // While moments are shown.

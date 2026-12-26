@@ -690,7 +690,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!run->running(), 60000);
         const QImage second(folder.filePath("all-0012.png"));
         QVERIFY2(apart(second, wanted) < smear / 5, qPrintable(QString::number(apart(second, wanted)) + run->error()));
-        // And the scene is at a frame again, not at a moment of one.
+        // Nobody else who looks at the scene saw a moment between its frames.
+        QCOMPARE(shown.count(), 0);
         QVERIFY(!w.backend.inMoment());
         QVERIFY(w.clean());
     }

@@ -283,6 +283,26 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
     };
     // Enough of a mesh's points to have one near its edge on every side.
     const qsizetype points = m_courses.size() > 2000 ? 8 : 64;
+    // And those that lie the farthest out, one of which goes the farthest as a
+    // whole thing turns, however few of its points are out there.
+    const auto outermost = [](const PolyMesh &mesh) {
+        QVector<qsizetype> found;
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                for (int z = -1; z <= 1; ++z) {
+                    if (x == 0 && y == 0 && z == 0)
+                        continue;
+                    const QVector3D way(x, y, z);
+                    qsizetype best = 0;
+                    float far = -std::numeric_limits<float>::infinity();
+                    for (qsizetype i = 0; i < mesh.vertices.size(); ++i)
+                        if (const float here = QVector3D::dotProduct(mesh.vertices[i], way); here > far)
+                            far = here, best = i;
+                    if (!found.contains(best))
+                        found << best;
+                }
+        return found;
+    };
     float reach = 0;
     QVector3D low(1e9f, 1e9f, 1e9f), high = -low;
     struct Box {
@@ -320,10 +340,13 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
             if (meshes.last().vertices.size() != mesh.vertices.size())
                 meshes.last() = mesh;
         }
-        const qsizetype count = mesh.vertices.size(), take = std::min(count, points);
+        // Of one that changes its shape any few may go far, a hand or the tip of
+        // a sword, so every point is followed.
+        const qsizetype count = mesh.vertices.size(), take = m_reshaped[row] ? count : std::min(count, points);
+        const QVector<qsizetype> outer = take < count ? outermost(mesh) : QVector<qsizetype>();
         bool beyond = false;
-        for (qsizetype k = 0; k < take; ++k) {
-            const auto placeAt = [&, at = k * count / take](int i) { return places[size_t(i)].map(std::as_const(meshes)[i].vertices[at]); };
+        for (qsizetype k = 0; k < take + outer.size(); ++k) {
+            const auto placeAt = [&, at = k < take ? k * count / take : outer[k - take]](int i) { return places[size_t(i)].map(std::as_const(meshes)[i].vertices[at]); };
             follow(placeAt);
             for (const int i : {0, steps / 2, steps}) {
                 QPointF at;

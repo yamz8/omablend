@@ -154,7 +154,7 @@ does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
   frame's side of the change.
 - A plain render draws the frame at 8 to 128 moments, one for each 1.5 pixels
   that anything goes, and adds up their light; `--json` has the number in
-  `motionBlur`. Each costs a drawing of the scene, and a frame where nothing
+  `motionBlur`, the text a line. Each costs a drawing of the scene, and a frame where nothing
   moves is drawn once. Beyond 192 pixels it says that the smear may show as
   steps. `look` never blurs, nor does the window's view, traced or not.
 - Traced, it takes more samples to be as clean where much is smeared: give
@@ -170,4 +170,5 @@ does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
 plain and traced renders alike; `false` has none in either. New scenes have it
 on. A scene that says nothing, as older files do, has it in plain renders only,
 and `render --traced` says so where something glows. Sparks and other particles
-have none, and `--passes` are without it.
+have none, and `--passes` are without it. With `--region` it is as wide as in the
+whole picture, but what glows outside the part isn't seen, so its halo is missing.

@@ -449,6 +449,15 @@ private slots:
         QCOMPARE(blur.value("shutter").toDouble(), 0.5);
         QVERIFY2(blur.value("moments").toInt() >= 8, QJsonDocument(drawn).toJson());
         QVERIFY(!drawn.contains("warnings"));
+        // In words as well, once for a run of frames.
+        const auto inWords = [&](const QString &how) {
+            QProcess words;
+            words.start(program, QStringList{"render", folder.filePath("a.omablend"), folder.filePath("words.png"), "--size", "64x48"} + how.split(' '));
+            return words.waitForFinished(60000) ? words.readAllStandardOutput() : QByteArray();
+        };
+        QCOMPARE(inWords("--frame 24").count("--shutter 0 leaves it out"), 1);
+        QCOMPARE(inWords("--frames 23-25").count("--shutter 0 leaves it out"), 1);
+        QCOMPARE(inWords("--frame 24 --shutter 0").count("Motion blur"), 0);
         // The command can leave it out.
         QProcess sharp;
         sharp.start(program, {"render", folder.filePath("a.omablend"), folder.filePath("sharp.png"), "--size", "64x48", "--frame", "24", "--shutter", "0", "--json"});

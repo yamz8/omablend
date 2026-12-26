@@ -1,5 +1,7 @@
 #include "offscreenrender.h"
 
+#include <limits>
+
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QQmlComponent>
@@ -184,7 +186,15 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
         const bool blurs = lens.start(w.view, m_scene, size, share > 0 ? int(size.height() / share) : size.height());
         m_farthest = lens.farthest(), m_moments = lens.moments();
         if (blurs) {
-            if (!waitFor([&] { return finished || w.failed; }, 600000) || averaged.isNull()) {
+            // It may take hundreds of frames, so only one that is long in coming
+            // is given up on.
+            QElapsedTimer quiet;
+            quiet.start();
+            QObject::connect(&lens, &LensRender::progressed, &w.window, [&] { quiet.start(); });
+            const bool came = waitFor([&] { return finished || w.failed || quiet.elapsed() > patience; }, std::numeric_limits<int>::max()) && finished;
+            if (!came || averaged.isNull()) {
+                if (!came && !w.failed)
+                    *detail = late;
                 lens.cancel();
                 return fail(SceneError::RenderFailed);
             }

@@ -14,13 +14,15 @@ vec3 given(vec2 at)
 }
 
 // The emission at a smaller size: each pixel the mean of the four it
-// covers, so a thin bright edge isn't lost between samples.
+// covers, so a thin bright edge isn't lost between samples. Of a part drawn
+// more finely it covers more, and of those as many as eight across are read.
 void MAIN()
 {
     vec2 texel = 1.0 / vec2(textureSize(emission, 0));
-    vec3 sum = given(INPUT_UV + texel * vec2(-0.5, -0.5))
-             + given(INPUT_UV + texel * vec2(0.5, -0.5))
-             + given(INPUT_UV + texel * vec2(-0.5, 0.5))
-             + given(INPUT_UV + texel * vec2(0.5, 0.5));
-    FRAGCOLOR = vec4(sum * 0.25, 1.0);
+    int across = times > 1.0 ? int(min(2.0 * ceil(times), 8.0)) : 2;
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < across; ++y)
+        for (int x = 0; x < across; ++x)
+            sum += given(INPUT_UV + texel * times * 2.0 * ((vec2(float(x), float(y)) + 0.5) / float(across) - 0.5));
+    FRAGCOLOR = vec4(sum / float(across * across), 1.0);
 }

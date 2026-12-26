@@ -32,10 +32,9 @@ Item {
         lens.cancel()
         loader.active = false
         frames.count = 0
-        if (scene !== backend) {
-            scene = backend
-            backend.endRenderScene()
-        }
+        // Left as what the view was given, which goes before it does: any other
+        // scene would be taken in once more by a view on its way out.
+        backend.endRenderScene(scene)
     }
 
     // A camera with a blur is drawn through its lens, a frame for each point on

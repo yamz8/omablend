@@ -147,6 +147,12 @@ private slots:
         add("ball far out of the picture", room + ball + moves("Ball", "position", "[48,0,0]", "[52,0,0]"), 0, 0);
         add("post higher than the picture", room + ", {'op':'add','kind':'cube','name':'Post','scale':[0.6,9,0.1]}" + moves("Post", "position", "[-2,0,0]", "[2,0,0]"), 24.7, 26);
         add("floor beyond it all round", room + ", {'op':'add','kind':'cube','name':'Sheet','scale':[30,30,0.1]}" + moves("Sheet", "position", "[-2,0,0]", "[2,0,0]"), 24.7, 26);
+        // Of four hundred small cubes one goes, or lies far out as all turn.
+        const QString many = ", {'op':'add','kind':'cube','name':'Many','modifiers':[{'type':'recipe','inputs':{'now':'%1'},'recipe':{'name':'Many','inputs':{'now':1},"
+                             "'nodes':{'b':{'node':'cube','size':0.04},'g':{'node':'grid','count':[20,1,20],'step':[0.05,0,0.05]},"
+                             "'all':{'node':'copy','of':'b','on':'g','move':[0,'if(abs(index - 138) < 0.5, %2, 0)',0]}},'result':'all'}}]}";
+        add("one of many", room + many.arg("frame", "now * 2 - 48"), 23.5, 28);
+        add("one far out", room + many.arg("1", "2") + moves("Many", "rotation", "[0,0,0]", "[0,0,90]"), 17, 24);
         // A quarter of a turn of what reaches 1.4 out.
         add("wheel", room + ", {'op':'add','kind':'cube','name':'Spoke','scale':[2.8,0.2,0.2]}" + moves("Spoke", "rotation", "[0,0,0]", "[0,0,360]"), 53, 58);
         // Five degrees: 13 pixels in the middle of the picture, and more at its sides.
@@ -258,7 +264,7 @@ private slots:
         QCOMPARE(copy->currentFrame(), 24);
         QCOMPARE(copy->objects()[ballRow].position, place);
         QCOMPARE(copy->activeCameraId(), backend.activeCameraId());
-        backend.endRenderScene();
+        backend.endRenderScene(copy);
         backend.setShutter(0);
         QCOMPARE(backend.renderScene(), &backend);
     }
@@ -267,6 +273,8 @@ private slots:
         QTest::addColumn<QString>("scene");
         const auto add = [](const char *name, const QString &scene) { QTest::newRow(name) << scene + "]"; };
         add("ball that passes behind a post", room + ball + ", {'op':'add','kind':'cube','name':'Post','position':[0,0,1],'scale':[0.3,3,0.3],'color':'#a0a090'}" + moves("Ball", "position", "[-3,0,0]", "[3,0.5,0]"));
+        // Half of its moments are the very same, and each of them counts.
+        add("ball that comes to rest", room + ball + ", {'op':'key','object':'Ball','channel':'position','keys':[{'frame':22,'value':[-4,0,0],'ease':'linear'},{'frame':24,'value':[0,0,0]}]}");
         add("wheel", room + ", {'op':'add','kind':'cube','name':'Spoke','scale':[2.8,0.35,0.2],'color':'#c09020'}" + moves("Spoke", "rotation", "[0,0,0]", "[0,0,360]"));
         add("camera", room + ball + moves("Eye", "rotation", "[0,-10,0]", "[0,10,0]"));
         add("bent skin", room + arm);
@@ -494,6 +502,31 @@ private slots:
         qInfo("the halos are at most %.4f of white apart", most);
         QVERIFY(qRed(theirs.pixel(540, 270)) > 60);
         QVERIFY2(most < 0.02, qPrintable(QString::number(most)));
+        // Smaller, as the window's first ones are, and closer, it is as wide.
+        const auto wide = [&](const PathTrace::Eye &eye, const QSize &size, double times) {
+            settings.size = size, settings.haloTimes = times;
+            return PathTrace::render(PathTrace::SceneCopy::of(shown, backend.environment()), eye, settings).image;
+        };
+        PathTrace::Eye eye = PathTrace::Eye::of(shown[0], shown);
+        const QImage first = wide(eye, QSize(240, 135), 0.25);
+        eye.region = QRectF(0.375, 0.375, 0.25, 0.25);
+        const QImage close = wide(eye, QSize(960, 540), 4);
+        SceneError::Kind problem = SceneError::None;
+        QString detail;
+        const QImage drawnClose = renderer.render(QSize(960, 540), {{"region", eye.region}}, &problem, &detail);
+        renderer.render(QSize(960, 540), {{"region", QRectF(0, 0, 1, 1)}}, &problem, &detail);
+        QVERIFY2(!drawnClose.isNull(), qPrintable(detail));
+        double small = 0, near = 0, nearDrawn = 0;
+        for (int x = 480 + 62; x < 596; x += 4) {
+            const double whole = double(lightOf(qRed(ours.pixel(x, 270))));
+            small = std::max(small, std::abs(double(lightOf(qRed(first.pixel(x / 4, 67)))) - whole));
+            near = std::max(near, std::abs(double(lightOf(qRed(close.pixel(4 * (x - 360) + 2, 272)))) - whole));
+            nearDrawn = std::max(nearDrawn, std::abs(double(lightOf(qRed(drawnClose.pixel(4 * (x - 360) + 2, 272)))) - whole));
+        }
+        qInfo("small %.4f, close %.4f and drawn close %.4f from the whole", small, near, nearDrawn);
+        QVERIFY(small < 0.05);
+        QVERIFY(near < 0.05);
+        QVERIFY(nearDrawn < 0.05);
         backend.setHalo(false);
         QVERIFY(qRed(drawn(renderer).pixel(540, 270)) <= 0x10);
     }

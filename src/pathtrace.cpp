@@ -2901,13 +2901,13 @@ struct Light {
         noise = counted ? noise / counted : 0;
     }
     // Lays the halo of what glows over it.
-    void addHalo(const Canvas &canvas, const QSize &size) {
+    void addHalo(const Canvas &canvas, const QSize &size, double times) {
         const std::vector<Pixel> &pixels = canvas.pixels();
         const float share = 1.0f / canvas.done();
         std::vector<QVector4D> shining(pixels.size());
         for (size_t i = 0; i < pixels.size(); ++i)
             shining[i] = QVector4D(pixels[i].shining.x, pixels[i].shining.y, pixels[i].shining.z, pixels[i].pictured) * share;
-        const std::vector<QVector4D> halo = Halo::of(size, shining);
+        const std::vector<QVector4D> halo = Halo::of(size, shining, times);
         if (halo.empty())
             return;
         cover.resize(pixels.size());
@@ -3101,7 +3101,7 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
         developed.view.exposure = result.bestExposure;
     result.exposure = developed.view.exposure;
     if (settings.halo)
-        light.addHalo(canvas, settings.size);
+        light.addHalo(canvas, settings.size, settings.haloTimes);
     result.image = develop(canvas, light, developed, threads, &result.withoutGlow);
     result.samples = canvas.done();
     result.seconds = timer.elapsed() / 1000.0;
@@ -3141,8 +3141,8 @@ bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
     return true;
 }
 
-void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view, bool halo) {
-    m->settings.view = view, m->settings.halo = halo;
+void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view, bool halo, double haloTimes) {
+    m->settings.view = view, m->settings.halo = halo, m->settings.haloTimes = haloTimes;
     m->settings.size = size, m->settings.background = background, m->settings.transparent = background.alpha() < 255;
     m->tracer->look(eye, size, background, m->settings.transparent, view);
     m->canvas = Canvas(size);
@@ -3157,7 +3157,7 @@ QImage Session::picture(bool quick, const Stopped &stopped) const {
     if (isStopped(stopped))
         return {};
     if (m->settings.halo)
-        light.addHalo(m->canvas, m->settings.size);
+        light.addHalo(m->canvas, m->settings.size, m->settings.haloTimes);
     return develop(m->canvas, light, m->settings, m->settings.threads, nullptr).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
 }
 

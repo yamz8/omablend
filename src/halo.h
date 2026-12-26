@@ -16,7 +16,11 @@ namespace Halo {
 // and in w the share of it that is of a thing that glows with an image, which
 // keeps its detail. Of each pixel the light to lay over it, and in w how much
 // that covers of what is clear. Empty where nothing glows.
-std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shining);
+//
+// times is how many times as finely as the finished picture this one is made: a
+// part of it more, and a first small one in the window less. The halo is as wide
+// as it is there.
+std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shining, double times = 1);
 
 // It laid over a pixel's light, with its cover multiplied in, and the cover.
 void lay(const QVector4D &halo, float light[3], float *cover);
