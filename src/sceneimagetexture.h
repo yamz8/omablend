@@ -2,6 +2,7 @@
 
 #include <QQuick3DTextureData>
 #include <QString>
+#include <memory>
 
 // An image a scene names, as texture data for a Qt Quick 3D Texture:
 //   Texture { textureData: SceneImageTexture { source: path } }
@@ -34,4 +35,38 @@ signals:
 private:
     QString m_source;
     QString m_status;
+};
+
+// The same for a material, of which a scene has hundreds that name one image:
+//   SharedImage { id: image; source: path }
+//   Texture { textureData: image.texture }
+// All in one scene that name an image get one SceneImageTexture, so it is in
+// memory and on the graphics card once. Each scene has its own, as Qt Quick 3D
+// ties what it draws with to the first scene that uses it. texture is null
+// until this is in a scene, and where there is no image to draw.
+class SharedImage : public QQuick3DObject {
+    Q_OBJECT
+    Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(QQuick3DTextureData *texture READ texture NOTIFY textureChanged)
+
+public:
+    explicit SharedImage(QQuick3DObject *parent = nullptr) : QQuick3DObject(parent) {}
+
+    QString source() const { return m_source; }
+    void setSource(const QString &source);
+    QQuick3DTextureData *texture() const { return m_texture.get(); }
+
+signals:
+    void sourceChanged();
+    void textureChanged();
+
+protected:
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
+
+private:
+    void find();
+
+    QString m_source;
+    const void *m_scene = nullptr;
+    std::shared_ptr<SceneImageTexture> m_texture;
 };

@@ -50,4 +50,5 @@ void registerQmlTypes() {
     qmlRegisterType<PanoramaTexture>("Omablend", 1, 0, "PanoramaTexture");
     qmlRegisterType<WindowMemory>("Omablend", 1, 0, "WindowMemory");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
+    qmlRegisterType<SharedImage>("Omablend", 1, 0, "SharedImage");
 }

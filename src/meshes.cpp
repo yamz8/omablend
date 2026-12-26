@@ -531,6 +531,7 @@ QString shadingName(Shading shading) {
     switch (shading) {
     case Shading::Flat: return QStringLiteral("flat");
     case Shading::Smooth: return QStringLiteral("smooth");
+    case Shading::Rounded:
     case Shading::Auto: break;
     }
     return QStringLiteral("auto");

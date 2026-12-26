@@ -787,12 +787,17 @@ struct Kept {
     PolyMesh mesh;
     QVector3D down;
     std::shared_ptr<const HairStrands> strands;
+    // The same once they are let go of here, for as long as something shows them.
+    std::weak_ptr<const HairStrands> shown;
 
     qint64 bytes() const {
         return qint64(roots->roots.size() * sizeof(Root) + roots->sharing.size() * (sizeof(int) + sizeof(roots->combs[0])) + (strands ? strands->points.size() * sizeof(float) : 0));
     }
 };
-constexpr qint64 mostKept = qint64(256) << 20;
+// Little more than what is shown, which is held by what shows it: an animal
+// that moves has other strands at every frame, and those of the frames gone by
+// would pile up.
+constexpr qint64 mostKept = qint64(48) << 20;
 QMutex keptMutex;
 std::deque<Kept> &keptList() {
     static std::deque<Kept> list;
@@ -826,8 +831,12 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
                 continue;
             roots = it->roots;
             if (it->down == down && it->mesh == mesh) {
-                const Kept found = *it;
+                Kept found = *it;
+                if (!found.strands)
+                    found.strands = found.shown.lock();
                 list.erase(it);
+                if (!found.strands && !roots->roots.empty())
+                    break;
                 list.push_front(found);
                 return found;
             }
@@ -856,16 +865,18 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
     }
     const QMutexLocker lock(&keptMutex);
     std::deque<Kept> &list = keptList();
+    made.shown = made.strands;
     list.push_front(made);
     qint64 bytes = 0;
-    qsizetype keep = 0;
-    for (const Kept &one : list) {
-        bytes += one.bytes();
-        if (keep >= 1 && (bytes > mostKept || keep >= 256))
-            break;
-        ++keep;
+    for (size_t i = 0; i < list.size(); ++i) {
+        bytes += list[i].bytes();
+        if (i > 0 && bytes > mostKept)
+            list[i].strands.reset();
     }
-    list.resize(size_t(keep));
+    // Also gone is the skin of what is no longer shown.
+    for (size_t i = list.size(); i-- > 1;)
+        if (i >= 256 || (!list[i].strands && !list[i].roots->roots.empty() && list[i].shown.expired()))
+            list.erase(list.begin() + qptrdiff(i));
     return made;
 }
 

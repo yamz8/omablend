@@ -31,13 +31,35 @@ QVector3D grownBy(const SceneObject &object) {
 }
 } // namespace
 
-void HairGeometry::setStrands(const QVariant &strands) {
-    const auto given = strands.value<std::shared_ptr<const HairStrands>>();
+void HairGeometry::setRows(QAbstractItemModel *rows) {
+    if (rows == m_rows)
+        return;
+    if (m_rows)
+        m_rows->disconnect(this);
+    m_rows = rows;
+    if (rows)
+        connect(rows, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &from, const QModelIndex &to) {
+            if (m_row >= from.row() && m_row <= to.row())
+                take();
+        });
+    take();
+    emit rowsChanged();
+}
+
+void HairGeometry::setRow(int row) {
+    if (row == m_row)
+        return;
+    m_row = row;
+    take();
+    emit rowChanged();
+}
+
+void HairGeometry::take() {
+    const auto given = m_rows && m_row >= 0 ? m_rows->index(m_row, 0).data(HairRows::StrandsRole).value<std::shared_ptr<const HairStrands>>() : nullptr;
     if (given == m_strands)
         return;
     m_strands = given;
     rebuild();
-    emit strandsChanged();
 }
 
 void HairGeometry::setMost(int most) {

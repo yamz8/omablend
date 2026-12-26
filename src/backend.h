@@ -1425,6 +1425,9 @@ private:
     bool setVisibility(const QList<int> &rows, bool visible);
     bool editSelectedTracks(const std::function<bool(SceneObject &object)> &edit);
     void showFrame(int frame);
+    // The object in this row as its mesh is made: the stored one, whose mesh is
+    // kept, unless the frame has another made.
+    const SceneObject &madeAt(int row) const;
     void syncShown();
     void resetAnnounced();
     void updateKeys();

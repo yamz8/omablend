@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstring>
 
+#include <sys/resource.h>
+
 #include "backend.h"
 #include "gpu.h"
 #include "hair.h"
@@ -467,6 +469,56 @@ private slots:
         }
         QVERIFY2(covered[0] > 0.2 && covered[0] < 0.8, qPrintable(QString::number(covered[0])));
         QVERIFY2(std::abs(covered[0] - covered[1]) < 0.1, qPrintable(QString("%1 near, %2 from afar").arg(covered[0]).arg(covered[1])));
+    }
+
+    // An animal that moves has other strands at every frame. Those shown are
+    // had again at once, and those of the frames gone by don't pile up.
+    void whatIsNoLongerShownIsLetGo() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 60000, 'length': 0.3, 'droop': 0.5}]"));
+        SceneObject object = named(backend, "Ball");
+        const auto shown = hairStrands(object, 0);
+        QVERIFY(shown);
+        QVector<std::weak_ptr<const HairStrands>> made;
+        for (int frame = 1; frame <= 40; ++frame) {
+            object.rotation = {float(frame), 0, 0};
+            made << hairStrands(object, 0);
+            QVERIFY(!made.last().expired());
+        }
+        const double each = double(shown->points.size() * sizeof(float)) / (1 << 20);
+        const auto kept = std::count_if(made.cbegin(), made.cend(), [](const auto &one) { return !one.expired(); });
+        QVERIFY2(each * double(made.size()) > 150, qPrintable(QString::number(each)));
+        QVERIFY2(each * double(kept) < 64, qPrintable(QString("%1 of %2 MB").arg(kept).arg(each)));
+        object.rotation = {};
+        QCOMPARE(hairStrands(object, 0), shown);
+    }
+
+    // Nor does a long render take more memory than a short one.
+    void aLongRenderHoldsNoMoreThanAShortOne() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND names no program to draw with.");
+        Backend backend;
+        QVERIFY(apply(backend, "[" + ball + ", " + eye + ", {'op': 'hair', 'object': 'Ball', 'strands': 60000, 'length': 0.3, 'droop': 0.5},"
+                               "{'op': 'key', 'object': 'Ball', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 60, 'value': [90, 0, 0]}]}]"));
+        const QString scene = m_folder.filePath("long.omablend");
+        QVERIFY(backend.saveAs(scene));
+        // The most any so far has taken, so the short one goes first.
+        long most[2] = {0, 0};
+        for (const int which : {0, 1}) {
+            QProcess process;
+            process.start(program, {"render", scene, m_folder.filePath("long.png"), "--size", "160x120", "--frames", which ? "1-40" : "1-6"});
+            QVERIFY(process.waitForFinished(240000));
+            const QByteArray said = process.readAllStandardError();
+            if (process.exitCode() != 0 && said.contains("GPU"))
+                SKIP_WITHOUT_GPU("No GPU renderer here, so nothing is drawn.");
+            QVERIFY2(process.exitCode() == 0, said.constData());
+            rusage used{};
+            QCOMPARE(getrusage(RUSAGE_CHILDREN, &used), 0);
+            most[which] = used.ru_maxrss / 1024;
+        }
+        qInfo("6 frames took %ld MB, 40 took %ld", most[0], most[1]);
+        QVERIFY2(most[1] - most[0] < 80, qPrintable(QString("%1 MB, then %2").arg(most[0]).arg(most[1])));
     }
 
     // Not a promise of speed, which depends on what else runs, but told.

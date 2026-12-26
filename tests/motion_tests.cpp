@@ -24,6 +24,7 @@
 #include "gltfexport.h"
 #include "gltfimport.h"
 #include "gpu.h"
+#include "modifiers.h"
 #include "retime.h"
 #include "scenediff.h"
 #include "sceneops.h"
@@ -165,6 +166,38 @@ class MotionTests : public QObject {
         result.out = process.readAllStandardOutput();
         result.err = process.readAllStandardError();
         return result;
+    }
+
+    // What a frame makes anew is drawn anew. Each stands in a square of its
+    // own, and nothing but the frame moves it: a recipe given the frame, one
+    // given a number with keys, copies as far apart whatever their size, a hole
+    // cut by what goes past, one cut by a recipe, hair on what grows, and
+    // copies of it among particles.
+    static bool startFollowers(Backend &backend) {
+        const QString tower = "'modifiers': [{'type': 'recipe', 'recipe': {'name': 'Tower', 'inputs': {'now': 1}, 'nodes': {'box': {'node': 'cube', 'size': [0.4, '0.3 + 0.015 * now', 0.4]}}, 'result': 'box'}, 'inputs': {'now': '%1'}}]";
+        const QString byFrame = tower.arg("frame");
+        QString text = "[{'op': 'scene', 'width': 640, 'height': 360, 'transparent': true, 'first': 1, 'last': 60},"
+            "{'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 10], 'rotation': [0, 0, 0], 'height': 3.6},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Given', 'position': [-2.4, 0.9, 0], " + byFrame + "},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Keyed', 'position': [-0.8, 0.9, 0], " + tower.arg("1") + "},"
+            "{'op': 'number', 'object': 'Keyed', 'numbers': {'t': 1}}, {'op': 'modifier', 'object': 'Keyed', 'index': 0, 'inputs': {'now': 't'}},"
+            "{'op': 'key', 'object': 'Keyed', 'channel': 'number.t', 'keys': [{'frame': 1, 'value': 1}, {'frame': 60, 'value': 60}]},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Copies', 'position': [0.4, 0.9, 0], 'scale': 0.1, 'modifiers': [{'type': 'array', 'count': 2, 'offset': [0.7, 0, 0]}]},"
+            "{'op': 'key', 'object': 'Copies', 'channel': 'scale', 'keys': [{'frame': 1, 'value': [0.1, 0.1, 0.1]}, {'frame': 60, 'value': [0.6, 0.6, 0.6]}]},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Gate', 'position': [2.4, 0.9, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Passer', 'position': [4, 0.9, 0], 'scale': [0.8, 0.8, 3]},"
+            "{'op': 'key', 'object': 'Passer', 'channel': 'position', 'keys': [{'frame': 1, 'value': [4, 0.9, 0], 'ease': 'linear'}, {'frame': 59, 'value': [0.8, 0.9, 0]}]},"
+            "{'op': 'boolean', 'object': 'Gate', 'with': ['Passer'], 'live': true},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [-2.4, -0.9, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Borer', 'position': [-2.4, -0.9, 0], 'scale': [1.5, 0.8, 3], " + byFrame + "},"
+            "{'op': 'boolean', 'object': 'Wall', 'with': ['Borer'], 'live': true},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Furry', 'position': [-0.8, -0.9, 0], " + byFrame + "},"
+            "{'op': 'hair', 'object': 'Furry', 'strands': 3000, 'length': 0.05},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Seed', 'position': [30, 0, 0], " + byFrame + "},"
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Source', 'position': [0.8, -0.9, 0], 'scale': 0.01},"
+            "{'op': 'particles', 'object': 'Source', 'name': 'Seeds', 'copies': 'Seed', 'emitFrom': 'point', 'showEmitter': false, 'count': 1, 'from': -5, 'to': -4, 'life': 100, 'speed': 0, 'gravity': 0, 'size': 1}]";
+        const Applied made = apply(backend, text.toUtf8().constData());
+        if (!made.ok)
+            qWarning().noquote() << made.error;
+        return made.ok;
     }
 
 private slots:
@@ -759,6 +792,66 @@ private slots:
         QStringList files = QDir(path("b")).entryList(QDir::Files);
         QCOMPARE(files.size(), 3);
         QVERIFY2(files.join(' ').contains("49"), qPrintable(files.join(' ')));
+    }
+
+    // Every view that is drawn asks the model, and asks again when it is told.
+    void theModelTellsOfWhatAFrameMakes() {
+        Backend backend;
+        QVERIFY(startFollowers(backend));
+        QHash<int, PolyMesh> drawn;
+        const auto ask = [&](int row) { drawn[row] = backend.data(backend.index(row), Backend::MeshRole).value<PolyMesh>(); };
+        for (int row = 0; row < backend.rowCount(); ++row)
+            ask(row);
+        const QHash<int, PolyMesh> before = drawn;
+        connect(&backend, &QAbstractItemModel::dataChanged, this, [&](const QModelIndex &from, const QModelIndex &to, const QList<int> &roles) {
+            for (int row = from.row(); row <= to.row(); ++row)
+                if (roles.isEmpty() || roles.contains(Backend::MeshRole))
+                    ask(row);
+        });
+        for (const int frame : {30, 45, 1}) {
+            backend.setCurrentFrame(frame);
+            int changed = 0;
+            for (int row = 0; row < backend.rowCount(); ++row) {
+                SceneObject shown = backend.shownAt(frame)[row];
+                if (!shown.hasMesh())
+                    continue;
+                shown.evaluated = nullptr;
+                QVERIFY2(drawn[row] == drawnMesh(shown), qPrintable(QString("%1 at frame %2").arg(shown.name).arg(frame)));
+                changed += !(drawn[row] == before[row]);
+            }
+            QCOMPARE(changed, frame == 1 ? 0 : 8);
+        }
+    }
+
+    // And the quick render shows what the traced one does, which has always
+    // gone by the scene at the frame.
+    void theQuickRenderShowsTheFrame() {
+        Backend backend;
+        QVERIFY(startFollowers(backend));
+        QVERIFY(backend.saveAs(path("f.omablend")));
+        const Result quick = run({"render", "f.omablend", "quick.png", "--frames", "1,30"});
+        if (quick.err.contains("needs a GPU"))
+            SKIP_WITHOUT_GPU("No GPU renderer here, so no frames are drawn.");
+        QVERIFY2(quick.code == 0, quick.err.constData());
+        const Result traced = run({"render", "f.omablend", "traced.png", "--frame", "30", "--traced", "--samples", "8", "--no-denoise"});
+        QVERIFY2(traced.code == 0, traced.err.constData());
+        const QImage first(path("quick-0001.png")), then(path("quick-0030.png")), right(path("traced.png"));
+        QCOMPARE(then.size(), QSize(640, 360));
+        QCOMPARE(right.size(), QSize(640, 360));
+        const char *names[] = {"Given", "Keyed", "Copies", "Gate", "Wall", "Furry", "Seeds"};
+        for (int i = 0; i < 7; ++i) {
+            const auto covered = [&](const QImage &image) {
+                double sum = 0;
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 160; ++x)
+                        sum += image.pixelColor(i % 4 * 160 + x, i / 4 * 180 + y).alphaF();
+                return sum;
+            };
+            const double was = covered(first), is = covered(then), should = covered(right);
+            const QString said = QString("%1 covers %2 pixels, traced %3, and %4 at the first frame").arg(names[i]).arg(is).arg(should).arg(was);
+            QVERIFY2(should > 500 && std::abs(is - should) < 0.05 * should, qPrintable(said));
+            QVERIFY2(std::abs(was - should) > 0.15 * should, qPrintable(said));
+        }
     }
 };
 
