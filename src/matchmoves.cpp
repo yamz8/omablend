@@ -273,7 +273,19 @@ void Moves::turn(Hold *hold) const {
     if (hold->how == Hold::Both || (hold->how == Hold::Cast && dot(out, out) > 0)) {
         face = cross(cross(out, across), ray);
     } else if (hold->how == Hold::Outward) {
-        face = out;
+        // The rim of what has few faces is a side of one of them, and that of what
+        // has many as good as round. A pipe that is bent slides far along itself,
+        // so it is worth knowing which: the one that runs as the edge is seen to.
+        const Far run = cross(side(), ray);
+        const double size = length(run);
+        const auto alike = [&](const Far &way) {
+            const double right = dot(way, view.right), down = -dot(way, view.up);
+            return std::abs(right * double(edge.nx) + down * double(edge.ny)) / std::hypot(right, down);
+        };
+        const Far way = size > 0 ? run * ((dot(run, out) < 0 ? -1 : 1) / size) : out;
+        if (dot(way, out) > 0.7 && alike(way) > alike(out))
+            way.into(hold->out);
+        face = Far(hold->out);
     } else if (skinned) {
         const Far way(hold->side.way);
         const QMatrix4x4 inward = body.place.inverted();

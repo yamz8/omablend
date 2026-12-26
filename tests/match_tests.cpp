@@ -450,6 +450,25 @@ private slots:
         NEAR(outcome, "Box.001.move[0]", -0.05, 0.004);
     }
 
+    // The points of a path slide what is made of it along itself, which is no
+    // move of its rim.
+    void aBentPipeIsFound() {
+        Backend scene;
+        QVERIFY(apply(scene, "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [5, 0.1, 5], 'color': '#a09080'},"
+                             "{'op': 'add', 'kind': 'cube', 'name': 'Block', 'position': [-0.9, 0.25, -0.3], 'scale': [0.5, 0.5, 0.5], 'color': '#40608a'},"
+                             "{'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, 0.7, 0], [0.5, 0.9, 0.1], [0.9, 0.6, 0.2]], 'radius': 0.05, 'color': '#b04030'},"
+                             "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0]},"
+                             "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.8, 1.4, 2.8], 'lookAt': [0, 0.35, 0], 'fov': 38}]"));
+        const QImage photo = traced(scene);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [1, 1.5, 2.6], 'lookAt': [0, 0.35, 0], 'fov': 41}]"));
+        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, {'fit': [0.4, 0.9]}, 0],"
+                                              "[{'fit': [0.3, 0.7]}, {'fit': [0.7, 1.1], 'from': 0.8}, 0.1], [{'fit': [0.7, 1.1], 'from': 1}, {'fit': [0.4, 0.8], 'from': 0.7}, 0.2]],"
+                                              "'radius': {'fit': [0.03, 0.08]}, 'color': '#b04030'}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.4}, 'lookAt': [0, {'fit': [0.1, 0.6]}, 0], 'fov': {'fit': 8}}]", photo);
+        NEAR(outcome, "Pipe.path[1][1]", 0.7, 0.01);
+        NEAR(outcome, "Pipe.path[2][0]", 0.5, 0.01);
+        NEAR(outcome, "Pipe.path[2][1]", 0.9, 0.01);
+    }
+
     // On one processor a fit once came to rest some way off, where the picture
     // was the same but for its last figures. Where it begins mustn't matter then.
     void whereItBeginsMakesNoDifference() {
@@ -529,13 +548,14 @@ private slots:
         for (size_t k = 0; k < n; ++k) {
             const Match::OpenNumber &number = fitter.numbers()[qsizetype(k)];
             // Where it is made again an edge is found to some hundredths of a
-            // pixel, so what hardly moves can't be told apart by that.
+            // pixel, more on a ball that turns, so what hardly moves can't be told
+            // apart by that.
             const double tenth = (number.most - number.least) / 10;
             std::vector<double> sizes, off;
             for (size_t i = 0; i < count; ++i)
                 if (made[i * n + k] != 0)
                     sizes.push_back(double(std::abs(made[i * n + k])) * tenth);
-            const double size = std::max(1.0, sizes.empty() ? 0 : Match::middleOf(sizes, 0.7));
+            const double size = std::max(1.25, sizes.empty() ? 0 : Match::middleOf(sizes, 0.7));
             for (size_t i = 0; i < count; ++i)
                 if (made[i * n + k] != 0 || told[i * n + k] != 0)
                     off.push_back(double(std::abs(made[i * n + k] - told[i * n + k])) * tenth / size);

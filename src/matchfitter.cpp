@@ -209,12 +209,18 @@ double Fitter::pinsOff(const Values &values) {
 }
 
 void Fitter::addMade(const PathTrace::SceneCopy &copy) {
-    // A blend that keeps its skin is only told what it is made of now.
-    double faces = 0;
+    // A blend that keeps its skin is only told what it is made of now. The more
+    // that is made of, the longer each face of its skin takes.
+    double work = 8000;
     for (const PathTrace::SceneCopy::Body &body : copy.bodies)
-        if (!RoughBlends::keepSkin() && body.part <= 0 && !m_there.contains(body.mesh.vertices.constData()))
-            faces += double(body.mesh.faces.size());
-    add(8000 + 5 * faces);
+        if (!RoughBlends::keepSkin() && body.part <= 0 && !m_there.contains(body.mesh.vertices.constData())) {
+            double each = 5;
+            if (body.mesh.blend)
+                for (const BlendPart &part : body.mesh.blend->parts)
+                    each += 0.12 * double(std::max<qsizetype>(1, part.points.size()));
+            work += each * double(body.mesh.faces.size());
+        }
+    add(work);
 }
 
 void Fitter::say(double on) {
