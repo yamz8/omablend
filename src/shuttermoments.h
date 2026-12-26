@@ -31,6 +31,10 @@ public:
     // The scene at a time from 0, the opening, to 1, the closing.
     QVector<SceneObject> at(double time);
 
+    // Whether what is made of an object, or what grows on it, may be another at
+    // some time than at the frame: hair hangs down however its object turns.
+    bool mayBend(int row) const { return m_reshaped[row] || (m_courses.count(row) && !m_stored[row].hairs.isEmpty()); }
+
     // How far anything in the picture goes in it from the opening to the
     // closing, in pixels, along its way: as far as something seen goes the
     // farthest. camera is the row of the one looked through, and size that of

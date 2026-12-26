@@ -390,6 +390,29 @@ private slots:
         QVERIFY2(std::abs(through - 0.75f) < 0.06f, qPrintable(QString::number(through)));
     }
 
+    // And traced: a bulb six times white is seen an eighth of the time.
+    void aTracedStreakIsAsBright() {
+        if (!PathTrace::available())
+            QSKIP("built without Embree");
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op':'scene','width':192,'height':108,'shutter':0.5,'background':'#000000','view':'standard','environment':{'kind':'studio','strength':0}},"
+                               "{'op':'add','kind':'camera','name':'Eye','position':[0,0,6],'rotation':[0,0,0],'fov':40},"
+                               "{'op':'add','kind':'cube','name':'Bulb','scale':[0.5,2,0.1],'color':'#ffffff','emission':6}" + moves("Bulb", "position", "[-8,0,0]", "[8,0,0]") + "]"));
+        backend.setCurrentFrame(24);
+        const QVector<SceneObject> shown = backend.objects();
+        PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, backend.environment());
+        PathTrace::Eye eye = PathTrace::Eye::of(shown[0], shown);
+        PathTrace::addMotion(&copy, &eye, backend.storedObjects(), 0, 24, 0.5);
+        PathTrace::Settings settings;
+        settings.size = small, settings.samples = 1024, settings.denoise = false, settings.background = "#000000", settings.view = backend.renderSettings().view;
+        const QImage image = PathTrace::render(copy, eye, settings).image;
+        double middle = 0;
+        for (int x = 90; x < 102; ++x)
+            for (int y = 48; y < 60; ++y)
+                middle += double(lightOf(qGreen(image.pixel(x, y)))) / 144;
+        QVERIFY2(std::abs(middle - 0.75) < 0.05, qPrintable(QString::number(middle)));
+    }
+
     // Quick and traced smear the same way over the same place: the share of
     // each column that a dark thing takes from a bright wall.
     void asTheTracedOne() {
@@ -423,6 +446,109 @@ private slots:
             QVERIFY(dark > 0.1);
             QVERIFY2(most < 0.03, qPrintable(QString::number(most)));
         }
+    }
+
+    // What bends is where a plain render has it, at as many times as it takes.
+    void whatBendsGoesOn_data() {
+        QTest::addColumn<QString>("scene");
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("bends");
+        const auto add = [](const char *title, const QString &scene, const char *name, bool bends) { QTest::newRow(title) << scene + "]" << name << bends; };
+        add("skin", room + arm, "Arm", true);
+        add("shape key", room + ", {'op':'add','kind':'mesh','name':'Flat','mesh':{'vertices':[[0,0,0],[1,0,0],[1,0,-1],[0,0,-1]],'faces':[[0,1,2,3]]}}"
+                                 ", {'op':'add','kind':'mesh','name':'Bent','mesh':{'vertices':[[0,0,0],[1,0,0],[1,0,-1],[0,1,-1]],'faces':[[0,1,2,3]]}}"
+                                 ", {'op':'shape','object':'Flat','name':'up','from':'Bent'}, {'op':'remove','object':'Bent'}" + moves("Flat", "shape.up", "0", "1"), "Flat", true);
+        add("recipe", room + row.arg("frame", "3", "now * now * 0.2"), "Row", true);
+        add("recipe that has more all at once", room + row.arg("frame", "if(now > 24.1, 5, 3)", "now * 2"), "Row", true);
+        add("recipe that leaps from frame to frame", room + row.arg("floor(frame)", "3", "now * 2"), "Row", false);
+        add("ball that only goes", room + ball + moves("Ball", "position", "[-2,0,0]", "[2,0,0]"), "Ball", false);
+    }
+    void whatBendsGoesOn() {
+        QFETCH(QString, scene);
+        QFETCH(QString, name);
+        QFETCH(bool, bends);
+        Backend backend;
+        QString why;
+        QVERIFY2(apply(backend, scene, &why), qPrintable(why));
+        backend.setCurrentFrame(24);
+        const QVector<SceneObject> shown = backend.objects();
+        PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, backend.environment());
+        PathTrace::Eye eye;
+        PathTrace::addMotion(&copy, &eye, backend.storedObjects(), rowOf(shown, "Eye"), 24, 0.5);
+        const int row = rowOf(shown, name);
+        const auto body = std::find_if(copy.bodies.cbegin(), copy.bodies.cend(), [&](const PathTrace::SceneCopy::Body &one) { return one.row == row; });
+        QVERIFY(body != copy.bodies.cend());
+        QCOMPARE(!body->bends.isEmpty(), bends);
+        QVERIFY(!copy.coarseBends);
+        if (!bends)
+            return;
+        const qsizetype ways = body->bends.size() - 1;
+        QVERIFY(ways >= 1 && ways <= 32);
+        ShutterMoments moments(backend.storedObjects(), shown, 24, 0.5);
+        // Halfway between two times as well as at them. One that is held has a
+        // corner in its way, which the times needn't fall on.
+        double far = 0;
+        for (int half = 0; half <= 2 * ways; ++half) {
+            const QVector<QVector3D> then = drawnMesh(moments.at(double(half) / double(2 * ways))[row]).vertices;
+            const QVector<QVector3D> &a = body->bends[half / 2], &b = body->bends[(half + 1) / 2];
+            QCOMPARE(then.size(), a.size());
+            for (qsizetype i = 0; i < then.size(); ++i)
+                far = std::max(far, double((then[i] - (a[i] + b[i]) / 2).length()));
+        }
+        QVERIFY2(far < 0.004, qPrintable(QString("%1 off over %2 stretches").arg(far).arg(ways)));
+        // With little room there are fewer, and it is said.
+        if (ways > 2) {
+            PathTrace::SceneCopy little = PathTrace::SceneCopy::of(shown, backend.environment());
+            PathTrace::addMotion(&little, &eye, backend.storedObjects(), rowOf(shown, "Eye"), 24, 0.5, 1);
+            QVERIFY(little.coarseBends);
+            for (const PathTrace::SceneCopy::Body &one : std::as_const(little.bodies))
+                QVERIFY(one.bends.size() <= 3);
+        }
+    }
+
+    // The traced picture of what bends is the mean of traced stills of it, also of
+    // its own light, its hair and where it moves meanwhile. Nothing is brighter
+    // than a picture shows, or the stills would say less than the light is.
+    void aTracedBendIsTheMeanOfItsMoments_data() {
+        QTest::addColumn<QString>("scene");
+        const auto add = [](const char *name, const QString &scene) { QTest::newRow(name) << room + scene + "]"; };
+        const QString floor = ", {'op':'add','kind':'cube','name':'Floor','position':[0,-1.8,0],'scale':[8,0.1,8],'color':'#a0a0a0'}";
+        add("skin", arm + floor);
+        add("skin that glows", arm + floor + ", {'op':'set','object':'Arm','emission':1}, {'op':'scene','environment':{'kind':'studio','strength':0}}");
+        add("recipe that glows and moves", row.arg("frame", "3", "(now * 2 - 48) * (index - 1)") + floor + moves("Row", "rotation", "[0,0,0]", "[0,0,60]")
+                                              + ", {'op':'set','object':'Row','emission':1,'scale':[1,1.5,1]}, {'op':'scene','environment':{'kind':'studio','strength':0}}");
+        add("fur on a skin", arm + ", {'op':'hair','object':'Arm','name':'Fur','strands':3000,'length':0.4,'thickness':0.03,'color':'#403020'}");
+    }
+    void aTracedBendIsTheMeanOfItsMoments() {
+        if (!PathTrace::available())
+            QSKIP("built without Embree");
+        QFETCH(QString, scene);
+        Backend backend;
+        QVERIFY(apply(backend, scene));
+        backend.setCurrentFrame(24);
+        const QVector<SceneObject> shown = backend.objects();
+        PathTrace::Settings settings;
+        settings.size = {64, 36}, settings.denoise = false;
+        const auto traced = [&](const QVector<SceneObject> &objects, bool blurred, int samples) {
+            PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
+            PathTrace::Eye eye = PathTrace::Eye::of(named(objects, "Eye"), objects);
+            if (blurred)
+                PathTrace::addMotion(&copy, &eye, backend.storedObjects(), rowOf(shown, "Eye"), 24, 0.5);
+            settings.samples = samples;
+            return PathTrace::render(copy, eye, settings).image;
+        };
+        const QImage blurred = traced(shown, true, 1024), still = traced(shown, false, 256);
+        ShutterMoments moments(backend.storedObjects(), shown, 24, 0.5);
+        Mean mean;
+        constexpr int count = 32;
+        for (int i = 0; i < count; ++i)
+            mean.add(traced(moments.at((i + 0.5) / count), false, 64));
+        const auto [typical, most] = mean.apart(blurred);
+        const auto [sharp, sharpest] = mean.apart(still);
+        qInfo("%.5f off the mean and %.5f at most; the still %.5f and %.5f", typical, most, sharp, sharpest);
+        QVERIFY2(typical < 0.0025, qPrintable(QString::number(typical)));
+        QVERIFY2(most < 0.02, qPrintable(QString::number(most)));
+        QVERIFY(sharpest > 2 * most);
     }
 
     // The halo: what an old scene has of it is what it always had.

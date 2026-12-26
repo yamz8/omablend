@@ -24,15 +24,23 @@
 // stands where it was at the jump. So has it only what is seen at the frame,
 // and only the camera that is looked through then, wherever a cut falls.
 //
-// Only places move, and a camera's lens. Colours, materials, the strength of
-// a light and the shape of a mesh are those of the frame. A plain render goes further and
-// has shapes change meanwhile too: see shuttermoments.h.
+// What bends, a skin, a shape key, a recipe, a cloth and the hair on it, has its
+// points at evenly spread times as well, at most 32 stretches of them, and as
+// many as are needed for the straight ways between them to look the same. They
+// are where a plain render has them (see shuttermoments.h), which holds a shape
+// that leaps, or has other points all at once, at the frame's side of that. What
+// can't be told point by point even so is as at the frame. All of it takes no
+// more than mostBent bytes: there are fewer times where it would.
+//
+// Colours, materials and the strength of a light are those of the frame.
 namespace PathTrace {
+
+constexpr qint64 mostBent = qint64(1) << 30;
 
 // Writes into a copy of the scene as shown at the frame, and into the eye on
 // it, what moves. The objects are as stored, in the order of those the copy
 // was made of; camera is the row of the one the eye is. With a shutter of 0,
 // or where nothing moves, both stay exactly as they were.
-void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter);
+void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent = PathTrace::mostBent);
 
 } // namespace PathTrace

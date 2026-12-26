@@ -69,6 +69,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
             grown.color = hair.color, grown.tip = hair.tip();
             grown.material.roughness = hair.roughness;
             grown.row = int(row);
+            grown.hair = int(i);
             grown.name = object.name, grown.key = object.key, grown.partName = hair.name;
             if (!object.key.isEmpty())
                 grown.materialId = object.key + "/hair/" + hair.name;
@@ -87,7 +88,7 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
                    && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
-                   && a.strands == b.strands && a.tip == b.tip
+                   && a.strands == b.strands && a.tip == b.tip && a.bends == b.bends && a.sways == b.sways
                    && (a.grains == b.grains || (a.grains && b.grains && *a.grains == *b.grains));
            });
 }
