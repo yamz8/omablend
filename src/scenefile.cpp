@@ -670,6 +670,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                     return bad("ground");
                 object.ground.with << key.toString();
             }
+            // An older Omablend keeps this as it is, also where it took the keys away.
+            if (!trackFor(object.tracks, Channel::Position))
+                object.ground = {};
         }
         dropLostShapes(&object);
         object.extra = unknownIn(entry, objectFields, objectParts);

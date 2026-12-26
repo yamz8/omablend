@@ -5,7 +5,9 @@
 #include <QSet>
 #include <QVector3D>
 #include <QVector>
+#include <algorithm>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -34,6 +36,12 @@ public:
     // below every height where there is nothing.
     double topOver(float x0, float x1, float z0, float z1) const;
 
+    // From above, a rectangle along X and Z.
+    struct Area {
+        float x0, x1, z0, z1;
+        bool holds(float fromX, float toX, float fromZ, float toZ) const { return fromX >= x0 && toX <= x1 && fromZ >= z0 && toZ <= z1; }
+    };
+
 private:
     friend class MovingGround;
     // The triangles of an object, where they are in the scene, or in its own space
@@ -49,7 +57,11 @@ private:
         }
     };
     Ground() = default;
-    static std::shared_ptr<const TriangleTree> treeOf(const SceneObject &object, const QMatrix4x4 &place);
+    // Of the triangles over those areas, or of all of them where there are none.
+    static std::shared_ptr<const TriangleTree> treeOf(const SceneObject &object, const QMatrix4x4 &place, const std::vector<Area> &areas = {});
+    bool isKnown(float x0, float x1, float z0, float z1) const {
+        return m_areas.empty() || std::any_of(m_areas.cbegin(), m_areas.cend(), [&](const Area &one) { return one.holds(x0, x1, z0, z1); });
+    }
     void add(const Surface &surface);
     template <typename Work>
     void each(const Work &work) const {
@@ -61,24 +73,33 @@ private:
 
     std::shared_ptr<const Ground> m_still; // What of it is the same at every frame.
     std::vector<Surface> m_surfaces;
+    // Where only a part was kept: the areas it is of, and whom to ask of the rest.
+    std::vector<Area> m_areas;
+    std::function<std::shared_ptr<const Ground>()> m_whole;
     float m_top = -std::numeric_limits<float>::infinity(), m_size = 1;
 };
 
 // A ground whose parts may move, over some frames in a row. What keeps its shape is
-// kept once, however many the frames, and only what bends is made for each of them,
-// as many as fit in some room, and again when it is asked for after that.
+// kept once, however many the frames. What bends is made for each of them, and of that
+// is kept what is near those that go over it, as much as fits in some room. What is
+// asked for after all is made again.
 class MovingGround {
 public:
     // Those of rows that aren't in always count only while they are drawn.
     MovingGround(const QVector<SceneObject> &stored, const QVector<int> &rows, const QSet<int> &always, int first);
-    // Of the frames one by one from the first on, where all is at each.
-    void addFrame(const QVector<Pose> &poses);
+    // Of the frames one by one from the first on, where all is at each, and where the
+    // ground will most likely be asked about; none for all over.
+    void addFrame(const QVector<Pose> &poses, const std::vector<Ground::Area> &areas = {});
     bool moves() const { return !m_moving.empty(); }
     // Whether anything of it is there at any of the frames.
     bool isThere() const;
     std::shared_ptr<const Ground> at(size_t frame) const;
+    // How many triangles are kept now.
+    qsizetype held() const;
 
 private:
+    std::shared_ptr<const Ground> made(size_t frame, const std::vector<Ground::Area> &areas) const;
+    void keep(size_t frame, const std::shared_ptr<const Ground> &made) const;
     struct Moving {
         int row;
         bool always, bends;
@@ -93,7 +114,10 @@ private:
     int m_first;
     std::shared_ptr<const Ground> m_still;
     mutable std::vector<Moving> m_moving;
+    std::vector<std::vector<Ground::Area>> m_areas;            // By frame.
     mutable std::vector<std::shared_ptr<const Ground>> m_made; // By frame.
+    mutable size_t m_wholeAt = 0;                              // The frame of the last that was made whole after all.
+    mutable std::shared_ptr<const Ground> m_whole;
     mutable std::deque<size_t> m_bent;                         // The frames made with something that bends, the first made first.
     mutable qsizetype m_triangles = 0;                         // Of all of those.
 };

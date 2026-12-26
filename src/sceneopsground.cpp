@@ -110,7 +110,7 @@ std::optional<QVector<Track>> withoutGround(const SceneObject &object, bool asIt
         }
         const bool whole = now && std::all_of(made->keys.cbegin(), made->keys.cend(), [&](const Key &key) { return keyAt(now, key.frame); });
         if (!whole) {
-            *error = QString("%1 was put on the ground before, and since then some of its %2 keys were moved in time or taken away, so what it was "
+            *error = QString("%1 was put on the ground before, and since then some of its %2 keys were taken away or moved, so what it was "
                              "before can't be told from them: give \"from\": \"before\" to begin from how it was before the last time, or \"now\" to take the keys as they are for a motion on level ground")
                          .arg(nameOf(object), channelName(channel));
             return std::nullopt;
@@ -429,6 +429,8 @@ private:
         m_scene = stored();
         for (int id : m_ids + m_body + m_left) {
             SceneObject &object = m_scene[m_run.rowOf(id)];
+            if (m_apart.contains(id) && !object.ground.isSet())
+                m_twice << id;
             m_again = m_again || (object.ground.isSet() && from != "now");
             if (from == "before") {
                 for (Channel channel : groundedChannels)
@@ -591,7 +593,21 @@ private:
                 walker.low.push_back(0);
                 putAt(&walker, walker.now.size() - 1, poses[walker.row]);
             }
-            m_ground->addFrame(poses);
+            // It is asked about where they are, and a little ahead and aside of that where
+            // one waits before a stair or is moved off its edge.
+            std::vector<Ground::Area> areas;
+            const size_t f = m_poses.size() - 1;
+            for (const Walker &walker : m_walkers) {
+                constexpr float inf = std::numeric_limits<float>::infinity();
+                Ground::Area area{inf, -inf, inf, -inf};
+                for (const V &p : walker.points) {
+                    const V at = walker.flat[f].map(p);
+                    area = {std::min(area.x0, at.x()), std::max(area.x1, at.x()), std::min(area.z0, at.z()), std::max(area.z1, at.z())};
+                }
+                const float room = walker.size;
+                areas.push_back({area.x0 - room, area.x1 + room, area.z0 - room, area.z1 + room});
+            }
+            m_ground->addFrame(poses, areas);
         }
         if (!m_ground->isThere())
             return fail(QString("on: all of that is hidden, and what isn't drawn is no ground. To use %1 all the same, name it by itself").arg(nameOf(m_run.object(m_on.first()))));
@@ -1122,6 +1138,16 @@ private:
         QJsonArray told;
         for (const Goal &goal : goals)
             told << writeOne(goal, parents[goal.row]);
+        // All in one, as each change to the scene costs as much as the scene is large.
+        QList<int> ids;
+        for (const Goal &goal : goals)
+            ids << goal.id;
+        m_run.backend.editRigs(ids, [&](SceneObject &one) {
+            const SceneObject &made = std::as_const(m_scene)[m_run.rowOf(one.id)];
+            one.tracks = made.tracks;
+            one.ground = made.ground;
+            return true;
+        });
         m_outcome->extra.insert("grounded", told);
     }
 
@@ -1214,11 +1240,6 @@ private:
         for (int id : std::as_const(with))
             memory.with << m_run.object(id).key;
         object.ground = memory;
-        m_run.backend.editRigs({goal.id}, [&](SceneObject &one) {
-            one.tracks = object.tracks;
-            one.ground = memory;
-            return true;
-        });
         m_outcome->ids << goal.id;
         const auto keys = [](const QVector<Track> &tracks) {
             const Track *track = trackFor(tracks, Channel::Position);
@@ -1274,6 +1295,9 @@ private:
             if (m_op.value("tilt").toBool() && walker.rolls)
                 said << QString("%1 turns over as it goes, so it isn't tilted").arg(name);
         }
+        for (int id : std::as_const(m_twice))
+            trouble << QString("%1 was put on the ground with that before, and what it did until then is no longer remembered: if its keys are still those, it is raised twice now")
+                           .arg(nameOf(m_run.object(id)));
         for (const QString &one : std::as_const(m_trouble))
             trouble << one;
         if (!said.isEmpty())
@@ -1289,7 +1313,7 @@ private:
     QVector<int> m_ids, m_body, m_on;
     QHash<int, QVector<int>> m_feet; // What stands for each body.
     // Of the last time: the bodies, those that aren't any more, and what is done with it as it was then.
-    QVector<int> m_had, m_left, m_joined, m_apart;
+    QVector<int> m_had, m_left, m_joined, m_apart, m_twice;
     QSet<QString> m_gone;
     QVector<int> m_named, m_unseen; // Of the ground, those that weren't swept in, and which of those are hidden.
     QVector<SceneObject> m_scene; // With the ground taken away, and then as it is written.

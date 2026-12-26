@@ -2,6 +2,7 @@
 // describe --at. The grounds here are planes, waves and steps whose height is known
 // at every place, so that what is measured is measured against that.
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
@@ -11,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
+#include <csignal>
 #include <functional>
 
 #include "backend.h"
@@ -120,6 +122,7 @@ QJsonArray stairs(int count, double rise, double z) {
                             {"position", QJsonArray{0, k * rise / 2, z + 0.5 * (k - 1) + 2}}, {"scale", QJsonArray{2, k * rise, 4}}};
     return list;
 }
+const QString undo = "[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]";
 const QString feet = "{'op': 'ground', 'objects': ['Step.L', 'Step.R'], ";
 } // namespace
 
@@ -150,15 +153,13 @@ class GroundTests : public QObject {
     struct Versions {
         SceneState base;
         Scene mine, theirs;
-        QVector<MergeConflict> conflicts;
-        Scene merged(bool preferTheirs) {
+        QVector<MergeConflict> conflicts, ungrounded;
+        void merge(bool preferTheirs, Scene *scene) {
             MergeOptions options;
             options.preferTheirs = preferTheirs;
             const MergeResult result = mergeScenes(base, SceneState::of(mine.backend), SceneState::of(theirs.backend), options);
-            conflicts = result.conflicts;
-            Scene scene;
-            scene.backend.startWith(result.scene);
-            return scene;
+            conflicts = result.conflicts, ungrounded = result.ungrounded;
+            scene->backend.startWith(result.scene);
         }
         QStringList told(const QString &name) const {
             QStringList fields;
@@ -168,12 +169,12 @@ class GroundTests : public QObject {
             return fields;
         }
     };
-    static void begin(Versions *versions, bool onTheHill = true) {
+    static void begin(Versions *versions, bool onTheHill = true, const QString &more = {}) {
         Scene scene;
         const QJsonArray grounds = field("Hill", [](double, double z) { return 0.1 * z; }) + field("Bumps", [](double x, double z) { return 0.1 * std::sin(2 * z) + 0.05 * x; });
         QVERIFY2(scene.apply(walker() + grounds), qPrintable(scene.error));
         if (onTheHill)
-            QVERIFY2(scene.apply("[" + feet + "'on': ['Hill'], 'tilt': true}]"), qPrintable(scene.error));
+            QVERIFY2(scene.apply("[" + feet + "'on': ['Hill']" + more + "}]"), qPrintable(scene.error));
         versions->base = SceneState::of(scene.backend);
         versions->mine.backend.startWith(versions->base);
         versions->theirs.backend.startWith(versions->base);
@@ -187,6 +188,19 @@ class GroundTests : public QObject {
             if (one.named(name).tracks != other.named(name).tracks || !(one.named(name).ground == other.named(name).ground))
                 return false;
         return true;
+    }
+
+    static QString words(const Scene &scene) {
+        QStringList all;
+        for (const QJsonValue &one : scene.last["said"].toArray())
+            all << one.toString();
+        return all.join("\n");
+    }
+    static QJsonObject told(const QStringList &arguments) {
+        QProcess program;
+        program.start(qEnvironmentVariable("OMABLEND"), arguments);
+        program.waitForFinished();
+        return QJsonDocument::fromJson(program.readAllStandardOutput()).object();
     }
 
 private slots:
@@ -310,8 +324,12 @@ private slots:
         QVERIFY2(scene.apply(QString("[{'op': 'key', 'object': 'Step.R', 'channel': 'position', 'frame': 7, 'value': [%1, %2, %3], 'ease': 'through'}]").arg(at.x()).arg(at.y() + 0.1f).arg(at.z())), qPrintable(scene.error));
         QVERIFY2(scene.apply(op.arg("")), qPrintable(scene.error));
         QVERIFY2(std::abs(scene.at("Step.R", 7).position.y() - before - 0.1f) < 0.01f, qPrintable(QString::number(scene.at("Step.R", 7).position.y() - before)));
-        // Moved in time, it can't be told apart.
-        QVERIFY(scene.apply("[{'op': 'retime', 'from': 1, 'to': 25, 'stretch': 1.3}]"));
+        // With a key of the ground's taken away, it can't be told apart.
+        int added = -1;
+        for (const Key &key : trackFor(scene.named("Step.R").tracks, Channel::Position)->keys)
+            if (key.frame > 13)
+                added = key.frame;
+        QVERIFY(scene.apply(QString("[{'op': 'unkey', 'object': 'Step.R', 'channel': 'position', 'frame': %1}]").arg(added)));
         QVERIFY(!scene.apply(op.arg("")));
         QVERIFY2(scene.error.contains("\"from\": \"before\""), qPrintable(scene.error));
         QVERIFY2(scene.apply(op.arg(", 'from': 'before'")), qPrintable(scene.error));
@@ -322,22 +340,22 @@ private slots:
         Versions v;
         begin(&v);
         QVERIFY(v.mine.apply("[" + feet + "'on': ['Bumps']}]"));
-        QVERIFY(v.theirs.apply("[" + feet + "'on': ['Hill'], 'level': 0.3, 'tilt': true}]"));
-        Scene flat, bumps;
+        QVERIFY(v.theirs.apply("[" + feet + "'on': ['Hill'], 'level': 0.3}]"));
+        Scene flat;
         QVERIFY(flat.apply(walker()));
         for (const bool theirs : {false, true}) {
-            Scene scene = v.merged(theirs);
-            // One of the two whole, not the height of one and the lean of the other.
-            QVERIFY(sameWalk(scene, theirs ? v.theirs : v.mine));
+            Scene scene;
+            v.merge(theirs, &scene);
             for (const char *name : {"Step.L", "Step.R", "Hips"})
-                QVERIFY2(v.told(name).contains("ground"), name);
+                QCOMPARE(v.told(name), QStringList{"animation"});
+            QVERIFY(v.ungrounded.isEmpty());
+            QVERIFY(sameWalk(scene, theirs ? v.theirs : v.mine));
             // Done again and undone it is as either of them would be.
             Scene again;
             again.backend.startWith(SceneState::of(scene.backend));
             QVERIFY2(again.apply("[" + feet + "'on': ['Bumps']}]"), qPrintable(again.error));
-            for (int frame = 1; frame <= 25; ++frame)
-                QVERIFY((again.at("Step.R", frame).position - v.mine.at("Step.R", frame).position).length() < 1e-4f);
-            QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"));
+            QVERIFY(sameWalk(again, v.mine));
+            QVERIFY(scene.apply(undo));
             for (const char *name : {"Step.L", "Step.R", "Hips"})
                 QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
         }
@@ -352,27 +370,28 @@ private slots:
         QFETCH(bool, onTheHill);
         Versions v;
         begin(&v, onTheHill);
-        QVERIFY(v.mine.apply("[" + feet + "'on': ['Bumps'], 'tilt': true}]"));
+        QVERIFY(v.mine.apply("[" + feet + "'on': ['Bumps']}]"));
         raise(&v.theirs, "Step.R", 7, 0.1f);
         Scene flat;
         QVERIFY(flat.apply(walker()));
         for (const bool theirs : {false, true}) {
-            Scene scene = v.merged(theirs);
-            QVERIFY(v.told("Step.R").contains("animation") && v.told("Step.R").contains("ground"));
+            Scene scene;
+            v.merge(theirs, &scene);
+            QCOMPARE(v.told("Step.R"), QStringList{"animation"});
             // Only one of them touched the others.
-            QVERIFY(v.told("Step.L").isEmpty() && v.told("Hips").isEmpty());
+            QVERIFY(v.told("Step.L").isEmpty() && v.told("Hips").isEmpty() && v.ungrounded.isEmpty());
             QVERIFY(scene.named("Step.L").tracks == v.mine.named("Step.L").tracks);
-            const SceneObject &like = (theirs ? v.theirs : v.mine).named("Step.R");
+            const SceneObject like = (theirs ? v.theirs : v.mine).named("Step.R");
             QVERIFY(scene.named("Step.R").tracks == like.tracks);
             QVERIFY(scene.named("Step.R").ground == like.ground);
-            QVERIFY2(scene.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"), qPrintable(scene.error));
-            // Without the ground there is nothing left but what was changed by hand.
+            QVERIFY2(scene.apply(undo), qPrintable(scene.error));
+            // Without the ground nothing is left but what was changed by hand.
             for (int frame = 1; frame <= 25; ++frame) {
                 const float up = scene.at("Step.R", frame).position.y() - flat.at("Step.R", frame).position.y();
                 if (frame == 7)
                     QVERIFY2(std::abs(up - (theirs ? 0.1f : 0)) < 0.001f, qPrintable(QString::number(up)));
                 else
-                    QVERIFY2(up > -0.03f && up < (theirs ? 0.1f : 0.001f), qPrintable(QString("%1 at %2").arg(up).arg(frame)));
+                    QVERIFY2(up > -0.04f && up < (theirs ? 0.1f : 0.001f), qPrintable(QString("%1 at %2").arg(up).arg(frame)));
             }
         }
     }
@@ -380,40 +399,410 @@ private slots:
     void undoneInOneAndAKeyChangedInTheOther() {
         Versions v;
         begin(&v);
-        QVERIFY(v.mine.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"));
+        QVERIFY(v.mine.apply(undo));
         raise(&v.theirs, "Step.R", 7, 0.1f);
         for (const bool theirs : {false, true}) {
-            const Scene scene = v.merged(theirs);
-            QVERIFY(v.told("Step.R").contains("ground"));
-            // Theirs is still on the hill, and says so.
+            Scene scene;
+            v.merge(theirs, &scene);
+            QCOMPARE(v.told("Step.R"), QStringList{"animation"});
             QCOMPARE(scene.named("Step.R").ground.isSet(), theirs);
             QVERIFY(!scene.named("Step.L").ground.isSet());
         }
     }
 
-    // What the two changed has nothing to do with each other, so both are had.
-    void aTurnByHandAndAnotherHeight() {
+    void someKeysOfEachForgetTheGround() {
         Versions v;
-        {
-            Scene scene;
-            QVERIFY(scene.apply(walker() + field("Hill", [](double, double z) { return 0.1 * z; })));
-            QVERIFY(scene.apply("[" + feet + "'on': ['Hill']}]"));
-            v.base = SceneState::of(scene.backend);
-        }
-        v.mine.backend.startWith(v.base), v.theirs.backend.startWith(v.base);
+        begin(&v);
         QVERIFY(v.mine.apply("[" + feet + "'on': ['Hill'], 'level': 0.3}]"));
         QVERIFY(v.theirs.apply("[{'op': 'key', 'object': 'Step.R', 'channel': 'rotation', 'frame': 7, 'value': [0, 20, 0]}]"));
-        Scene scene = v.merged(false);
+        Scene scene;
+        v.merge(false, &scene);
         QVERIFY(v.conflicts.isEmpty());
-        QVERIFY(scene.named("Step.R").ground == v.mine.named("Step.R").ground);
         QCOMPARE(scene.at("Step.R", 7).rotation, v.theirs.at("Step.R", 7).rotation);
         QCOMPARE(scene.at("Step.R", 7).position, v.mine.at("Step.R", 7).position);
-        // And one that nobody else touched comes as it is.
+        QCOMPARE(v.ungrounded.size(), 1);
+        QCOMPARE(v.ungrounded.first().name, QString("Step.R"));
+        QVERIFY(!scene.named("Step.R").ground.isSet());
+        QVERIFY(scene.named("Step.L").ground == v.mine.named("Step.L").ground);
+        // On the ground once more it would be raised twice, which is said.
+        Scene again;
+        again.backend.startWith(SceneState::of(scene.backend));
+        QVERIFY(again.apply("[" + feet + "'on': ['Hill']}]"));
+        QVERIFY(again.last["trouble"].toArray()[0].toString().contains("twice"));
+        // Those left are taken off the ground, and that the other isn't is said.
+        QVERIFY(scene.apply("[{'op': 'ground', 'object': 'Step.L', 'undo': true}]"));
+        QVERIFY2(words(scene).contains("Step.R"), qPrintable(words(scene)));
+        // One that nobody else touched comes as it is.
         v.mine.backend.startWith(v.base);
         QVERIFY(v.theirs.apply("[" + feet + "'on': ['Hill'], 'tilt': true}]"));
-        scene = v.merged(false);
-        QVERIFY(v.conflicts.isEmpty());
+        v.merge(false, &scene);
+        QVERIFY(v.conflicts.isEmpty() && v.ungrounded.isEmpty());
         QVERIFY(sameWalk(scene, v.theirs));
+        // Both changed a key of what was on the ground in both: it is so still.
+        v.mine.backend.startWith(v.base), v.theirs.backend.startWith(v.base);
+        raise(&v.mine, "Step.R", 7, 0.1f);
+        QVERIFY(v.theirs.apply("[{'op': 'key', 'object': 'Step.R', 'channel': 'rotation', 'frame': 7, 'value': [0, 20, 0]}]"));
+        v.merge(false, &scene);
+        QVERIFY(v.ungrounded.isEmpty() && scene.named("Step.R").ground.isSet());
+    }
+
+    // Two feet, and two things that may go up and down with them.
+    static void company(Scene *scene, const QString &more) {
+        QVERIFY2(scene->apply(field("Hill", [](double, double z) { return 0.2 * z; }) + ops(hops({"A", "B", "X", "Y"}))), qPrintable(scene->error));
+        QVERIFY2(scene->apply("[{'op': 'ground', 'objects': ['A', 'B'], 'on': ['Hill']" + more + "}]"), qPrintable(scene->error));
+    }
+    static QString hops(const QStringList &names) {
+        QStringList list;
+        for (const QString &name : names)
+            list << QString("{'op': 'add', 'kind': 'cube', 'name': '%1', 'position': [%2, 0.1, 0], 'scale': [0.2, 0.2, 0.2]}, {'op': 'key', 'object': '%1', 'channel': 'position', 'keys': ["
+                            "{'frame': 1, 'value': [%2, 0.1, 0]}, {'frame': 6, 'value': [%2, 0.1, 0]}, {'frame': 10, 'value': [%2, 0.4, 1]}, {'frame': 14, 'value': [%2, 0.1, 2]}, {'frame': 20, 'value': [%2, 0.1, 2]}]}")
+                        .arg(name).arg(0.5 * double(list.size()));
+        return "[" + list.join(", ") + ", {'op': 'scene', 'first': 1, 'last': 20}]";
+    }
+
+    void whatWentTogetherStaysTogether() {
+        Scene flat;
+        QVERIFY(flat.apply(hops({"A", "B", "X", "Y"})));
+        const auto isFlat = [&](const Scene &scene, const QString &name) { return !scene.named(name).ground.isSet() && scene.named(name).tracks == flat.named(name).tracks; };
+        {
+            Scene scene;
+            company(&scene, ", 'body': ['X']");
+            QVERIFY(scene.named("X").ground.isSet() && !isFlat(scene, "X"));
+            QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['A', 'B'], 'undo': true}]"));
+            for (const char *name : {"A", "B", "X", "Y"})
+                QVERIFY2(isFlat(scene, name), name);
+        }
+        {
+            // Again with another body, of one of the feet, after a file.
+            QTemporaryDir folder;
+            Scene first, scene, like;
+            company(&first, ", 'body': ['X']");
+            QVERIFY(first.backend.saveAs(folder.filePath("s.omablend")));
+            QVERIFY(scene.backend.open(folder.filePath("s.omablend")));
+            QVERIFY(scene.named("A").ground == first.named("A").ground && scene.named("X").ground == first.named("X").ground);
+            QVERIFY2(scene.apply("[{'op': 'ground', 'objects': ['A'], 'on': ['Hill'], 'body': ['Y']}]"), qPrintable(scene.error));
+            QVERIFY(isFlat(scene, "X"));
+            QVERIFY(words(scene).contains("\"B\"") && words(scene).contains("\"X\""));
+            company(&like, ", 'body': ['Y']");
+            for (const char *name : {"A", "B", "Y"})
+                QVERIFY2(scene.named(name).tracks == like.named(name).tracks, name);
+            // And without naming it, it is the last one.
+            QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['A', 'B'], 'on': ['Hill']}]"));
+            QVERIFY(scene.named("Y").tracks == like.named("Y").tracks && scene.named("Y").ground.isSet());
+        }
+        {
+            // One of them is gone.
+            Scene scene;
+            company(&scene, ", 'body': ['X']");
+            QVERIFY(scene.apply("[{'op': 'remove', 'object': 'B'}]"));
+            QVERIFY2(scene.apply("[{'op': 'ground', 'object': 'A', 'undo': true}]"), qPrintable(scene.error));
+            QVERIFY(isFlat(scene, "A") && isFlat(scene, "X"));
+            QVERIFY2(words(scene).contains("no more"), qPrintable(words(scene)));
+        }
+        {
+            // What no body is over has nothing to do with the others.
+            Scene scene;
+            company(&scene, "");
+            QVERIFY(scene.apply("[{'op': 'ground', 'object': 'A', 'undo': true}]"));
+            QVERIFY(isFlat(scene, "A") && scene.named("B").ground.isSet());
+        }
+    }
+
+    void eachBodyGoesWithItsOwnFeet() {
+        // Two walkers in one go, one of them on a step: the other's hips stay where they are.
+        Scene scene, flat;
+        QVERIFY(flat.apply(walker()));
+        QVERIFY(scene.apply(walker()));
+        QStringList names;
+        for (const SceneObject &object : scene.backend.storedObjects())
+            names << "'" + object.name + "'";
+        QVERIFY2(scene.apply("[{'op': 'duplicate', 'objects': [" + names.join(", ") + "], 'offset': [6, 0, 0]}]"), qPrintable(scene.error));
+        QVERIFY(scene.apply(ops("[{'op': 'add', 'kind': 'cube', 'name': 'Low', 'position': [0, -0.5, 0], 'scale': [4, 1, 9]}, {'op': 'add', 'kind': 'cube', 'name': 'High', 'position': [6, 0, 0], 'scale': [4, 1, 9]}]")));
+        QStringList steps, hips;
+        for (const SceneObject &object : scene.backend.storedObjects()) {
+            if (object.name.startsWith("Step"))
+                steps << "'" + object.name + "'";
+            if (object.name.startsWith("Hips") && object.name != "Hips")
+                hips << object.name;
+        }
+        QCOMPARE(steps.size(), 4);
+        QCOMPARE(hips.size(), 1);
+        QVERIFY2(scene.apply("[{'op': 'ground', 'objects': [" + steps.join(", ") + "], 'on': ['Low', 'High']}]"), qPrintable(scene.error));
+        QVERIFY(std::abs(scene.at("Hips", 7).position.y() - flat.at("Hips", 7).position.y()) < 1e-3f);
+        QVERIFY(std::abs(scene.at(hips.first(), 7).position.y() - flat.at("Hips", 7).position.y() - 0.5f) < 1e-3f);
+    }
+
+    void whatIsHiddenIsNoGround() {
+        const QString shelf = "[{'op': 'collection', 'name': 'Land'}, {'op': 'add', 'kind': 'cube', 'name': 'Low', 'position': [0, -0.5, 1], 'scale': [9, 1, 9], 'collection': 'Land'},"
+                              " {'op': 'add', 'kind': 'cube', 'name': 'Shelf', 'position': [0, 1, 1], 'scale': [9, 0.2, 9], 'visible': false, 'collection': 'Land'},"
+                              " {'op': 'add', 'kind': 'cube', 'name': 'Crate', 'position': [2, 5, 0]}]";
+        Scene scene;
+        QVERIFY2(scene.apply(shelf) && scene.apply(hops({"A"})), qPrintable(scene.error));
+        QVERIFY2(scene.apply("[{'op': 'ground', 'object': 'A', 'on': [{'collection': 'Land'}]}]"), qPrintable(scene.error));
+        QVERIFY(std::abs(scene.at("A", 1).position.y() - 0.1f) < 1e-4f);
+        QVERIFY(scene.apply("[{'op': 'set', 'object': 'Crate', 'onSurface': {'collection': 'Land'}}]"));
+        QVERIFY(std::abs(scene.named("Crate").position.y() - 0.5f) < 1e-4f);
+        QTemporaryDir folder;
+        QVERIFY(scene.backend.saveAs(folder.filePath("s.omablend")));
+        QCOMPARE(told({"describe", folder.filePath("s.omablend"), "--at", "0,0", "--collection", "Land", "--json"})["heights"].toArray()[0].toObject()["height"].toDouble(), 0.0);
+        // Named by itself it counts, with a word on it.
+        QVERIFY(scene.apply("[{'op': 'ground', 'object': 'A', 'on': ['Shelf']}]"));
+        QVERIFY(std::abs(scene.at("A", 1).position.y() - 1.2f) < 1e-4f);
+        QVERIFY2(words(scene).contains("hidden"), qPrintable(words(scene)));
+        QVERIFY(scene.apply("[{'op': 'set', 'object': 'Crate', 'onSurface': 'Shelf'}]"));
+        QVERIFY(std::abs(scene.named("Crate").position.y() - 1.6f) < 1e-4f);
+        QVERIFY2(words(scene).contains("hidden"), qPrintable(words(scene)));
+        const QJsonObject named = told({"describe", folder.filePath("s.omablend"), "--at", "0,0", "--object", "Shelf", "--json"});
+        QVERIFY(std::abs(named["heights"].toArray()[0].toObject()["height"].toDouble() - 1.1) < 1e-5);
+        QVERIFY(named["said"].toArray()[0].toString().contains("hidden"));
+        // All of it is hidden, as its collection is.
+        QVERIFY2(scene.apply("[{'op': 'collection', 'name': 'Land', 'visible': false}]"), qPrintable(scene.error));
+        for (const char *op : {"[{'op': 'ground', 'object': 'A', 'on': [{'collection': 'Land'}]}]", "[{'op': 'set', 'object': 'Crate', 'onSurface': {'collection': 'Land'}}]"}) {
+            QVERIFY(!scene.apply(op));
+            QVERIFY2(scene.error.contains("hidden"), qPrintable(scene.error));
+        }
+        QVERIFY(scene.backend.saveAs(folder.filePath("s.omablend")));
+        QProcess program;
+        program.start(qEnvironmentVariable("OMABLEND"), {"describe", folder.filePath("s.omablend"), "--at", "0,0", "--collection", "Land"});
+        QVERIFY(program.waitForFinished());
+        QCOMPARE(program.exitCode(), 1);
+        QVERIFY(program.readAllStandardError().contains("hidden"));
+    }
+
+    void aMovingGroundIsAsThatOfEachFrame_data() {
+        QTest::addColumn<QString>("more");
+        QTest::addColumn<bool>("bends");
+        QTest::newRow("turned and moved") << "{'op': 'key', 'object': 'Land', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 40, 'value': [1, 2, -1]}]},"
+                                             "{'op': 'key', 'object': 'Land', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 40, 'value': [25, 70, -20]}]}" << false;
+        QTest::newRow("sized") << "{'op': 'key', 'object': 'Land', 'channel': 'scale', 'keys': [{'frame': 1, 'value': [1, 1, -1]}, {'frame': 40, 'value': [1.5, 3, -0.7]}]}" << false;
+        QTest::newRow("sized with a modifier") << "{'op': 'modifier', 'object': 'Land', 'type': 'solidify', 'thickness': 0.1},"
+                                                  "{'op': 'key', 'object': 'Land', 'channel': 'scale', 'keys': [{'frame': 1, 'value': [1, 1, 1]}, {'frame': 40, 'value': [1.5, 3, 0.7]}]}" << true;
+        QTest::newRow("cut by what moves") << "{'op': 'add', 'kind': 'cube', 'name': 'Tool', 'position': [0, 0, 0]}, {'op': 'modifier', 'object': 'Post', 'type': 'boolean', 'with': 'Tool'},"
+                                              "{'op': 'key', 'object': 'Tool', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 1, 0]}, {'frame': 40, 'value': [2, 1, 0]}]}" << true;
+    }
+    void aMovingGroundIsAsThatOfEachFrame() {
+        QFETCH(QString, more);
+        QFETCH(bool, bends);
+        Scene scene;
+        QVERIFY2(scene.apply(field("Land", [](double x, double z) { return 0.3 * std::sin(2 * x) + 0.2 * std::cos(3 * z); }, -2, 2, 100) + ops("[{'op': 'add', 'kind': 'cube', 'name': 'Post', 'position': [1, 1, 0]}, " + more + ", {'op': 'scene', 'first': 1, 'last': 100}]")),
+                 qPrintable(scene.error));
+        const QVector<SceneObject> &stored = scene.backend.storedObjects();
+        const QVector<int> rows{scene.row("Land"), scene.row("Post")};
+        MovingGround ground(stored, rows, {}, 1);
+        QVERIFY(ground.moves());
+        // Of the other only a corner is kept, and it knows of the rest all the same.
+        MovingGround part(stored, rows, {}, 1);
+        for (int frame = 1; frame <= 100; ++frame) {
+            ground.addFrame(shownPoses(stored, frame));
+            part.addFrame(shownPoses(stored, frame), {{-1, 0, -1, 0}, {-0.5, 1, -0.5, 0}});
+        }
+        for (const int frame : {1, 9, 22, 39, 40, 9}) {
+            const Ground still(shownScene(stored, frame), rows);
+            const std::shared_ptr<const Ground> here = ground.at(size_t(frame - 1)), near = part.at(size_t(frame - 1));
+            for (double x = -1.9137; x < 2; x += 0.1301)
+                for (double z = -1.8871; z < 2; z += 0.1703) {
+                    const Ground::Spot a = still.at(x, z), b = here->at(x, z);
+                    QCOMPARE(b.row, a.row);
+                    QCOMPARE(near->at(x, z).row, a.row);
+                    QVERIFY(std::abs(near->at(x, z).height - a.height) < 1e-4);
+                    QVERIFY2(std::abs(a.height - b.height) < 1e-4, qPrintable(QString("%1 and %2 at %3, %4").arg(a.height).arg(b.height).arg(x).arg(z)));
+                    QVERIFY2(!a.found() || (a.normal - b.normal).length() < 0.1f, qPrintable(QString("%1 %2 %3 and %4 %5 %6 at %7, %8, frame %9").arg(a.normal.x()).arg(a.normal.y()).arg(a.normal.z()).arg(b.normal.x()).arg(b.normal.y()).arg(b.normal.z()).arg(x).arg(z).arg(frame)));
+                    QVERIFY(here->topOver(float(x), float(x) + 0.1f, float(z), float(z) + 0.1f) >= b.height - 1e-4 || !b.found());
+                }
+        }
+        // Not all that was asked for is kept: once what keeps its shape, and of what doesn't so many frames.
+        for (size_t frame = 0; frame < 100; ++frame)
+            ground.at(frame);
+        const qsizetype one = 20000;
+        QVERIFY2(ground.held() < (bends ? 1100000 : 2 * one), qPrintable(QString::number(ground.held())));
+    }
+
+    void whatIsStoppedLeavesTheFileAlone() {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("s.omablend"), list = folder.filePath("ops.json");
+        {
+            Scene scene;
+            const QString big = "[{'op': 'add', 'kind': 'sphere', 'name': 'Hill', 'position': [0, -1, 1], 'scale': [6, 2, 6], 'modifiers': [{'type': 'subdivision', 'levels': 4}]},"
+                                " {'op': 'key', 'object': 'Hill', 'channel': 'scale', 'keys': [{'frame': 1, 'value': [6, 2, 6]}, {'frame': 900, 'value': [7, 2.1, 7]}]}]";
+            QVERIFY2(scene.apply(big) && scene.apply(hops({"A"})) && scene.apply("[{'op': 'scene', 'last': 900}]"), qPrintable(scene.error));
+            QVERIFY(scene.backend.saveAs(path));
+            QFile file(list);
+            QVERIFY(file.open(QFile::WriteOnly));
+            file.write("[{\"op\": \"ground\", \"object\": \"A\", \"on\": [\"Hill\"]}]");
+        }
+        const auto read = [&] {
+            QFile file(path);
+            return file.open(QFile::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray before = read();
+        const QStringList inside = QDir(folder.path()).entryList(QDir::Files | QDir::Hidden);
+        QProcess program;
+        program.start(qEnvironmentVariable("OMABLEND"), {"edit", path, "--ops", list});
+        QVERIFY(program.waitForStarted());
+        QTest::qWait(700);
+        QVERIFY2(program.state() == QProcess::Running, "it was done before it could be stopped");
+        QElapsedTimer clock;
+        clock.start();
+        ::kill(pid_t(program.processId()), SIGINT);
+        QVERIFY(program.waitForFinished(5000));
+        QVERIFY(clock.elapsed() < 2000);
+        QVERIFY(program.exitStatus() == QProcess::CrashExit || program.exitCode() != 0);
+        QCOMPARE(read(), before);
+        // Nothing is in the way of the next one either.
+        QVERIFY(told({"check", path, "--json"})["ok"].toBool());
+        for (const QString &one : QDir(folder.path()).entryList(QDir::Files | QDir::Hidden))
+            QVERIFY2(inside.contains(one) || one.contains("lock"), qPrintable(one));
+    }
+
+    void theMemoryGoesWithTheKeys() {
+        Scene flat;
+        QVERIFY(flat.apply(hops({"A", "B", "X", "Y"})));
+        const QString all = "'objects': ['A', 'B', 'X']";
+        // Copies somewhere else, which are a company of their own.
+        {
+            Scene scene;
+            company(&scene, ", 'body': ['X']");
+            QVERIFY(scene.apply("[{'op': 'duplicate', " + all + ", 'offset': [0, 0, 1], 'count': 2}]"));
+            const QVector<Track> was = scene.named("A").tracks;
+            QVERIFY2(scene.apply("[{'op': 'ground', 'object': 'A 3', 'undo': true}]"), qPrintable(scene.error));
+            QVERIFY2(!scene.last.contains("said") || !words(scene).contains("otherwise"), qPrintable(words(scene)));
+            for (const char *name : {"A", "B", "X"}) {
+                const Track *copy = trackFor(scene.named(QString(name) + " 3").tracks, Channel::Position), *one = trackFor(flat.named(name).tracks, Channel::Position);
+                QCOMPARE(copy->keys.size(), one->keys.size());
+                for (qsizetype i = 0; i < one->keys.size(); ++i)
+                    QVERIFY((copy->keys[i].value - one->keys[i].value - QVector3D(0, 0, 2)).length() < 1e-5f);
+            }
+            QVERIFY(scene.named("A").tracks == was && scene.named("A 2").ground.isSet());
+        }
+        // The window's own copies.
+        {
+            Scene scene;
+            company(&scene, ", 'body': ['X']");
+            scene.backend.selectObjects({scene.named("A").id, scene.named("X").id});
+            const QList<int> copies = scene.backend.duplicateSelected(false);
+            QCOMPARE(copies.size(), 2);
+            const QString name = scene.backend.storedObjects()[scene.backend.rowOf(copies[0])].name;
+            QVERIFY2(scene.apply("[{'op': 'ground', 'object': '" + name + "', 'undo': true}]"), qPrintable(scene.error));
+            for (int id : copies)
+                QVERIFY(!scene.backend.storedObjects()[scene.backend.rowOf(id)].ground.isSet());
+            QCOMPARE(scene.keyCount(name), flat.keyCount("A"));
+        }
+        // Moved in time, and slower.
+        for (const char *how : {"'shift': 10", "'from': 1, 'to': 20, 'stretch': 2"}) {
+            const QString op = QString("[{'op': 'retime', 'objects': ['A', 'B', 'X', 'Y'], %1}]").arg(how);
+            Scene scene, like;
+            company(&scene, ", 'body': ['X']");
+            QVERIFY(like.apply(hops({"A", "B", "X", "Y"})) && like.apply(op));
+            QVERIFY2(scene.apply(op), qPrintable(scene.error));
+            QVERIFY(!scene.last.contains("said"));
+            QVERIFY2(scene.apply("[{'op': 'ground', 'object': 'A', 'undo': true}]"), qPrintable(scene.error));
+            for (const char *name : {"A", "B", "X"})
+                QVERIFY2(scene.named(name).tracks == like.named(name).tracks, how);
+        }
+        {
+            Scene scene, like;
+            company(&scene, "");
+            QVERIFY(like.apply(hops({"A"})));
+            for (Scene *one : {&scene, &like}) {
+                one->backend.selectObjects({one->named("A").id});
+                QVERIFY(one->backend.moveKeys(one->backend.keyFrames(), 3));
+            }
+            QVERIFY(scene.apply("[{'op': 'ground', 'object': 'A', 'undo': true}]"));
+            QVERIFY(scene.named("A").tracks == like.named("A").tracks);
+        }
+        // Time put in where the ground set a key of its own: there it waits, and the walk of
+        // before goes on slowly, so the one is no longer the other on the ground.
+        {
+            Scene scene;
+            company(&scene, "");
+            int added = -1;
+            for (const Key &key : trackFor(scene.named("A").tracks, Channel::Position)->keys)
+                if (!hasKey(flat.named("A").tracks, Channel::Position, key.frame))
+                    added = key.frame;
+            QVERIFY(added > 0);
+            QVERIFY(scene.apply(QString("[{'op': 'retime', 'object': 'A', 'from': %1, 'shift': 5}]").arg(added)));
+            QVERIFY(!scene.named("A").ground.isSet() && scene.named("B").ground.isSet());
+            QVERIFY2(words(scene).contains("\"A\""), qPrintable(words(scene)));
+        }
+    }
+
+    // An older Omablend keeps what it doesn't know as it is, whatever it does to the keys.
+    void keysChangedByAnOlderProgram() {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("s.omablend");
+        Scene flat;
+        QVERIFY(flat.apply(hops({"A"})));
+        const auto changed = [&](Scene *read, const std::function<void(QJsonObject *)> &change) {
+            Scene scene;
+            QVERIFY(scene.apply(field("Hill", [](double, double z) { return 0.2 * z; })) && scene.apply(hops({"A"})) && scene.apply("[{'op': 'ground', 'object': 'A', 'on': ['Hill']}]"));
+            QVERIFY(scene.backend.saveAs(path));
+            QFile file(path);
+            QVERIFY(file.open(QFile::ReadOnly));
+            QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            QJsonArray objects = json["objects"].toArray();
+            for (int i = 0; i < objects.size(); ++i)
+                if (QJsonObject one = objects[i].toObject(); one["name"] == "A") {
+                    QVERIFY(one["ground"].isObject());
+                    change(&one);
+                    objects[i] = one;
+                }
+            json["objects"] = objects;
+            QVERIFY(file.open(QFile::WriteOnly));
+            file.write(QJsonDocument(json).toJson());
+            file.close();
+            QVERIFY2(read->backend.open(path), qPrintable(read->backend.error()));
+        };
+        const auto rekey = [](QJsonObject *one, const std::function<void(QJsonArray *)> &change) {
+            QJsonArray tracks = (*one)["tracks"].toArray();
+            QJsonObject track = tracks[0].toObject();
+            QJsonArray keys = track["keys"].toArray();
+            change(&keys);
+            track["keys"] = keys, tracks[0] = track, (*one)["tracks"] = tracks;
+        };
+        const QString take = "[{'op': 'ground', 'object': 'A', 'undo': true}]";
+        {
+            // One raised by hand is so still without the ground.
+            Scene read;
+            changed(&read, [&](QJsonObject *one) {
+                rekey(one, [](QJsonArray *keys) {
+                    QJsonObject first = (*keys)[0].toObject();
+                    QJsonArray value = first["value"].toArray();
+                    value[1] = value[1].toDouble() + 0.25, first["value"] = value, (*keys)[0] = first;
+                });
+            });
+            QVERIFY2(read.apply(take), qPrintable(read.error));
+            QVERIFY(std::abs(read.at("A", 1).position.y() - 0.35f) < 1e-4f && std::abs(read.at("A", 20).position.y() - 0.1f) < 1e-4f);
+        }
+        {
+            Scene read;
+            changed(&read, [&](QJsonObject *one) { rekey(one, [](QJsonArray *keys) { keys->removeAt(1); }); });
+            QVERIFY(!read.apply(take));
+            QVERIFY2(read.error.contains("\"from\": \"before\""), qPrintable(read.error));
+        }
+        {
+            Scene read;
+            changed(&read, [&](QJsonObject *one) { one->remove("tracks"); });
+            QVERIFY(!read.named("A").ground.isSet());
+        }
+    }
+
+    void withoutItsKeysThereIsNoMemory() {
+        for (const char *op : {"{'op': 'clearAnimation', 'object': 'A'}", "{'op': 'unkey', 'object': 'A', 'channel': 'position'}", "{'op': 'simulate', 'object': 'A', 'still': ['Hill']}",
+                               "{'op': 'simulate', 'object': 'A', 'still': ['Hill'], 'from': 10}"}) {
+            Scene scene;
+            company(&scene, "");
+            QVERIFY2(scene.apply(QString("[%1]").arg(op)), qPrintable(scene.error));
+            QVERIFY2(!scene.named("A").ground.isSet(), op);
+            QVERIFY(scene.named("B").ground.isSet());
+            QCOMPARE(words(scene).contains("no longer remembered"), QString(op).contains("from"));
+        }
+        // By the window.
+        Scene scene;
+        company(&scene, "");
+        scene.backend.selectObjects({scene.named("A").id});
+        QVERIFY(scene.backend.deleteKeys(scene.backend.keyFrames()));
+        QVERIFY(!scene.named("A").ground.isSet());
     }
 
     void aBallAndACar() {

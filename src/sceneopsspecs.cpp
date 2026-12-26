@@ -627,13 +627,13 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
         ops << OpSpec{"ground", "Put a motion made for level ground on a hill, stairs or rubble: feet, by what they reach for, a ball, a wheel, a car. What it makes are ordinary keys, and doing it again begins from the motion as it was before.",
                       {objectField(), objectsField(),
-                       {"on", Type::Refs, 0, 0, "the ground: one mesh or several, or a collection, as they are drawn. The highest of them at a place counts, so leave out roofs and the crowns of trees"},
-                       {"body", Type::Refs, 0, 0, "what goes up and down with the feet, and low enough for the legs to reach; default the uppermost bone over the legs with keys on its position, [] for none"},
+                       {"on", Type::Refs, 0, 0, "the ground: one mesh or several, or a collection, as they are drawn: hidden ones in that are left out. The highest of them at a place counts, so leave out roofs and the crowns of trees"},
+                       {"body", Type::Refs, 0, 0, "what goes up and down with the feet, and low enough for the legs to reach; default what it was the last time, or the uppermost bone over the legs with keys on its position, [] for none"},
                        {"tilt", Type::Bool, 0, 0, "true: lean what stands with the slope under it; default false"},
                        {"most", Type::Number, 0, 80, "the most it leans, in degrees; default 35"},
                        {"level", Type::Number, -lastFrame, lastFrame, "the height of the level ground the motion was made for; default 0"},
-                       {"from", Type::Text, 0, 0, "where keys it made were moved in time or taken away since: \"before\" begins from the motion as it was before the last time, \"now\" takes the keys as they are for a motion on level ground"},
-                       {"undo", Type::True, 0, 0, "give back the motion as it was on level ground"}},
+                       {"from", Type::Text, 0, 0, "where a key it made was taken away since: \"before\" begins from the motion as it was before the last time, \"now\" takes the keys as they are for a motion on level ground"},
+                       {"undo", Type::True, 0, 0, "give back the motion as it was on level ground, of all that was put on the ground with it too"}},
                       "{\"op\": \"ground\", \"objects\": [\"Step.L\", \"Step.R\"], \"on\": [\"Hill\"], \"tilt\": true}"};
         ops << OpSpec{"simulate", "Let solid objects fall, collide, stack and roll until they lie still; what they do becomes ordinary keys.",
                       {objectField(), objectsField(),

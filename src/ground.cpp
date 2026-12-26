@@ -20,7 +20,7 @@ Ground::Ground(const QVector<SceneObject> &shown, const QVector<int> &rows) {
                 add({row, tree, false, {}, {}});
 }
 
-std::shared_ptr<const TriangleTree> Ground::treeOf(const SceneObject &object, const QMatrix4x4 &place) {
+std::shared_ptr<const TriangleTree> Ground::treeOf(const SceneObject &object, const QMatrix4x4 &place, const std::vector<Area> &areas) {
     const PolyMesh mesh = evaluatedMesh(object);
     QVector<V> points;
     points.reserve(mesh.vertices.size());
@@ -35,6 +35,16 @@ std::shared_ptr<const TriangleTree> Ground::treeOf(const SceneObject &object, co
         else
             for (const std::array<int, 3> &t : faceTriangles(mesh, f))
                 corners << t[0] << t[1] << t[2];
+    }
+    if (!areas.empty()) {
+        QVector<int> near;
+        for (qsizetype t = 0; t < corners.size(); t += 3) {
+            const V &a = points[corners[t]], &b = points[corners[t + 1]], &c = points[corners[t + 2]];
+            const float x0 = std::min({a.x(), b.x(), c.x()}), x1 = std::max({a.x(), b.x(), c.x()}), z0 = std::min({a.z(), b.z(), c.z()}), z1 = std::max({a.z(), b.z(), c.z()});
+            if (std::any_of(areas.cbegin(), areas.cend(), [&](const Area &one) { return x1 >= one.x0 && x0 <= one.x1 && z1 >= one.z0 && z0 <= one.z1; }))
+                near << corners[t] << corners[t + 1] << corners[t + 2];
+        }
+        corners = near;
     }
     if (corners.isEmpty())
         return {};
@@ -62,6 +72,8 @@ void Ground::add(const Surface &surface) {
 }
 
 Ground::Spot Ground::at(double x, double z) const {
+    if (!isKnown(float(x), float(x), float(z), float(z)))
+        return m_whole()->at(x, z);
     const float top = m_still ? std::max(m_top, m_still->m_top) : m_top, size = m_still ? std::max(m_size, m_still->m_size) : m_size;
     const auto look = [&](double px, double pz) {
         Spot spot;
@@ -103,6 +115,8 @@ Ground::Spot Ground::at(double x, double z) const {
 }
 
 double Ground::topOver(float x0, float x1, float z0, float z1) const {
+    if (!isKnown(x0, x1, z0, z1))
+        return m_whole()->topOver(x0, x1, z0, z1);
     float top = -std::numeric_limits<float>::infinity();
     const float hair = 1e-5f * (m_still ? std::max(m_size, m_still->m_size) : m_size);
     each([&](const Surface &one) {
@@ -148,7 +162,7 @@ MovingGround::MovingGround(const QVector<SceneObject> &stored, const QVector<int
     m_still = std::make_shared<Ground>(m_shown, still);
 }
 
-void MovingGround::addFrame(const QVector<Pose> &poses) {
+void MovingGround::addFrame(const QVector<Pose> &poses, const std::vector<Ground::Area> &areas) {
     for (Moving &one : m_moving) {
         const SceneObject &object = m_stored[one.row];
         const Pose &pose = poses[one.row];
@@ -159,6 +173,7 @@ void MovingGround::addFrame(const QVector<Pose> &poses) {
         one.bends = one.bends || (!object.modifiers.isEmpty() && pose.scale != one.places.front().scale);
     }
     m_made.push_back({});
+    m_areas.push_back(areas);
 }
 
 bool MovingGround::isThere() const {
@@ -167,15 +182,28 @@ bool MovingGround::isThere() const {
     });
 }
 
+qsizetype MovingGround::held() const {
+    qsizetype count = m_triangles;
+    for (const Ground::Surface &one : m_still->m_surfaces)
+        count += one.tree->count();
+    for (const Moving &one : m_moving)
+        count += one.tree ? one.tree->count() : 0;
+    return count;
+}
+
 std::shared_ptr<const Ground> MovingGround::at(size_t frame) const {
     if (m_moving.empty())
         return m_still;
-    if (m_made[frame])
-        return m_made[frame];
+    if (!m_made[frame])
+        keep(frame, made(frame, m_areas[frame]));
+    return m_made[frame];
+}
+
+std::shared_ptr<const Ground> MovingGround::made(size_t frame, const std::vector<Ground::Area> &areas) const {
     const auto made = std::shared_ptr<Ground>(new Ground);
     made->m_still = m_still;
     QVector<SceneObject> shown;
-    qsizetype triangles = 0;
+    bool part = false;
     for (Moving &one : m_moving) {
         const Moving::Place &at = one.places[frame];
         if (!at.there)
@@ -183,10 +211,9 @@ std::shared_ptr<const Ground> MovingGround::at(size_t frame) const {
         if (one.bends) {
             if (shown.isEmpty())
                 shown = shownScene(m_stored, m_first + int(frame));
-            if (const auto tree = Ground::treeOf(shown[one.row], objectTransform(shown[one.row]))) {
+            if (const auto tree = Ground::treeOf(shown[one.row], objectTransform(shown[one.row]), areas))
                 made->add({one.row, tree, false, {}, {}});
-                triangles += tree->count();
-            }
+            part = !areas.empty();
             continue;
         }
         if (!one.tree)
@@ -200,19 +227,36 @@ std::shared_ptr<const Ground> MovingGround::at(size_t frame) const {
         if (one.tree && turnsBack)
             made->add({one.row, one.tree, true, place, back});
     }
-    m_made[frame] = made;
-    if (triangles > 0) {
-        constexpr qsizetype most = 1000000;
-        m_bent.push_back(frame);
-        m_triangles += triangles;
-        while (m_triangles > most && m_bent.size() > 3) {
-            for (const Ground::Surface &one : m_made[m_bent.front()]->m_surfaces)
-                m_triangles -= one.carried ? 0 : one.tree->count();
-            m_made[m_bent.front()].reset();
-            m_bent.pop_front();
-        }
+    if (part) {
+        made->m_areas = areas;
+        made->m_whole = [this, frame] {
+            if (!m_whole || m_wholeAt != frame)
+                m_whole = this->made(frame, {}), m_wholeAt = frame;
+            return m_whole;
+        };
     }
     return made;
+}
+
+void MovingGround::keep(size_t frame, const std::shared_ptr<const Ground> &made) const {
+    m_made[frame] = made;
+    const auto bent = [](const Ground &ground) {
+        qsizetype triangles = 0;
+        for (const Ground::Surface &one : ground.m_surfaces)
+            triangles += one.carried ? 0 : one.tree->count();
+        return triangles;
+    };
+    const qsizetype triangles = bent(*made);
+    if (triangles == 0)
+        return;
+    constexpr qsizetype most = 1000000;
+    m_bent.push_back(frame);
+    m_triangles += triangles;
+    while (m_triangles > most && m_bent.size() > 3) {
+        m_triangles -= bent(*m_made[m_bent.front()]);
+        m_made[m_bent.front()].reset();
+        m_bent.pop_front();
+    }
 }
 
 QQuaternion GroundSlope::turn(double most) const {
