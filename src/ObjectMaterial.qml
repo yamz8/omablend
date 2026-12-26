@@ -117,9 +117,9 @@ Q3D.PrincipledMaterial {
         source: material.mapOf("image")
     }
     SceneImageTexture { id: normalImage; source: material.mapOf("normal") }
-    SceneImageTexture { id: roughnessImage; source: material.mapOf("roughness") }
-    SceneImageTexture { id: metallicImage; source: material.mapOf("metallic") }
-    SceneImageTexture { id: occlusionImage; source: material.mapOf("occlusion") }
+    SceneImageTexture { id: roughnessImage; grey: true; source: material.mapOf("roughness") }
+    SceneImageTexture { id: metallicImage; grey: true; source: material.mapOf("metallic") }
+    SceneImageTexture { id: occlusionImage; grey: true; source: material.mapOf("occlusion") }
     SceneImageTexture { id: glowImage; source: material.emission > 0 ? material.mapOf("emission") : "" }
     SceneMap { id: colorMap; textureData: colorImage }
     SceneMap { id: metallicTexture; textureData: metallicImage }

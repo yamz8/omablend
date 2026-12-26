@@ -27,6 +27,15 @@ void SceneImageTexture::setByAlpha(bool byAlpha) {
     emit holesChanged();
 }
 
+void SceneImageTexture::setGrey(bool grey) {
+    if (grey == m_grey)
+        return;
+    m_grey = grey;
+    if (!m_source.isEmpty())
+        read();
+    emit greyChanged();
+}
+
 void SceneImageTexture::read() {
     QString status;
     QImage image;
@@ -52,12 +61,26 @@ void SceneImageTexture::read() {
     // Qt Quick 3D takes the rows bottom first, as OpenGL does: V runs up
     // the image.
     image = image.flipped(Qt::Vertical);
-    QByteArray bytes(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
-    if (!holed)
-        for (qsizetype i = 3; i < bytes.size(); i += 4)
-            bytes[i] = char(255);
+    QByteArray bytes;
+    // Rows of one byte a pixel are only sure to be read right where they end
+    // at a whole four.
+    const bool grey = m_grey && !holed && image.width() % 4 == 0;
+    if (grey) {
+        bytes.resize(qsizetype(image.width()) * image.height());
+        char *to = bytes.data();
+        for (int y = 0; y < image.height(); ++y) {
+            const uchar *line = image.constScanLine(y);
+            for (int x = 0; x < image.width(); ++x)
+                *to++ = char(line[4 * x]);
+        }
+    } else {
+        bytes = QByteArray(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
+        if (!holed)
+            for (qsizetype i = 3; i < bytes.size(); i += 4)
+                bytes[i] = char(255);
+    }
     setSize(image.size());
-    setFormat(RGBA8);
+    setFormat(grey ? R8 : RGBA8);
     setHasTransparency(holed);
     setTextureData(bytes);
     if (status != m_status) {

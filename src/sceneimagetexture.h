@@ -21,6 +21,8 @@ class SceneImageTexture : public QQuick3DTextureData {
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(QString holes READ holes WRITE setHoles NOTIFY holesChanged)
     Q_PROPERTY(bool byAlpha READ byAlpha WRITE setByAlpha NOTIFY holesChanged)
+    // Only its red is read, so a quarter of the memory holds it.
+    Q_PROPERTY(bool grey READ grey WRITE setGrey NOTIFY greyChanged)
     Q_PROPERTY(bool ok READ ok NOTIFY statusChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
 
@@ -33,18 +35,21 @@ public:
     void setHoles(const QString &holes);
     bool byAlpha() const { return m_byAlpha; }
     void setByAlpha(bool byAlpha);
+    bool grey() const { return m_grey; }
+    void setGrey(bool grey);
     bool ok() const { return m_status == "ok"; }
     QString status() const { return m_status; }
 
 signals:
     void sourceChanged();
     void holesChanged();
+    void greyChanged();
     void statusChanged();
 
 private:
     void read();
 
     QString m_source, m_holes;
-    bool m_byAlpha = false;
+    bool m_byAlpha = false, m_grey = false;
     QString m_status;
 };
