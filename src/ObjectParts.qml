@@ -22,6 +22,9 @@ Q3D.Repeater3D {
     property bool castsShadows: true
     // A material to draw all of it with in place of its own.
     property Q3D.Material instead: null
+    // As VariedSurface has them.
+    property size pixels: Qt.size(0, 0)
+    property real larger: 1
 
     model: parts ?? []
     delegate: Q3D.Model {
@@ -36,7 +39,7 @@ Q3D.Repeater3D {
             texture: piece.texture
             kind: worn.kind
             objectScale: worn.objectScale
-            mesh: worn.mesh
+            mesh: piece.modelData.vary.steps ? undefined : worn.mesh
         }
         materials: worn.instead ?? own
         ObjectMaterial {
@@ -52,6 +55,22 @@ Q3D.Repeater3D {
             clearcoat: piece.modelData.clearcoat
             clearcoatRoughness: piece.modelData.clearcoatRoughness
             texture: piece.texture
+        }
+        VariedSurface {
+            look: own
+            vary: piece.modelData.vary
+            part: piece.modelData.part
+            partCount: piece.modelData.count
+            shading: worn.shading
+            texture: piece.texture
+            kind: worn.kind
+            objectScale: worn.objectScale
+            mesh: worn.mesh
+            castsShadows: worn.castsShadows
+            instead: worn.instead
+            glowOff: worn.glowOff
+            pixels: worn.pixels
+            larger: worn.larger
         }
     }
 }

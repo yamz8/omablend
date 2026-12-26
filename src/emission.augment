@@ -10,5 +10,10 @@
 // the image is there to say what glows and what doesn't.
 void MAIN_FRAGMENT_AUGMENT()
 {
+#ifdef OWN_GLOW
+    // A material that has a shader of its own says it itself (vary.frag).
+    EMISSION = ownGlow();
+#else
     EMISSION = vec4(qt_global_emission, qt_material_properties3.x > 0.999 ? 1.0 : qt_material_properties3.x > 0.997 ? 0.5 : 0.0);
+#endif
 }

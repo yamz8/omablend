@@ -1,0 +1,14 @@
+    if (eachItsOwn > 0.5) {
+        // The scale each copy has, without what the whole scene is drawn larger by.
+        size *= vec3(length(INSTANCE_MODEL_MATRIX[0].xyz), length(INSTANCE_MODEL_MATRIX[1].xyz), length(INSTANCE_MODEL_MATRIX[2].xyz))
+            / vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+        // Its direction up in two numbers, folded out of the sides of a diamond.
+        vec4 said = INSTANCE_DATA;
+        up = vec3(said.x, 1.0 - abs(said.x) - abs(said.y), said.y);
+        if (up.y < 0.0)
+            up.xz = (vec2(1.0) - abs(up.zx)) * vec2(up.x < 0.0 ? -1.0 : 1.0, up.z < 0.0 ? -1.0 : 1.0);
+        up = normalize(up);
+        number = said.z;
+        float code = said.w;
+        base = vec3(light(floor(code / 65536.0) / 255.0), light(floor(mod(code, 65536.0) / 256.0) / 255.0), light(mod(code, 256.0) / 255.0));
+    }

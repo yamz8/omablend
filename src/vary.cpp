@@ -1,0 +1,463 @@
+#include "vary.h"
+
+#include <QColor>
+#include <QCryptographicHash>
+#include <QHash>
+#include <QJsonObject>
+#include <QQuaternion>
+
+#include <algorithm>
+#include <cmath>
+
+#include "agentcommands.h"
+#include "attributes.h"
+#include "backend.h"
+#include "materialparts.h"
+#include "modifiers.h"
+#include "smoothing.h"
+#include "varynoise.h"
+
+using vary::Changing;
+
+namespace {
+QString quoted(const QString &text) { return '"' + text + '"'; }
+
+float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+const QStringList layerKeys{"where", "along", "ramp", "color", "roughness", "metallic", "emission", "bump"};
+
+// Reads one list of layers, and says what is wrong with the first that is.
+class Reader {
+public:
+    bool read(const QJsonArray &layers, QJsonArray *tidy, MaterialVary::Made *made, QString *why) {
+        m_made = made, m_why = why;
+        if (layers.size() > MaterialVary::mostLayers)
+            return fail({}, QString("it has %1 layers, and the most is %2").arg(layers.size()).arg(MaterialVary::mostLayers));
+        for (qsizetype i = 0; i < layers.size(); ++i) {
+            QJsonObject layer = layers[i].toObject();
+            if (!layers[i].isObject() || !readLayer(QString("[%1]").arg(i), &layer))
+                return m_why->isEmpty() ? fail(QString("[%1]").arg(i), "must be an object like {\"where\": \"smooth(0.6, 0.9, up)\", \"color\": \"#ffffff\"}") : false;
+            *tidy << layer;
+        }
+        made->layers = int(layers.size());
+        made->cost = vary::costOf(made->steps);
+        if (made->steps.size() > MaterialVary::mostSteps || made->cost > MaterialVary::mostCost)
+            return fail({}, QString("its formulas take %1 of the work one material may be at each place, by so much too much: use fewer or shorter ones, "
+                                    "and fewer noises first")
+                                .arg(QString::number(std::ceil(100 * std::max(made->cost / MaterialVary::mostCost, float(made->steps.size()) / MaterialVary::mostSteps))) + '%'));
+        return true;
+    }
+
+private:
+    bool fail(const QString &place, const QString &why) {
+        *m_why = "vary" + place + ": " + why;
+        return false;
+    }
+
+    bool readLayer(const QString &place, QJsonObject *layer) {
+        for (auto it = layer->begin(); it != layer->end(); ++it)
+            if (!layerKeys.contains(it.key()))
+                return fail(place, QString("there is no field %1; a layer has %2.%3").arg(quoted(it.key()), layerKeys.join(", "), didYouMean(it.key(), layerKeys)).trimmed());
+        for (const QString &key : layer->keys())
+            if (layer->value(key).isNull())
+                layer->remove(key);
+        const bool ramp = layer->contains("ramp");
+        if (ramp != layer->contains("along"))
+            return fail(place, ramp ? "a ramp needs \"along\", a formula for where on it the colour is, like \"height\"" : "\"along\" is for a ramp, and there is none");
+        if (ramp && layer->contains("color"))
+            return fail(place, "give it a color or a ramp, not both");
+        if (std::none_of(layerKeys.cbegin() + 2, layerKeys.cend(), [&](const QString &key) { return layer->contains(key); }))
+            return fail(place, "it changes nothing: give it a color, a ramp, a roughness, a metallic, an emission or a bump");
+        QVector<vary::Step> &steps = m_made->steps;
+        if (layer->contains("where")) {
+            if (!number(place, "where", *layer))
+                return false;
+            steps << vary::Step{vary::Share, 0, 0, 0};
+        } else {
+            steps << vary::Step{vary::Whole, 0, 0, 0};
+        }
+        if (ramp && !readRamp(place, layer))
+            return false;
+        if (layer->contains("color") && !readColor(place, layer))
+            return false;
+        m_made->colors = m_made->colors || ramp || layer->contains("color");
+        const struct {
+            const char *key;
+            vary::Op op;
+            double low, high;
+            bool *also;
+        } numbers[] = {{"roughness", vary::Rough, 0, 1, &m_made->shines},
+                       {"metallic", vary::Metal, 0, 1, &m_made->shines},
+                       {"emission", vary::Glow, 0, SurfaceMaterial::maxEmission, &m_made->glows},
+                       {"bump", vary::Bump, -1000, 1000, &m_made->bumps}};
+        for (const auto &one : numbers) {
+            if (!layer->contains(one.key))
+                continue;
+            const QJsonValue value = layer->value(one.key);
+            if (value.isDouble() && (value.toDouble() < one.low || value.toDouble() > one.high))
+                return fail(place + '.' + one.key, QString("must be from %1 to %2, or a formula").arg(one.low).arg(one.high));
+            if (!number(place, one.key, *layer))
+                return false;
+            steps << vary::Step{float(one.op), 0, 0, 0};
+            *one.also = true;
+            if (one.op == vary::Glow)
+                m_made->mostGlow = std::max(m_made->mostGlow, float(value.toDouble(one.high)));
+        }
+        return true;
+    }
+
+    static bool colorFrom(const QJsonValue &value, QColor *color) {
+        const QString name = value.toString();
+        if (name.size() != 7 || !name.startsWith('#') || !QColor::isValidColorName(name))
+            return false;
+        *color = QColor::fromString(name);
+        return true;
+    }
+
+    bool readRamp(const QString &place, QJsonObject *layer) {
+        const QJsonArray stops = layer->value("ramp").toArray();
+        const auto wrong = [&] { return fail(place + ".ramp", "must be a list of places and colours like [[0, \"#7a5230\"], [1, \"#a87848\"]], the places in rising order"); };
+        if (stops.isEmpty())
+            return wrong();
+        if (stops.size() > MaterialVary::mostStops)
+            return fail(place + ".ramp", QString("it has %1 colours, and the most is %2").arg(stops.size()).arg(MaterialVary::mostStops));
+        if (!number(place, "along", *layer))
+            return false;
+        m_made->steps << vary::Step{vary::Ramp, float(stops.size()), 0, 0};
+        double last = -vary::most;
+        for (const QJsonValue &value : stops) {
+            const QJsonArray stop = value.toArray();
+            QColor color;
+            const double at = stop.at(0).toDouble();
+            if (stop.size() != 2 || !stop[0].isDouble() || at < last || std::abs(at) > vary::farthest || !colorFrom(stop[1], &color))
+                return wrong();
+            last = at;
+            m_made->steps << vary::Step{float(at), linear(color.redF()), linear(color.greenF()), linear(color.blueF())};
+        }
+        return true;
+    }
+
+    bool readColor(const QString &place, QJsonObject *layer) {
+        const QJsonValue value = layer->value("color");
+        QColor color;
+        if (colorFrom(value, &color)) {
+            m_made->steps << vary::Step{vary::Color, linear(color.redF()), linear(color.greenF()), linear(color.blueF())};
+            return true;
+        }
+        const QString name = value.toObject().value("attribute").toString();
+        if (!value.isObject() || value.toObject().size() != 1 || name.isEmpty())
+            return fail(place + ".color", "must be a colour like \"#8a5a30\", or {\"attribute\": \"tint\"} for one painted on the mesh");
+        // The three parts lie beside each other.
+        QVector<MaterialVary::Painted> &painted = m_made->painted;
+        qsizetype at = painted.indexOf(MaterialVary::Painted{name, 0, true});
+        if (at < 0) {
+            at = painted.size();
+            for (int part = 0; part < 3; ++part)
+                painted << MaterialVary::Painted{name, part, true};
+            if (painted.size() > vary::mostPainted)
+                return tooManyPainted(place);
+        }
+        m_made->steps << vary::Step{vary::Painted, float(vary::firstPainted + at), 0, 0};
+        return true;
+    }
+
+    bool tooManyPainted(const QString &place) {
+        return fail(place, QString("one material can have %1 painted numbers in all its layers, a colour being three").arg(vary::mostPainted));
+    }
+
+    // Adds the steps of a number or a formula.
+    bool number(const QString &place, const QString &key, const QJsonObject &layer) {
+        const QJsonValue value = layer.value(key);
+        Formula formula(value.toDouble());
+        if (!value.isDouble()) {
+            QString why;
+            if (!value.isString())
+                return fail(place + '.' + key, "must be a number or a formula");
+            if (!Formula::read(value.toString(), &formula, &why))
+                return fail(place + '.' + key, why);
+        }
+        QVector<int> inputs;
+        for (const QString &name : formula.names()) {
+            const qsizetype known = varyNames().indexOf(name);
+            if (known >= 0) {
+                inputs << int(known);
+                continue;
+            }
+            QVector<MaterialVary::Painted> &painted = m_made->painted;
+            const MaterialVary::Painted one{name, 0, false};
+            if (!painted.contains(one))
+                painted << one;
+            if (painted.size() > vary::mostPainted)
+                return tooManyPainted(place + '.' + key);
+            inputs << vary::firstPainted + int(painted.indexOf(one));
+        }
+        for (const Formula::Step &step : formula.steps())
+            m_made->random = m_made->random || (step.op == Formula::Call && (step.function == Formula::Random || step.function == Formula::Noise));
+        if (!vary::addSteps(formula, inputs, &m_made->steps))
+            return fail(place + '.' + key, QString("it holds on to more than %1 numbers at once; write it shorter, or in two layers").arg(vary::kept));
+        return true;
+    }
+
+    MaterialVary::Made *m_made = nullptr;
+    QString *m_why = nullptr;
+};
+} // namespace
+
+const QStringList &varyNames() {
+    // In the order of vary::Input.
+    static const QStringList names{"x", "y", "z", "height", "up", "object"};
+    return names;
+}
+
+bool MaterialVary::read(const QJsonValue &value, MaterialVary *vary, QString *why) {
+    why->clear();
+    if (!value.isArray() && !value.isNull()) {
+        *why = "vary must be a list of layers like [{\"where\": \"smooth(0.6, 0.9, up)\", \"color\": \"#ffffff\"}], or null for none";
+        return false;
+    }
+    MaterialVary read;
+    if (!value.toArray().isEmpty()) {
+        auto made = std::make_shared<Made>();
+        if (!Reader().read(value.toArray(), &read.m_json, made.get(), why))
+            return false;
+        read.m_made = made;
+    }
+    *vary = read;
+    return true;
+}
+
+QString varyText(const MaterialVary &vary) {
+    if (!vary.isSet())
+        return {};
+    QStringList brings;
+    for (const QString &key : layerKeys)
+        if (key != "where" && key != "along"
+            && std::any_of(vary.json().cbegin(), vary.json().cend(), [&](const QJsonValue &layer) { return layer.toObject().contains(key); }))
+            brings << key;
+    const int layers = vary.made().layers;
+    return QString("varies by %1: %2").arg(layers == 1 ? QStringLiteral("a layer") : QString("%1 layers").arg(layers), brings.join(", "));
+}
+
+QJsonArray varyReport(const MaterialVary &vary) { return vary.json(); }
+
+float VaryStance::numberOf(const QString &key) {
+    // Of 24 bits, which is as much as a graphics card's number holds whole.
+    quint32 h = 2166136261u;
+    for (const char c : key.toUtf8())
+        h = (h ^ quint8(c)) * 16777619u;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 13;
+    return float(h & 0xffffffu);
+}
+
+QVector3D VaryStance::upOf(const QVector3D &rotation) {
+    return QQuaternion::fromEulerAngles(rotation).conjugated().rotatedVector({0, 1, 0});
+}
+
+VaryStance VaryStance::of(const SceneObject &object) { return of(object, drawnMesh(object)); }
+
+VaryStance VaryStance::of(const SceneObject &object, const PolyMesh &mesh) {
+    VaryStance stance;
+    stance.up = upOf(object.rested ? object.restRotation : object.rotation);
+    stance.scale = object.rested ? object.restScale : object.scale;
+    stance.number = numberOf(object.key.isEmpty() ? QString::number(object.id) : object.key);
+    const QVector<QVector3D> &points = mesh.unbent.size() == mesh.vertices.size() ? mesh.unbent : mesh.vertices;
+    if (!points.isEmpty()) {
+        const auto [low, high] = std::minmax_element(points.cbegin(), points.cend(), [](const QVector3D &a, const QVector3D &b) { return a.y() < b.y(); });
+        stance.low = low->y(), stance.high = high->y();
+    }
+    return stance;
+}
+
+bool VaryCorners::needed(const PolyMesh &mesh, const MaterialVary::Made &made) { return !mesh.unbent.isEmpty() || !made.painted.isEmpty(); }
+
+VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made) {
+    VaryCorners corners;
+    const qsizetype triangles = drawn.indices.size() / 3;
+    corners.values.fill(0, triangles * 3 * width);
+    float *out = corners.values.data();
+    const bool bent = !mesh.unbent.isEmpty() && mesh.unbent.size() == mesh.vertices.size();
+    QVector<QVector<QVector3D>> still;
+    if (bent) {
+        PolyMesh rest = mesh;
+        rest.vertices = std::exchange(rest.unbent, {});
+        still = cornerNormals(rest, shading);
+    }
+    struct Source {
+        const Attribute *attribute = nullptr;
+        int part = 0;
+    };
+    QVector<Source> sources;
+    for (const MaterialVary::Painted &one : made.painted) {
+        const Attribute *attribute = attributeNamed(mesh, one.name);
+        // One of another sort is told of (varyFaults) and counts as none.
+        if (attribute && (attribute->on == AttributeOn::Edge || (attribute->type == AttributeType::Color) != one.color || (!one.color && attribute->width() != 1)))
+            attribute = nullptr;
+        sources << Source{attribute, one.part};
+    }
+    const std::vector<int> starts = sources.isEmpty() ? std::vector<int>() : cornerStarts(mesh);
+    for (qsizetype t = 0; t < triangles; ++t) {
+        const int f = drawn.faceOf[t];
+        const Face face = mesh.faces[f];
+        for (int k = 0; k < 3; ++k, out += width) {
+            const quint32 index = drawn.indices[3 * t + k];
+            const QVector3D &point = drawn.positions[index];
+            QVector3D place = point, normal = drawn.normals[index];
+            if (bent || !sources.isEmpty()) {
+                int corner = 0;
+                while (corner + 1 < face.size() && mesh.vertices[face[corner]] != point)
+                    ++corner;
+                if (bent)
+                    place = mesh.unbent[face[corner]], normal = still[f][corner];
+                for (qsizetype s = 0; s < sources.size(); ++s)
+                    if (const Attribute *one = sources[s].attribute) {
+                        const qsizetype at = one->on == AttributeOn::Point ? face[corner] : one->on == AttributeOn::Face ? f : starts[size_t(f)] + corner;
+                        out[6 + s] = one->values.value(at * one->width() + sources[s].part);
+                    }
+            }
+            out[0] = place.x(), out[1] = place.y(), out[2] = place.z();
+            out[3] = normal.x(), out[4] = normal.y(), out[5] = normal.z();
+        }
+    }
+    return corners;
+}
+
+vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u, float v, const VaryStance &stance) {
+    vary::Inputs inputs{};
+    const float *a = corners.at(triangle, 0), *b = corners.at(triangle, 1), *c = corners.at(triangle, 2);
+    const float w = 1 - u - v;
+    const auto at = [&](int i, float by = 1) { return Changing{(a[i] * w + b[i] * u + c[i] * v) * by, (b[i] - a[i]) * by, (c[i] - a[i]) * by}; };
+    for (int i = 0; i < 3; ++i)
+        inputs[size_t(vary::X + i)] = at(i, stance.scale[i]);
+    const float tall = stance.high - stance.low;
+    const Changing y = at(1);
+    inputs[vary::Height] = tall > 0 ? Changing{(y.v - stance.low) / tall, y.s / tall, y.t / tall} : Changing{};
+    // A normal goes with the surface as it is stretched by the scale.
+    const auto over = [](float x, float by) { return by == 0 ? x : x / by; };
+    const QVector3D ways(over(stance.up.x(), stance.scale.x()), over(stance.up.y(), stance.scale.y()), over(stance.up.z(), stance.scale.z()));
+    const auto facing = [&](float x, float y, float z) {
+        const QVector3D n(over(x, stance.scale.x()), over(y, stance.scale.y()), over(z, stance.scale.z()));
+        const float size = n.length();
+        return size > 0 ? (x * ways.x() + y * ways.y() + z * ways.z()) / size : 0;
+    };
+    const float ua = facing(a[3], a[4], a[5]), ub = facing(b[3], b[4], b[5]), uc = facing(c[3], c[4], c[5]);
+    inputs[vary::Up] = {facing(at(3).v, at(4).v, at(5).v), ub - ua, uc - ua};
+    inputs[vary::Object] = {stance.number, 0, 0};
+    for (int i = 0; i < vary::mostPainted; ++i)
+        inputs[size_t(vary::firstPainted + i)] = at(6 + i);
+    return inputs;
+}
+
+QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector3D &along, const Changing &height) {
+    const QVector3D first = QVector3D::crossProduct(along, normal), second = QVector3D::crossProduct(normal, across);
+    const float area = QVector3D::dotProduct(across, first);
+    const QVector3D slope = (first * height.s + second * height.t) * (area < 0 ? -1.0f : 1.0f);
+    const QVector3D made = normal * std::abs(area) - slope;
+    const float size = std::sqrt(QVector3D::dotProduct(made, made));
+    return size > 0 ? made / size : normal;
+}
+
+QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
+    if (!vary.isSet())
+        return {};
+    const MaterialVary::Made &made = vary.made();
+    QVariantList painted;
+    for (const MaterialVary::Painted &one : made.painted)
+        painted << QVariantMap{{"name", one.name}, {"part", one.part}, {"color", one.color}};
+    return {{"steps", QByteArray(reinterpret_cast<const char *>(made.steps.constData()), made.steps.size() * qsizetype(sizeof(vary::Step)))},
+            {"count", int(made.steps.size())},
+            {"load", made.cost / mostInADraw},
+            {"painted", painted},
+            {"bumps", made.bumps},
+            {"glows", made.glows},
+            {"mostGlow", made.mostGlow},
+            {"up", stance.up},
+            {"scale", stance.scale},
+            {"low", stance.low},
+            {"high", stance.high},
+            {"number", stance.number}};
+}
+
+QStringList varyFaults(const SceneObject &object) {
+    QStringList faults;
+    if (!object.hasMesh())
+        return faults;
+    const WornMaterials worn = wornMaterials(object);
+    if (std::none_of(worn.list.cbegin(), worn.list.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+        return faults;
+    const PolyMesh mesh = drawnMesh(object);
+    const Shading shading = drawnShading(object);
+    const Mesh whole = triangulate(mesh, shading);
+    const VaryStance stance = VaryStance::of(object, mesh);
+    for (const WornMaterial &one : worn.list) {
+        if (!one.material.vary.isSet())
+            continue;
+        const MaterialVary::Made &made = one.material.vary.made();
+        const QString of = one.name.isEmpty() ? QString() : quoted(one.name) + ' ';
+        QStringList told;
+        for (const MaterialVary::Painted &painted : made.painted) {
+            if (told.contains(painted.name))
+                continue;
+            told << painted.name;
+            const Attribute *attribute = attributeNamed(mesh, painted.name);
+            if (!attribute) {
+                QStringList known = varyNames();
+                for (const Attribute &other : mesh.attributes)
+                    if (other.on != AttributeOn::Edge && (other.type == AttributeType::Color) == painted.color && (painted.color || other.width() == 1))
+                        known << other.name;
+                if (painted.color)
+                    faults << QString("%1vary has the colour painted as \"%2\", and no attribute of the mesh is called that, so it is black").arg(of, painted.name);
+                else
+                    faults << QString("%1vary has \"%2\" in a formula, which is neither a name it knows (%3) nor painted on the mesh, so it is 0.%4")
+                                  .arg(of, painted.name, known.join(", "), didYouMean(painted.name, known))
+                                  .trimmed();
+            } else if (attribute->on == AttributeOn::Edge) {
+                faults << QString("%1vary has \"%2\", which is painted on the edges, and only points, faces and corners count").arg(of, painted.name);
+            } else if ((attribute->type == AttributeType::Color) != painted.color || (!painted.color && attribute->width() != 1)) {
+                faults << QString("%1vary has \"%2\" as a %3, and it is painted as a %4").arg(of, painted.name, painted.color ? "colour" : "number", attributeTypeName(attribute->type));
+            }
+        }
+        // Looked at over some thousand places, evenly over the triangles and
+        // by chance within each.
+        const Mesh drawn = trianglesOfPart(whole, worn.ofFaces, one.part);
+        const qsizetype triangles = drawn.indices.size() / 3;
+        if (triangles == 0)
+            continue;
+        const VaryCorners corners = VaryCorners::of(mesh, drawn, shading, made);
+        QVector<float> areas(triangles), most(made.layers, 0.0f), shares(made.layers);
+        float all = 0;
+        for (qsizetype t = 0; t < triangles; ++t) {
+            const QVector3D a = drawn.positions[drawn.indices[3 * t]] * stance.scale, b = drawn.positions[drawn.indices[3 * t + 1]] * stance.scale,
+                            c = drawn.positions[drawn.indices[3 * t + 2]] * stance.scale;
+            areas[t] = all += QVector3D::crossProduct(b - a, c - a).length();
+        }
+        constexpr int looks = 4096;
+        int missing = 0;
+        for (int i = 0; i < looks; ++i) {
+            const float way[3] = {float(i), 0.5f, 0}, other[3] = {float(i), 1.5f, 0};
+            const float target = (float(i) + 0.5f) / looks * all;
+            const qsizetype t = std::min<qsizetype>(triangles - 1, std::lower_bound(areas.cbegin(), areas.cend(), target) - areas.cbegin());
+            float u = vary::random(way), v = vary::random(other);
+            if (u + v > 1)
+                u = 1 - u, v = 1 - v;
+            vary::Look look;
+            bool none = false;
+            vary::run(made.steps, varyInputs(corners, t, u, v, stance), &look, shares.data(), &none);
+            missing += none;
+            for (int layer = 0; layer < made.layers; ++layer)
+                most[layer] = std::max(most[layer], shares[layer]);
+        }
+        for (int layer = 0; layer < made.layers; ++layer)
+            if (most[layer] < 0.05f)
+                faults << QString("%1vary[%2] is hardly to be seen: its \"where\", %3, is %4 on this object")
+                              .arg(of).arg(layer)
+                              .arg(quoted(one.material.vary.json()[layer].toObject().value("where").toVariant().toString()),
+                                   most[layer] <= 0 ? QStringLiteral("0 everywhere") : QString("never more than %1").arg(QString::number(most[layer], 'g', 2)));
+        if (missing > 0)
+            faults << QString("%1vary divides by zero, or takes the root or the logarithm of a negative number, on %2% of the surface: that counts as 0 there")
+                          .arg(of)
+                          .arg(std::max(1, int(std::lround(100.0 * missing / looks))));
+    }
+    return faults;
+}

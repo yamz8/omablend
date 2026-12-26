@@ -35,12 +35,18 @@ public:
 
     // Its value where the name numbered i in names() is values[i].
     double value(const double *values = nullptr) const;
+    // Its value by the rules of materials (see varysteps.h), which always give a
+    // number: what has none, a division by zero or the root of a negative one, is
+    // 0 there and sets *missing, nothing is larger than 1e15, and random() and
+    // noise() are the materials' own.
+    double materialValue(const double *values, bool *missing = nullptr) const;
 
-private:
-    friend class FormulaReader;
     enum Op : quint8 {
         Number, Name, Negate, Not, Add, Subtract, Multiply, Divide, Modulo, Power,
         Less, LessEqual, More, MoreEqual, Equal, NotEqual, And, Or, Call
+    };
+    enum Function : quint8 {
+        Sin, Cos, Tan, Asin, Acos, Atan, Sqrt, Abs, Sign, Floor, Ceil, Round, Exp, Log, Min, Max, Clamp, Mix, Smooth, If, Random, Noise
     };
     struct Step {
         Op op = Number;
@@ -49,6 +55,12 @@ private:
         double number = 0;
     };
     // Each step takes what it needs off a stack and leaves one number.
+    const QVector<Step> &steps() const { return m_steps; }
+    // One of steps that name nothing.
+    static Formula ofSteps(const QVector<Step> &steps);
+
+private:
+    friend class FormulaReader;
     QVector<Step> m_steps;
     QStringList m_names;
     int m_deepest = 1;

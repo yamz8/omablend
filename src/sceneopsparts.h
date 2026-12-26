@@ -55,6 +55,7 @@ enum class Type {
     LightShape,      // "rectangle" or "disc" (see lightpanel.h).
     PictureViewName, // "filmic" or "standard" (see pictureview.h).
     Environment,  // The scene's environment as the file has it, or null.
+    Vary,         // The layers of a material that varies, or null for none.
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.
     Points3,      // [[x, y, z], ...], at least min of them.

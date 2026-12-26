@@ -401,6 +401,8 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
                 textureFromJson(newTexture(op.value("texture"), backend.imageFolder()), &m.texture);
             m.texture = absoluteTexture(m.texture, backend.imageFolder());
         }
+        if (QString why; op.contains("vary"))
+            MaterialVary::read(op.value("vary"), &m.vary, &why);
     };
     if (!backend.paint(object.id, name, look, QVector<int>(faces.cbegin(), faces.cend())))
         return fail("it couldn't be painted");

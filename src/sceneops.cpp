@@ -87,7 +87,7 @@ QString heightRefused(const SceneObject &object, const QJsonObject &op) {
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "vary", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
@@ -629,6 +629,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     // Paths relative to the scene's folder, as the file has them.
     if (op.contains("texture"))
         backend.setTexture(list, newTexture(op.value("texture"), backend.imageFolder()).toVariant());
+    if (op.contains("vary"))
+        backend.setVary(list, op.value("vary"));
     if (op.contains("length"))
         backend.setBoneLength(list, op.value("length").toDouble());
     if (op.contains("angle"))
@@ -1134,7 +1136,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
     static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "sharpen", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
-    static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
+    static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "vary"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
     // A key is the object's own, whatever material it has.

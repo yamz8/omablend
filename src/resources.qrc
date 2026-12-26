@@ -49,6 +49,8 @@
         <file alias="MaterialList.qml">MaterialList.qml</file>
         <file alias="ObjectParts.qml">ObjectParts.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
+        <file alias="VaryMaterial.qml">VaryMaterial.qml</file>
+        <file alias="VariedSurface.qml">VariedSurface.qml</file>
         <file alias="PanelSwitch.qml">PanelSwitch.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>

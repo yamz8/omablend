@@ -572,6 +572,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             const QJsonObject layers = layersToJson(object.material.layers);
             for (auto it = layers.begin(); it != layers.end(); ++it)
                 material.insert(it.key(), it.value());
+            if (object.material.vary.isSet())
+                material.insert("vary", object.material.vary.json());
             entry.insert("material", material);
             if (const QJsonArray several = materialsReport(object, QFileInfo(file).absolutePath()); !several.isEmpty())
                 entry.insert("materials", several);

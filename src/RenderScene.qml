@@ -61,6 +61,8 @@ Q3D.View3D {
     // its top left corner (see pictureregion.h): the view is then that part's
     // own picture.
     property rect region: Qt.rect(0, 0, 1, 1)
+    // How large the picture is in pixels, for what is drawn in strips.
+    readonly property size pixels: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
     readonly property bool inPart: region.width < 1 || region.height < 1
 
     // A small scene is drawn larger, so its shadows are as fine as it is (see
@@ -206,6 +208,8 @@ Q3D.View3D {
         groups: objectGroups
         viewMode: "material"
         glowOff: view.glowOff
+        pixels: view.pixels
+        larger: view.unit
     }
     ShownHair {
         id: shownHair
@@ -224,6 +228,8 @@ Q3D.View3D {
     ParticleClouds {
         from: shownParticles
         glowOff: view.glowOff
+        pixels: view.pixels
+        larger: view.unit
     }
     Q3D.Repeater3D {
         objectName: "renderObjects"
@@ -246,6 +252,7 @@ Q3D.View3D {
             required property string itemShading
             required property var itemTexture
             required property var itemParts
+            required property var itemVary
 
             // Lights and cameras have no surface: SceneLights makes the
             // lights, and the camera is the eye.
@@ -259,9 +266,23 @@ Q3D.View3D {
                 objectScale: itemScale
                 viewMode: "material"
                 glowOff: view.glowOff
+                pixels: view.pixels
+                larger: view.unit
+            }
+            VariedSurface {
+                look: plainMaterial
+                vary: itemParts.length ? {} : itemVary
+                mesh: itemMesh
+                shading: itemShading
+                texture: itemTexture
+                kind: itemKind
+                objectScale: itemScale
+                glowOff: view.glowOff
+                pixels: view.pixels
+                larger: view.unit
             }
             geometry: MeshGeometry {
-                mesh: itemParts.length ? undefined : itemMesh
+                mesh: itemParts.length || itemVary.steps ? undefined : itemMesh
                 shading: itemShading
                 texture: itemTexture
                 kind: itemKind
@@ -272,6 +293,7 @@ Q3D.View3D {
             scale: itemScale
             // The material preview's material, so a render looks like it.
             materials: ObjectMaterial {
+                id: plainMaterial
                 viewMode: "material"
                 color: itemColor
                 metallic: itemMetallic

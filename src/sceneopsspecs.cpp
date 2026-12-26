@@ -46,6 +46,9 @@ QVector<Field> lookFields() {
          "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"metallic\", \"occlusion\", "
          "\"emission\", \"opacity\", \"alpha\", \"cutoff\", \"size\", \"rotation\", \"fit\"}; "
          "null removes it"},
+        {"vary", Type::Vary, 0, 0,
+         "mesh: what changes over its surface by formulas, a list of layers, each {\"where\": formula from 0 to 1, and \"color\", or "
+         "\"ramp\" and \"along\", \"roughness\", \"metallic\", \"emission\", \"bump\"}, see omablend guide vary; null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
         {"strength", Type::Number, 0, maxStrength, "light; sun default 1, the others 4"},
         {"brightness", Type::Number, 0, 20,
@@ -799,6 +802,7 @@ QString typeText(const Field &field) {
     case Type::Fabric: return "fabric or {cloth: fabric}";
     case Type::Holder: return "object or {cloth: object}";
     case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
+    case Type::Vary: return "[{\"where\", \"color\", \"roughness\", \"bump\"}, ...] or null";
     case Type::Weight: return "a number or a formula";
     case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
     }
@@ -817,7 +821,7 @@ QString textureHelp() {
 // The fields of set (and add) that change a channel a key can drive, and
 // the channel each one drives.
 const QStringList &paintLooks() {
-    static const QStringList list = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "texture"} + layerFields();
+    static const QStringList list = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "texture", "vary"} + layerFields();
     return list;
 }
 

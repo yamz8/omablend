@@ -582,6 +582,7 @@ Item {
                 required property string itemShading
                 required property var itemTexture
                 required property var itemParts
+                required property var itemVary
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera" && itemKind !== "bone"
@@ -596,7 +597,7 @@ Item {
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
-                    mesh: itemParts.length ? undefined : itemMesh
+                    mesh: itemParts.length || itemVary.steps ? undefined : itemMesh
                     shading: itemShading
                     texture: itemTexture
                     kind: itemKind
@@ -627,6 +628,20 @@ Item {
                     viewMode: objectMaterial.viewMode
                     castsShadows: !itemOutlined
                     instead: traced.shown && !inLines ? cutout : null
+                    pixels: viewport.pixels
+                }
+                VariedSurface {
+                    look: objectMaterial
+                    vary: itemParts.length ? {} : itemVary
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: itemTexture
+                    kind: itemKind
+                    objectScale: itemScale
+                    brushes: sculpted ? sculpt : null
+                    castsShadows: !itemOutlined
+                    instead: traced.shown && !inLines ? cutout : null
+                    pixels: viewport.pixels
                 }
                 ObjectMaterial {
                     id: objectMaterial
@@ -676,6 +691,7 @@ Item {
             groups: viewport.objectGroups
             viewMode: viewport.drawMode
             instead: traced.shown ? cutout : null
+            pixels: viewport.pixels
         }
         // Fewer strands while something moves, as each step makes them anew.
         // The brushes and edit mode work on the skin, which they would hide.
@@ -689,6 +705,7 @@ Item {
             visible: !traced.shown && viewport.viewMode !== "wireframe" && !backend.sculpting && !backend.editing
             from: shownParticles
             viewMode: viewport.drawMode
+            pixels: viewport.pixels
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

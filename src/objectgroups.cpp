@@ -49,12 +49,12 @@ void InstanceTable::put(const std::vector<Entry> &entries) {
 bool ObjectLook::operator==(const ObjectLook &other) const {
     return metallic == other.metallic && roughness == other.roughness && emission == other.emission && ior == other.ior
         && clearcoat == other.clearcoat && clearcoatRoughness == other.clearcoatRoughness
-        && glow == other.glow && shading == other.shading && kind == other.kind && scale == other.scale && texture == other.texture
+        && glow == other.glow && shading == other.shading && kind == other.kind && scale == other.scale && texture == other.texture && vary == other.vary
         && mesh == other.mesh;
 }
 
 size_t ObjectLook::hash() const {
-    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, clearcoat, clearcoatRoughness, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size());
+    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, clearcoat, clearcoatRoughness, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size(), vary.value("steps").toByteArray());
     // Enough of the mesh to tell most apart; whole ones are compared after.
     const qsizetype size = mesh.vertices.size(), step = std::max<qsizetype>(1, size / 16);
     for (qsizetype i = 0; i < size; i += step) {
@@ -91,6 +91,19 @@ void ObjectGroup::setLook(const ObjectLook &look, const QVector3D &scale) {
 // Where the item is drawn, from what the scene says of it.
 void ObjectGroup::settle(Item *item) const {
     item->entry = InstanceTable::entry(item->position, item->rotation, item->scale, m_look.emission > 0 ? QColor(Qt::white) : item->color);
+    if (!m_look.vary.isEmpty()) {
+        // Its layers lie over its colour, so the colour goes with the rest of
+        // what the shader is told of each (vary.copies) and tints nothing.
+        // Which way is up fits in two numbers, folded onto a diamond's sides.
+        item->entry = InstanceTable::entry(item->position, item->rotation, item->scale, Qt::white);
+        const QVector3D up = item->up / (std::abs(item->up.x()) + std::abs(item->up.y()) + std::abs(item->up.z()));
+        float x = up.x(), z = up.z();
+        if (up.y() < 0) {
+            const float folded = (1 - std::abs(z)) * (x < 0 ? -1.0f : 1.0f);
+            z = (1 - std::abs(x)) * (z < 0 ? -1.0f : 1.0f), x = folded;
+        }
+        item->entry.instanceData = QVector4D(x, z, item->number, float(item->color.rgb() & 0xffffff));
+    }
     const QVector3D middle = (m_low + m_high) / 2;
     item->middle = item->position + QQuaternion::fromEulerAngles(item->rotation).rotatedVector(item->scale * middle);
     item->radius = (item->scale * (m_high - m_low)).length() / 2;
@@ -247,7 +260,7 @@ void ObjectGroups::readAll() {
 // False if that may take it from its group, and all of it is to be read.
 bool ObjectGroups::readPlace(int row) {
     const auto found = m_records.constFind(m_ids.at(row));
-    if (found == m_records.cend() || !(*found)->group || !(*found)->look.texture.isEmpty())
+    if (found == m_records.cend() || !(*found)->group || !(*found)->look.texture.isEmpty() || !(*found)->look.vary.isEmpty())
         return false;
     ObjectGroup *group = (*found)->group;
     ObjectGroup::Item &item = group->m_items[size_t((*found)->at)];
@@ -301,6 +314,15 @@ void ObjectGroups::read(int row, bool added) {
         look.kind = kind;
         look.scale = item.scale;
     }
+    if (m_roles.contains("itemVary"))
+        look.vary = value(row, "itemVary").toMap();
+    if (!look.vary.isEmpty()) {
+        item.up = look.vary.take("up").value<QVector3D>();
+        item.number = look.vary.take("number").toFloat();
+        const QVector3D rest = look.vary.value("scale").value<QVector3D>();
+        const auto over = [](float a, float b) { return a == b || b == 0 ? 1.0f : a / b; };
+        look.vary.insert("scale", QVector3D(over(rest.x(), item.scale.x()), over(rest.y(), item.scale.y()), over(rest.z(), item.scale.z())));
+    }
     look.metallic = value(row, "itemMetallic").toFloat();
     look.roughness = value(row, "itemRoughness").toFloat();
     look.emission = value(row, "itemEmission").toFloat();
@@ -340,7 +362,7 @@ void ObjectGroups::read(int row, bool added) {
         ObjectGroup::Item &was = group->m_items[size_t(record->at)];
         m_boxesChanged |= item.selected || was.selected;
         const bool moved = item.position != was.position || item.rotation != was.rotation || item.scale != was.scale
-            || item.color != was.color || item.visible != was.visible;
+            || item.color != was.color || item.visible != was.visible || item.up != was.up || item.number != was.number;
         item.entry = was.entry, item.middle = was.middle, item.radius = was.radius, item.size = was.size;
         was = item;
         if (moved) {
@@ -514,7 +536,9 @@ void ObjectGroups::fill(ObjectGroup *group, const Seen &seen) {
     std::vector<InstanceTable::Entry> tables[ObjectGroup::levels];
     tables[0].reserve(group->m_items.size());
     // Only a mesh with triangles to spare is worth another shape.
-    const bool shapes = seen.camera && !m_wires && group->m_look.mesh.faces.size() > 12;
+    const bool shapes = seen.camera && !m_wires && group->m_look.mesh.faces.size() > 12
+        // What is painted, or bent, is known of the corners it has in full only.
+        && (group->m_look.vary.isEmpty() || (group->m_look.vary.value("painted").toList().isEmpty() && group->m_look.mesh.unbent.isEmpty()));
     for (const ObjectGroup::Item &item : group->m_items) {
         if (!item.visible)
             continue;

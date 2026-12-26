@@ -14,6 +14,9 @@ Q3D.Node {
     property bool glowOff: false
     // A material to draw every surface with in place of its own.
     property Q3D.Material instead: null
+    // As VariedSurface has them.
+    property size pixels: Qt.size(0, 0)
+    property real larger: 1
 
     Q3D.Repeater3D {
         objectName: "objectGroups"
@@ -22,6 +25,17 @@ Q3D.Node {
             id: group
             required property var modelData
             readonly property bool surface: grouped.viewMode !== "wireframe"
+            readonly property bool varies: modelData.vary.steps !== undefined
+            // Those that vary by themselves, near and farther off.
+            component Varied: VariedSurface {
+                look: groupMaterial
+                vary: visible ? group.modelData.vary : {}
+                ownStands: true
+                instead: grouped.instead
+                glowOff: grouped.glowOff
+                pixels: grouped.pixels
+                larger: grouped.larger
+            }
 
             ObjectMaterial {
                 id: groupMaterial
@@ -36,9 +50,9 @@ Q3D.Node {
                 texture: group.modelData.texture
             }
             Q3D.Model {
-                visible: group.surface && group.modelData.near.count > 0
+                visible: group.surface && !group.varies && group.modelData.near.count > 0
                 geometry: MeshGeometry {
-                    mesh: group.modelData.mesh
+                    mesh: group.varies ? undefined : group.modelData.mesh
                     shading: group.modelData.shading
                     texture: group.modelData.texture
                     kind: group.modelData.kind
@@ -48,22 +62,46 @@ Q3D.Node {
                 materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
-                visible: group.surface && group.modelData.middle.count > 0
+                visible: group.surface && !group.varies && group.modelData.middle.count > 0
                 geometry: group.modelData.middleShape
                 instancing: group.modelData.middle
                 materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
-                visible: group.surface && group.modelData.far.count > 0
+                visible: group.surface && !group.varies && group.modelData.far.count > 0
                 geometry: group.modelData.farShape
                 instancing: group.modelData.far
                 materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
-                visible: group.surface && group.modelData.tiny.count > 0
+                visible: group.surface && !group.varies && group.modelData.tiny.count > 0
                 geometry: group.modelData.tinyShape
                 instancing: group.modelData.tiny
                 materials: grouped.instead ?? groupMaterial
+            }
+            Varied {
+                visible: group.surface && group.varies && group.modelData.near.count > 0
+                mesh: group.modelData.mesh
+                shading: group.modelData.shading
+                texture: group.modelData.texture
+                kind: group.modelData.kind
+                objectScale: group.modelData.objectScale
+                instancing: group.modelData.near
+            }
+            Varied {
+                visible: group.surface && group.varies && group.modelData.middle.count > 0
+                shape: group.modelData.middleShape
+                instancing: group.modelData.middle
+            }
+            Varied {
+                visible: group.surface && group.varies && group.modelData.far.count > 0
+                shape: group.modelData.farShape
+                instancing: group.modelData.far
+            }
+            Varied {
+                visible: group.surface && group.varies && group.modelData.tiny.count > 0
+                shape: group.modelData.tinyShape
+                instancing: group.modelData.tiny
             }
             Q3D.Model {
                 visible: !group.surface && group.modelData.near.count > 0

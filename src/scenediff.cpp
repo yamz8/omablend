@@ -252,6 +252,8 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     if (m.texture.alpha != n.texture.alpha)
         c.field("changed the texture of", "texture.alpha", textureAlphaName(m.texture.alpha), textureAlphaName(n.texture.alpha));
     c.number("changed the texture of", "texture.cutoff", m.texture.cutoff, n.texture.cutoff);
+    if (m.vary != n.vary)
+        c.field("changed the material of", "vary", m.vary.isSet() ? varyText(m.vary) : QString("none"), n.vary.isSet() ? varyText(n.vary) : QString("none"));
     // Whatever else a material holds, as its texture.
     if (!(m == n) && !c.how.contains("changed the material of"))
         c.note("changed the texture of");

@@ -128,6 +128,10 @@ struct SceneObject {
     // where that is `scale`.
     QVector<Hair> hairs;
     QVector3D hairScale;
+    // How it stands at rest where an animation shows it otherwise, by which its
+    // material varies (see vary.h). No content either.
+    bool rested = false;
+    QVector3D restRotation, restScale;
     // What it gives off (see particles.h).
     QVector<Particles> particles;
     // The numbers it lends those under it, the formulas that drive it, and the
@@ -443,7 +447,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ParallelHeightRole, BoneLengthRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
+                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole, VaryRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -667,6 +671,9 @@ public:
     // file dialog and sets it on the selected meshes; it finishes as
     // "texture".
     Q_INVOKABLE bool setTexture(const QList<int> &ids, const QVariant &texture);
+    // What the material changes by itself over the surface (see vary.h), as the
+    // file has it; false and nothing for one MaterialVary::read() refuses.
+    bool setVary(const QList<int> &ids, const QJsonValue &value);
     Q_INVOKABLE bool setTextureField(const QList<int> &ids, const QString &field, const QVariant &value);
     Q_INVOKABLE void chooseTextureImage(const QString &field);
     // The folder a scene's relative image paths are read from: its file's,
@@ -1406,6 +1413,7 @@ private:
     void addPartsTo(QVariantMap *map, const SceneObject &object) const;
     void addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) const;
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
+    bool editMaterials(const QList<int> &ids, const std::function<bool(SurfaceMaterial &)> &edit);
     bool editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit);
     void setNotice(int droppedFaces, const QString &file);
     // What the last parenting key did, for `notice`.

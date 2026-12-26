@@ -100,6 +100,8 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
             entry.insert("ior", typed(m.ior));
         if (m.texture.isSet())
             entry.insert("texture", textureReport(m.texture, folder));
+        if (m.vary.isSet())
+            entry.insert("vary", m.vary.json());
         if (const QString key = cameFrom(object, shown[i].name); !key.isEmpty()) {
             for (const ModifierPiece &piece : object.pieces)
                 if (piece.key == key)

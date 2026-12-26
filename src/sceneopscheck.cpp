@@ -573,6 +573,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         *why += textureHelp();
         return false;
     }
+    case Type::Vary: {
+        MaterialVary vary;
+        return MaterialVary::read(value, &vary, why);
+    }
     }
     return true;
 }

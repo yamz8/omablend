@@ -155,6 +155,8 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
                 // Its hair grows and shrinks with it rather than anew.
                 if (!std::as_const(shown)[row].hairs.isEmpty())
                     shown[row].hairScale = objects[row].scale;
+                // And what its material varies by stays where it is on it.
+                shown[row].rested = true, shown[row].restRotation = objects[row].rotation, shown[row].restScale = objects[row].scale;
                 setPose(&shown[row], poses[row]);
             }
         settleInputs(&shown, alongs, frame);
