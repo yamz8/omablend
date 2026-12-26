@@ -26,6 +26,11 @@ minutes, and wrote a program of its own again. By then it had also seen a few li
 the names of two of its checks, which it says it didn't use. One run each: the first difference is far larger than
 runs vary by, the second isn't.
 
+`carved-bird` once more the same day, after `match` learned to fit many numbers (`results/2026-12-26-redo-2.jsonl`):
+99.4 in 768 s. This agent fitted 103 numbers at once in 37 s and wrote no fitter, but did write a script that
+rendered its bird from the five sides beside the drawings, as cameras had no view without perspective. The other
+builder on this computer was paused meanwhile. One run, so a second or a tenth either way means nothing.
+
 ```
 bench/
   tasks/<id>/task.md            what the agent is asked, word for word
