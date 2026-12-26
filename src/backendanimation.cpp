@@ -330,6 +330,9 @@ bool Backend::insertKey(const QString &channel) {
             QVector3D value = c.channel == Channel::Number ? QVector3D(float(objects()[rowOf(object.id)].rig.numbers.value(c.number).value), 0, 0)
                 : c.channel == Channel::Shape ? QVector3D(float(shapeAt(object, c.number, m_frame)), 0, 0)
                                                    : channelValue(own, c.channel);
+            // One with perspective has no height to key.
+            if (c == Channel::Height && value.x() <= 0)
+                continue;
             // A camera with no focus set keys the one it renders with.
             if (c == Channel::Focus && value.x() < minFocus)
                 value.setX(float(autoFocus(objects(), objects()[rowOf(object.id)])));
@@ -536,6 +539,10 @@ bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3
     SceneObject object = m_objects[row];
     if (!::setKey(&object.tracks, named, frame, value, how))
         return false;
+    // A camera with keys for a height has no perspective, before the first
+    // of them and without them too.
+    if (named == Channel::Height && object.parallelHeight <= 0)
+        object.parallelHeight = value.x();
     const Snapshot before = snapshot();
     m_objects[row] = object;
     changed(row);

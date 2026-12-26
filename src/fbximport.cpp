@@ -216,7 +216,7 @@ private:
         QStringList shadedNear; // Objects with the nearest to their normals.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
         bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, manyShapes = false, animation = false, longMotion = false, lines = false, curves = false,
-             orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
+             stereo = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
         QStringList clips;
         QString clip; // The motion taken, where there were others.
     } m_left;
@@ -623,7 +623,7 @@ bool Reader::addNode(const ufbx_node *node, int above, int *row) {
         case UFBX_ELEMENT_NURBS_TRIM_SURFACE:
         case UFBX_ELEMENT_NURBS_TRIM_BOUNDARY:
         case UFBX_ELEMENT_PROCEDURAL_GEOMETRY: m_left.curves = true; break;
-        case UFBX_ELEMENT_STEREO_CAMERA: m_left.orthographic = true; break;
+        case UFBX_ELEMENT_STEREO_CAMERA: m_left.stereo = true; break;
         default: break;
         }
     }
@@ -1018,10 +1018,6 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
 
 void Reader::addCamera(const ufbx_node *node, int above) {
     const ufbx_camera *camera = node->camera;
-    if (camera->projection_mode != UFBX_PROJECTION_MODE_PERSPECTIVE) {
-        m_left.orthographic = true;
-        return;
-    }
     const Place place = placeOf(node->node_to_world) * cameraTurn(m_scene->metadata.mirror_axis != UFBX_MIRROR_AXIS_NONE);
     SceneObject object;
     object.kind = cameraKind;
@@ -1040,6 +1036,12 @@ void Reader::addCamera(const ufbx_node *node, int above) {
         if (camera->aspect_ratio < 1)
             degrees = qRadiansToDegrees(2 * std::atan(camera->film_size_inch.x * 25.4 / 2 / camera->focal_length_mm));
         m_left.fits = true;
+    }
+    if (camera->projection_mode == UFBX_PROJECTION_MODE_ORTHOGRAPHIC) {
+        // Blender's scale is the picture's longer side.
+        const double height = m_blender ? camera->orthographic_extent / std::max(1.0, double(camera->aspect_ratio)) : double(camera->orthographic_size.y);
+        object.parallelHeight = parallelHeightFrom(std::round((std::isfinite(height) && height > 0 ? height : 1) * 1e5) / 1e5);
+        degrees = object.fieldOfView;
     }
     const double angle = within(degrees, minFieldOfView, maxFieldOfView, object.fieldOfView);
     object.fieldOfView = float(std::round(angle * 1e4) / 1e4);
@@ -1433,8 +1435,8 @@ QStringList Reader::leftOut() const {
         out << "Only the first level of detail was brought in.";
     if (m_left.groups)
         out << "Empty nodes that held others were left out; what they held is where it was.";
-    if (m_left.orthographic)
-        out << "Orthographic and stereo cameras were left out.";
+    if (m_left.stereo)
+        out << "Stereo cameras were left out.";
     if (m_left.areas)
         out << "Area and volume lights were left out.";
     if (m_left.fits)

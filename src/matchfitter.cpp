@@ -995,8 +995,8 @@ bool Fitter::eyeAt(const QVector<SceneObject> &objects, const Values &values, si
     return true;
 }
 
-std::array<double, 7> Fitter::eyeOf(const Values &values, size_t v) {
-    std::array<double, 7> eye{};
+std::array<double, 8> Fitter::eyeOf(const Values &values, size_t v) {
+    std::array<double, 8> eye{};
     QVector<SceneObject> objects;
     QString error;
     int row = -1;
@@ -1004,7 +1004,7 @@ std::array<double, 7> Fitter::eyeOf(const Values &values, size_t v) {
         const SceneObject &camera = objects[row];
         for (int axis = 0; axis < 3; ++axis)
             eye[size_t(axis)] = camera.position[axis], eye[size_t(axis) + 3] = camera.rotation[axis];
-        eye[6] = camera.fieldOfView;
+        eye[6] = camera.fieldOfView, eye[7] = camera.parallelHeight;
     }
     return eye;
 }
@@ -1041,7 +1041,7 @@ void Fitter::sort(const Values &start) {
         for (qsizetype row = 0; row < then.size(); ++row) {
             const SceneObject &a = objects[row], &b = then[row];
             const bool still = a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.visible == b.visible;
-            if (still && a.fieldOfView == b.fieldOfView && (!a.hasMesh() || drawnMesh(a).vertices == drawnMesh(b).vertices))
+            if (still && a.fieldOfView == b.fieldOfView && a.parallelHeight == b.parallelHeight && (!a.hasMesh() || drawnMesh(a).vertices == drawnMesh(b).vertices))
                 continue;
             if (b.hasMesh())
                 found.things.insert(int(row)), found.moves |= !still;

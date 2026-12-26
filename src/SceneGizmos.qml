@@ -22,7 +22,8 @@ Q3D.Node {
 
     // The camera's arguments are only there so a binding that calls this
     // follows the view as it moves.
-    function size(kind, point, position, fieldOfView, viewHeight) {
+    function size(kind, point, position, fieldOfView, viewHeight, parallelHeight) {
+        void parallelHeight
         void position
         void fieldOfView
         void viewHeight
@@ -47,6 +48,7 @@ Q3D.Node {
             required property real itemPanelHeight
             required property bool itemPanelDisc
             required property real itemFieldOfView
+            required property real itemParallelHeight
             required property real itemLength
             required property vector3d itemScale
 
@@ -60,7 +62,7 @@ Q3D.Node {
             visible: staged && itemVisible && !(itemActiveCamera && gizmos.camera.lookingThrough)
             position: itemPosition
             eulerRotation: itemRotation
-            scale: bone ? itemScale.times(itemLength) : gizmos.size(itemKind, itemPosition, gizmos.camera.position, gizmos.camera.fieldOfView, gizmos.camera.viewHeight)
+            scale: bone ? itemScale.times(itemLength) : gizmos.size(itemKind, itemPosition, gizmos.camera.position, gizmos.camera.fieldOfView, gizmos.camera.viewHeight, gizmos.camera.parallelHeight)
             castsShadows: false
             receivesShadows: false
             geometry: GizmoGeometry {
@@ -70,6 +72,7 @@ Q3D.Node {
                 panelHeight: itemPanelHeight
                 panelDisc: itemPanelDisc
                 fieldOfView: itemFieldOfView
+                parallel: itemParallelHeight > 0
                 aspect: gizmos.aspect
             }
             materials: bone ? infront : plain

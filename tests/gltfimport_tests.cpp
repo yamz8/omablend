@@ -624,7 +624,8 @@ private slots:
         const float half = std::sqrt(0.5f);
         Maker maker;
         maker.more = {{"cameras", QJsonArray{QJsonObject{{"type", "perspective"}, {"perspective", QJsonObject{{"yfov", M_PI / 4}, {"znear", 0.1}}}},
-                                             QJsonObject{{"type", "orthographic"}, {"orthographic", QJsonObject()}}}},
+                                             QJsonObject{{"type", "orthographic"}, {"orthographic", QJsonObject()}},
+                                             QJsonObject{{"type", "orthographic"}, {"orthographic", QJsonObject{{"xmag", 3}, {"ymag", 1.5}, {"znear", 0.1}, {"zfar", 10}}}}}},
                       {"extensions", QJsonObject{{"KHR_lights_punctual", QJsonObject{{"lights", QJsonArray{
                           QJsonObject{{"type", "directional"}, {"name", "Sky"}, {"intensity", 683}},
                           QJsonObject{{"type", "spot"}, {"intensity", 1000}, {"color", QJsonArray{1, 0, 0}}, {"spot", QJsonObject{{"outerConeAngle", M_PI / 6}}}},
@@ -635,12 +636,17 @@ private slots:
         // Down, and stretched by its scale, which turns nothing.
         maker.node({{"name", "Eye"}, {"camera", 0}, {"translation", QJsonArray{0, 5, 0}}, {"rotation", QJsonArray{-half, 0, 0, half}}, {"scale", QJsonArray{1, 4, 2}}});
         maker.node({{"camera", 1}});
+        maker.node({{"name", "Plan"}, {"camera", 2}});
         for (int light = 0; light < 4; ++light)
             maker.node({{"extensions", lit(light)}, {"rotation", QJsonArray{-half, 0, 0, half}}});
         QStringList leftOut;
-        const ObjImport result = import(maker.glb(), &leftOut);
+        ObjImport result = import(maker.glb(), &leftOut);
         QVERIFY2(result.ok(), qPrintable(why(result)));
-        QCOMPARE(result.objects.size(), 6);
+        QCOMPARE(result.objects.size(), 7);
+        // Its numbers are half of what it shows.
+        const SceneObject plan = result.objects.takeAt(2);
+        QCOMPARE(plan.name, "Plan");
+        QCOMPARE(plan.parallelHeight, 3.0f);
         const SceneObject &eye = result.objects[1];
         QCOMPARE(eye.kind, cameraKind);
         QCOMPARE(eye.name, "Eye");
@@ -663,7 +669,7 @@ private slots:
         QCOMPARE(result.objects[5].kind, "point");
         QCOMPARE(result.objects[5].strength, 0.0f);
         QCOMPARE(leftOut.size(), 2);
-        QVERIFY(leftOut[0].startsWith("Orthographic"));
+        QVERIFY(leftOut[0].startsWith("Cameras of a kind"));
         QVERIFY(leftOut[1].startsWith("Lights"));
         QVERIFY(survivesAScene(result.objects));
     }

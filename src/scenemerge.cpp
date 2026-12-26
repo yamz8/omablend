@@ -197,6 +197,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.panel = merger.pick(b.panel, m.panel, t.panel, "light");
     o.castsShadow = merger.pick(b.castsShadow, m.castsShadow, t.castsShadow, "shadows");
     o.fieldOfView = merger.pick(b.fieldOfView, m.fieldOfView, t.fieldOfView, "fov");
+    o.parallelHeight = merger.pick(b.parallelHeight, m.parallelHeight, t.parallelHeight, "height");
     o.focus = merger.pick(b.focus, m.focus, t.focus, "focus");
     o.blur = merger.pick(b.blur, m.blur, t.blur, "blur");
     o.length = merger.pick(b.length, m.length, t.length, "length");

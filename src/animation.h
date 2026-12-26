@@ -18,7 +18,7 @@
 // has one (cameraAt() in shownscene.h), so it is no part of a pose. Along is how far
 // something has come along the path it follows (see rig.h). Shape is how much of
 // a shape its mesh shows, by the shape's name (see shapekeys.h).
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along, Number, Shape };
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Height, Focus, Blur, Visible, Active, Along, Number, Shape };
 
 // How the value travels from a key to the next one: a key's ease is about
 // what comes after it, and the last key's is about nothing.
@@ -100,6 +100,7 @@ struct Pose {
     float emission = 0;
     float strength = 1;
     float fieldOfView = 50;
+    float parallelHeight = 0; // Of a camera without perspective (see SceneObject).
     float focus = 0;
     float blur = 0;
     float along = 0; // How far along the path it follows (see rig.h).
@@ -107,7 +108,7 @@ struct Pose {
 };
 
 // File and UI names: "position", "rotation", "scale", "color", "metallic",
-// "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"; "constant",
+// "roughness", "emission", "strength", "fov", "height", "focus", "blur", "visible", "active"; "constant",
 // "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
@@ -123,7 +124,7 @@ QStringList easeNames();
 int channelSize(Channel channel);
 // Which kinds of object have the channel: every object has position,
 // rotation, scale and visible; meshes have color and the material ones;
-// lights have color and strength; cameras have fov, focus, blur and active.
+// lights have color and strength; cameras have fov, height, focus, blur and active.
 bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera);
 
 // The track's value at a frame, which may be between whole frames. Before the

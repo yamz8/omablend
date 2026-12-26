@@ -32,6 +32,14 @@ Every field of `light` and `camera` is optional:
 - `light.shadows`: whether it casts shadows (default true). They suit the
   scene's size: a lamp 10 cm tall in a scene built in metres casts one too.
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
+- `camera.height`: a camera without perspective, as in a drawing from the front
+  or a plan: so many scene units from the picture's top to its bottom, 0.001 to
+  100000. Left out, or 0, it has perspective. `fov` then does nothing, and
+  moving the camera nearer makes nothing larger: change `height`. What is
+  behind the camera isn't seen, so stand it well outside the scene. With `edit`:
+  `{"op": "add", "kind": "camera", "position": [10, 1, 0], "lookAt": [0, 1, 0], "height": 2.4}`,
+  and `"height": 0` gives perspective back. (Blender's `ortho_scale` is the
+  picture's longer side: in a wide picture divide it by width / height.)
 - `camera.active`: the camera renders come from; at most one. With none
   marked, the first camera renders.
 - `camera.focus` and `camera.blur`: depth of field, in `omablend guide picture`.

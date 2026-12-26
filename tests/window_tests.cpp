@@ -636,7 +636,13 @@ private slots:
     // The material preview through the camera is what a render will be. The floor
     // fills the picture, so neither the grid nor the background is in it. A render
     // darkens creases, and the floor a little, which the view does without.
+    void theViewportDrawsWhatARenderDraws_data() {
+        QTest::addColumn<QByteArray>("lens");
+        QTest::newRow("perspective") << QByteArray("'fov': 50");
+        QTest::newRow("parallel") << QByteArray("'height': 5");
+    }
     void theViewportDrawsWhatARenderDraws() {
+        QFETCH(QByteArray, lens);
         if (!s_draws)
             SKIP_WITHOUT_GPU("No GPU renderer here, so the viewport isn't drawn.");
         Flow w;
@@ -647,7 +653,7 @@ private slots:
                          "{'op': 'add', 'kind': 'sphere', 'position': [0.4, 0.5, 0.4], 'color': '#3060c0', 'roughness': 0.3},"
                          "{'op': 'add', 'kind': 'cylinder', 'position': [2, 0.5, -0.6], 'color': '#d0b040', 'metallic': 0.8},"
                          "{'op': 'add', 'kind': 'sun', 'position': [4, 6, 3], 'rotation': [-55, 35, 0], 'strength': 2},"
-                         "{'op': 'add', 'kind': 'camera', 'position': [0, 6, 6], 'lookAt': [0, 0, 0]},"
+                         "{'op': 'add', 'kind': 'camera', 'position': [0, 6, 6], 'lookAt': [0, 0, 0], " + lens + "},"
                          "{'op': 'scene', 'width': 960, 'height': 540}]";
         QJsonArray results;
         QString error;
@@ -683,14 +689,25 @@ private slots:
                     sum += (std::abs(one.red() - other.red()) + std::abs(one.green() - other.green()) + std::abs(one.blue() - other.blue())) / 3.0;
                 }
             if (!s_out.isEmpty()) {
-                view.save(s_out + "/view-" + mode + ".png");
-                render.save(s_out + "/render.png");
+                view.save(s_out + "/" + QTest::currentDataTag() + "-view-" + mode + ".png");
+                render.save(s_out + "/" + QTest::currentDataTag() + "-render.png");
             }
             return sum / count;
         };
         const double material = apart("material"), solid = apart("solid");
         QVERIFY2(material < 10, qPrintable(QString::number(material)));
         QVERIFY2(solid > 3 * material, qPrintable(QString::number(solid)));
+        if (!s_out.isEmpty()) {
+            // For looking at: the handles of what is selected, then its corners.
+            for (const char *what : {"handles", "corners"}) {
+                w.backend.select(w.backend.storedObjects()[2].id);
+                w.backend.setEditing(what == QByteArray("corners"));
+                QTest::qWait(400);
+                const auto grab = w.viewport()->grabToImage();
+                QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+                grab->image().save(s_out + "/" + QTest::currentDataTag() + "-" + what + ".png");
+            }
+        }
         QVERIFY(w.clean());
     }
 

@@ -202,6 +202,8 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             high = maxStrength;
         else if (channel == Channel::FieldOfView)
             low = minFieldOfView, high = maxFieldOfView;
+        else if (channel == Channel::Height)
+            low = minParallelHeight, high = maxParallelHeight;
         else if (channel == Channel::Focus)
             low = minFocus, high = maxFocus;
         else if (channel == Channel::Blur)
@@ -447,7 +449,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         // would only mislead.
         static const QHash<QString, QString> still{
             {"exposure", "the scene's exposure"}, {"whiteBalance", "the scene's white balance"}, {"view", "the scene's view"}, {"shutter", "the scene's shutter"},
-            {"width", "an area light's width"}, {"height", "an area light's height"}, {"shape", "an area light's shape"}};
+            {"width", "an area light's width"}, {"shape", "an area light's shape"}};
         if (const QString what = still.value(value.toString()); !what.isEmpty()) {
             *why = QString("%1 can't be keyed: it is the same in every frame. A channel is one of %2.")
                        .arg(what, channelNames().join(", "));
@@ -880,7 +882,7 @@ bool checkShape(QJsonObject *op, QString *why) {
         if ((op->contains("frame") || op->contains("rest")) && !channels) {
             *why = QString("%1 is for values keys can hold (%2); the other fields have no keys")
                        .arg(op->contains("frame") ? "frame" : "rest")
-                       .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, focus, blur, visible, active");
+                       .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, height, focus, blur, visible, active");
             return false;
         }
     }

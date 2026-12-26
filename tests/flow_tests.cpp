@@ -2601,6 +2601,21 @@ private slots:
         QVERIFY(w.item("fieldOfViewField")->isVisible());
         w.edit("fieldOfViewField", "35");
         QCOMPARE(w.backend.get(camera).value("fieldOfView").toFloat(), 35.0f);
+        // Without perspective it has the height it shows in place of that, the
+        // same at where it is focused, and what it had is there to go back to.
+        QVERIFY(!w.item("parallelHeightField")->isVisible());
+        w.click(w.item("perspectiveSwitch"));
+        QVERIFY(w.backend.get(camera).value("parallelHeight").toFloat() > 0);
+        QVERIFY(!w.item("fieldOfViewField")->isVisible());
+        QVERIFY(w.item("parallelHeightField")->isVisible());
+        w.edit("parallelHeightField", "2.5");
+        QCOMPARE(w.backend.get(camera).value("parallelHeight").toFloat(), 2.5f);
+        w.edit("parallelHeightField", "0");
+        QCOMPARE(w.backend.get(camera).value("parallelHeight").toFloat(), 2.5f);
+        w.click(w.item("perspectiveSwitch"));
+        QCOMPARE(w.backend.get(camera).value("parallelHeight").toFloat(), 0.0f);
+        QCOMPARE(w.backend.get(camera).value("fieldOfView").toFloat(), 35.0f);
+        QVERIFY(w.item("fieldOfViewField")->isVisible());
         w.edit("renderWidthField", "800");
         w.edit("renderHeightField", "600");
         QCOMPARE(w.backend.renderWidth(), 800);

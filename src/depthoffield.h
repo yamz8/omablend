@@ -49,6 +49,14 @@ constexpr double focusedCircle = 0.01;
 
 // c(d) above, as a share of the picture's height.
 double circleOfConfusion(double blur, double focus, double fieldOfView, double depth);
+// The same of a camera as it is. One without perspective has a lens as well,
+// and blurs what is d ahead over
+//
+//     c(d) = blur · |d − focus| / (focus · height)
+//
+// as its picture is as high at every depth: as with perspective a point is
+// spread as wide as the lens where the view has gone on as far again.
+double circleOfConfusion(const SceneObject &camera, double focus, double depth);
 
 // The depths, along the view, between which c(d) is at most `circle`; far
 // is infinite (std::numeric_limits<double>::infinity()) when even the
@@ -58,6 +66,7 @@ struct SharpRange {
     double far = 0;
 };
 SharpRange sharpRange(double blur, double focus, double fieldOfView, double circle = sharpCircle);
+SharpRange sharpRange(const SceneObject &camera, double focus, double circle = sharpCircle);
 
 // The distance along the view from the camera to a point: what "focus" is.
 double depthAlong(const SceneObject &camera, const QVector3D &point);

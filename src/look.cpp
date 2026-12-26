@@ -255,8 +255,14 @@ bool parseTile(const QString &text, QSize *tile, QString *error) {
     return true;
 }
 
+LookView cameraView(const SceneObject &camera, double renderAspect, const QSize &picture, const LookBox &scene, const QRectF &region) {
+    LookView view = cameraView(camera.position, camera.rotation, camera.fieldOfView, renderAspect, picture, scene, region, camera.parallelHeight);
+    view.cameraName = camera.name;
+    return view;
+}
+
 LookView cameraView(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double renderAspect,
-                    const QSize &picture, const LookBox &scene, const QRectF &region) {
+                    const QSize &picture, const LookBox &scene, const QRectF &region, double parallelHeight) {
     LookView view;
     view.name = "camera";
     view.region = region;
@@ -275,6 +281,13 @@ LookView cameraView(const QVector3D &position, const QVector3D &rotation, double
         width = std::max(1, int(std::round(height * aspect)));
     }
     view.area = QRect((picture.width() - width) / 2, (picture.height() - height) / 2, width, height);
+    if (parallelHeight > 0) {
+        view.orthographic = true;
+        view.pixelsPerUnit = height / (parallelHeight * region.height());
+        // A part is what an eye in front of its own middle sees.
+        const QPointF aside = region.center() - QPointF(0.5, 0.5);
+        view.position += view.right() * float(aside.x() * parallelHeight * renderAspect) - view.up() * float(aside.y() * parallelHeight);
+    }
     return view;
 }
 
@@ -283,7 +296,7 @@ QPointF projectToTile(const LookView &view, const QVector3D &point, bool *inFron
     const QRectF area(view.area);
     if (view.orthographic) {
         if (inFront)
-            *inFront = true;
+            *inFront = !view.hasBehind() || local.z() < -1e-6f;
         return {area.center().x() + local.x() * view.pixelsPerUnit,
                 area.center().y() - local.y() * view.pixelsPerUnit};
     }
@@ -332,7 +345,9 @@ QString shortNumber(double value) {
 QString lookCaption(const LookView &view, double gridSpacing) {
     const QString grid = " · grid " + shortNumber(gridSpacing);
     if (view.name == "camera")
-        return QString("camera \"%1\" · %2° · as rendered").arg(view.cameraName, shortNumber(view.fieldOfView));
+        return QString("camera \"%1\" · %2 · as rendered")
+            .arg(view.cameraName, view.orthographic ? QString("no perspective, height %1").arg(shortNumber(view.area.height() / view.pixelsPerUnit / view.region.height()))
+                                                    : shortNumber(view.fieldOfView) + "°");
     if (!view.orthographic)
         return "persp · from +X +Y +Z" + grid;
     return QString("%1 · %2 → · %3 ↑").arg(view.name, axisName(view.right()), axisName(view.up())) + grid;
@@ -594,7 +609,7 @@ QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookM
         Ray ray;
         float reach = 0;
         if (view.orthographic) {
-            const float back = float(view.clipFar);
+            const float back = view.hasBehind() ? QVector3D::dotProduct(mark.at - view.position, view.forward()) : float(view.clipFar);
             ray = {mark.at - view.forward() * back, view.forward()};
             reach = back;
         } else {
@@ -667,7 +682,7 @@ QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
     QMatrix4x4 eye;
     eye.rotate(view.rotation.inverted());
     eye.translate(-view.position);
-    const float closest = view.orthographic ? std::numeric_limits<float>::infinity() : -0.05f;
+    const float closest = view.hasBehind() ? -0.05f : std::numeric_limits<float>::infinity();
     QVector<QVector3D> local;
     for (const LookSolid &solid : solids) {
         const QMatrix4x4 place = eye * solid.transform;
@@ -1275,7 +1290,7 @@ void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bo
     painter.setPen(textColor);
     QStringList notes{QString("frame %1 · grid %2").arg(sheet.frame).arg(shortNumber(sheet.gridSpacing))};
     for (const LookView &view : sheet.views)
-        if (view.orthographic) {
+        if (view.orthographic && view.name != "camera") {
             notes << QString("side views: 1 px = %1 units").arg(QString::number(1 / view.pixelsPerUnit, 'g', 3));
             break;
         }
@@ -1695,14 +1710,14 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         const QRect area = view.area.translated(drawing.topLeft());
         painter.setClipRect(drawing);
         painter.fillRect(area, groundColor);
-        if (view.orthographic)
+        if (view.orthographic && view.name != "camera")
             drawOrthographicGrid(painter, view, offset, sheet.gridSpacing);
         else if (view.name != "camera")
             drawGroundGrid(painter, view, offset, sheet.gridSpacing, all);
         const QImage picture = pictures.value(i);
         if (!picture.isNull())
             painter.drawImage(QRectF(area), picture);
-        if (!view.orthographic)
+        if (view.hasBehind())
             drawAxisTriad(painter, view, offset);
 
         // What this view shows: each visible object whose middle is in it.
@@ -1783,7 +1798,7 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
             // In a side view, an object behind others is outlined where it
             // is, dashed, so a leg hidden behind another still shows how
             // far up or down it reaches.
-            if (view.orthographic)
+            if (!view.hasBehind())
                 for (int s = 0; s < shown.size(); ++s) {
                     const LookMark &mark = sheet.marks[shown[s]];
                     if (!behind.value(shown[s]) || mark.marker)

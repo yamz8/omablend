@@ -47,7 +47,7 @@ bool sameShown(const SceneObject &a, const SceneObject &b) {
     return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.color == b.color
         && a.visible == b.visible && a.outlined == b.outlined && a.material.metallic == b.material.metallic
         && a.material.roughness == b.material.roughness && a.material.emission == b.material.emission
-        && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.activeCamera == b.activeCamera;
+        && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.parallelHeight == b.parallelHeight && a.activeCamera == b.activeCamera;
 }
 
 } // namespace backendparts
@@ -476,6 +476,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case PanelDiscRole: return object.panel.disc;
     case CastsShadowRole: return object.castsShadow;
     case FieldOfViewRole: return object.fieldOfView;
+    case ParallelHeightRole: return object.parallelHeight;
     case BoneLengthRole: return object.length;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
@@ -504,7 +505,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ShadingRole, "itemShading"},
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
-            {FieldOfViewRole, "itemFieldOfView"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
+            {FieldOfViewRole, "itemFieldOfView"}, {ParallelHeightRole, "itemParallelHeight"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
             {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
@@ -662,6 +663,7 @@ QVariantMap Backend::toMap(int row) const {
                     {"panelDisc", object.panel.disc},
                     {"castsShadow", object.castsShadow},
                     {"fieldOfView", object.fieldOfView},
+                    {"parallelHeight", object.parallelHeight},
                     {"focus", object.focus},
                     {"blur", object.blur},
                     {"length", object.length},

@@ -119,18 +119,20 @@ struct Frustum {
     QVector3D position;
     QQuaternion back;
     float tanV = 0, tanH = 0;
+    bool level = false; // Without perspective: those are half the picture's size at any depth.
+    float at(float depth) const { return level ? 1 : depth; }
     QVector3D local(const QVector3D &p) const { return back.rotatedVector(p - position); }
     bool inside(const QVector3D &p) const {
         const QVector3D l = local(p);
         const float depth = -l.z();
         const float slack = 1e-5f;
-        return depth >= describeClipNear && depth <= describeClipFar && std::abs(l.x()) <= depth * tanH + slack
-            && std::abs(l.y()) <= depth * tanV + slack;
+        return depth >= describeClipNear && (level || depth <= describeClipFar) && std::abs(l.x()) <= at(depth) * tanH + slack
+            && std::abs(l.y()) <= at(depth) * tanV + slack;
     }
     // Normalised screen coordinates, 0..1 left to right and top to bottom.
     QPointF screen(const QVector3D &l) const {
         const float depth = -l.z();
-        return {(l.x() / (depth * tanH) + 1) / 2, (1 - l.y() / (depth * tanV)) / 2};
+        return {(l.x() / (at(depth) * tanH) + 1) / 2, (1 - l.y() / (at(depth) * tanV)) / 2};
     }
 };
 
@@ -457,7 +459,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         const SceneObject &camera = shown[cameraRow];
         frustum.position = camera.position;
         frustum.back = QQuaternion::fromEulerAngles(camera.rotation).inverted();
-        frustum.tanV = float(std::tan(qDegreesToRadians(double(camera.fieldOfView)) / 2));
+        frustum.level = camera.parallelHeight > 0;
+        frustum.tanV = frustum.level ? camera.parallelHeight / 2 : float(std::tan(qDegreesToRadians(double(camera.fieldOfView)) / 2));
         frustum.tanH = float(frustum.tanV * aspect);
         View *view = views.data();
         inRuns(count, 8, [&](qsizetype begin, qsizetype end, int) {
@@ -617,7 +620,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             addPanel(object, &light);
             entry.insert("light", light);
         } else if (object.isCamera()) {
-            QJsonObject camera{{"fieldOfView", typed(object.fieldOfView)},
+            // Without perspective it has a height and no angle.
+            const bool level = object.parallelHeight > 0;
+            QJsonObject camera{{level ? "height" : "fieldOfView", typed(level ? object.parallelHeight : object.fieldOfView)},
                                {"renders", row == cameraRow},
                                {"direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1}))}};
             // Depth of field, when set (see depthoffield.h).
@@ -662,8 +667,6 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             {"position", vec(camera.position)},
             {"rotation", vec(camera.rotation)},
             {"direction", vec(QQuaternion::fromEulerAngles(camera.rotation).rotatedVector({0, 0, -1}))},
-            {"fieldOfView", typed(camera.fieldOfView)},
-            {"horizontalFieldOfView", clean(qRadiansToDegrees(2 * std::atan(frustum.tanH)))},
             {"aspect", clean(aspect)},
             {"clip", QJsonArray{clean(describeClipNear), clean(describeClipFar)}},
             {"sees", sees},
@@ -672,11 +675,18 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             {"note", "Whether an object's mesh is inside the camera's frustum only, not whether something in front "
                      "hides it. screen is the box it covers in the render, 0 to 1 from the top left, cut to the "
                      "frame; distance is from the camera to the middle of its bounds."}};
+        if (frustum.level) {
+            cameraEntry.insert("height", typed(camera.parallelHeight));
+            cameraEntry.insert("width", clean(2 * double(frustum.tanH)));
+        } else {
+            cameraEntry.insert("fieldOfView", typed(camera.fieldOfView));
+            cameraEntry.insert("horizontalFieldOfView", clean(qRadiansToDegrees(2 * std::atan(frustum.tanH))));
+        }
         // Depth of field: where the camera focuses, what is there, and how
         // deep the sharp part of the picture is (see depthoffield.h).
         if (camera.blur > 0) {
             const double focus = focusOf(shown, camera);
-            const SharpRange range = sharpRange(camera.blur, focus, camera.fieldOfView);
+            const SharpRange range = sharpRange(camera, focus);
             QJsonArray atFocus, inFocus, depths;
             for (int row = 0; row < count; ++row) {
                 if (!shapes[row].mesh || !shapes[row].visible || views[row].inView == "none"
@@ -692,7 +702,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                 if (farthest < nearest)
                     continue;
                 const double middle = std::max(depthAlong(camera, shapes[row].box.center()), double(describeClipNear));
-                const double blur = circleOfConfusion(camera.blur, focus, camera.fieldOfView, middle);
+                const double blur = circleOfConfusion(camera, focus, middle);
                 QJsonObject entry = ref(stored, row);
                 entry.insert("depth", QJsonArray{clean(nearest), clean(farthest)});
                 entry.insert("blur", clean(blur));
@@ -718,9 +728,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                                             "whose middle is blurred less than %2; each object's depth is its "
                                                             "nearest and farthest along the view, and blur how wide its middle is "
                                                             "blurred, as a share of the picture's height: "
-                                                            "blur * |depth - focus| / (2 * depth * focus * tan(fov / 2)).")
+                                                            "%3.")
                                                         .arg(sharpCircle)
-                                                        .arg(focusedCircle)}});
+                                                        .arg(focusedCircle)
+                                                        .arg(frustum.level ? "blur * |depth - focus| / (focus * height)"
+                                                                           : "blur * |depth - focus| / (2 * depth * focus * tan(fov / 2))")}});
         }
         cameraJson = cameraEntry;
     }
@@ -822,7 +834,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                     continue;
                 if (in) {
                     warnings << warning("camera-inside",
-                                        QString("The camera %1 is inside %2.").arg(refPlain(stored, cameraRow), refPlain(stored, row)),
+                                        QString("The camera %1 is inside %2.").arg(refPlain(stored, cameraRow), refPlain(stored, row))
+                                            + (frustum.level ? " It has no perspective, so it can stand back as far as it likes: its picture is the same, with nothing cut off." : ""),
                                         QJsonArray{ref(stored, cameraRow), ref(stored, row)});
                     break;
                 }

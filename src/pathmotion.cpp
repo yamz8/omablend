@@ -11,15 +11,15 @@ namespace PathTrace {
 namespace {
 
 // What of a thing can change while the shutter is open.
-enum Part { Place, Turn, Size, FieldOfView, Focus, Blur, partCount };
+enum Part { Place, Turn, Size, FieldOfView, Height, Focus, Blur, partCount };
 
 struct Stand {
     QVector3D place, size{1, 1, 1};
     QQuaternion turn;
-    float fieldOfView = 50, focus = 0, blur = 0;
+    float fieldOfView = 50, height = 0, focus = 0, blur = 0;
     bool operator==(const Stand &other) const {
         return place == other.place && size == other.size && turn == other.turn && fieldOfView == other.fieldOfView
-            && focus == other.focus && blur == other.blur;
+            && height == other.height && focus == other.focus && blur == other.blur;
     }
 };
 
@@ -105,7 +105,7 @@ private:
 
     Stand bare(double time) {
         const Pose &pose = m_times.at(m_row, time);
-        return {pose.position, pose.scale, QQuaternion::fromEulerAngles(pose.rotation), pose.fieldOfView, pose.focus, pose.blur};
+        return {pose.position, pose.scale, QQuaternion::fromEulerAngles(pose.rotation), pose.fieldOfView, pose.parallelHeight, pose.focus, pose.blur};
     }
     // Each part of it held where a jump of that part ends its way.
     Stand at(double time) {
@@ -115,6 +115,7 @@ private:
         stand.turn = bare(when(Turn)).turn;
         stand.size = bare(when(Size)).size;
         stand.fieldOfView = bare(when(FieldOfView)).fieldOfView;
+        stand.height = bare(when(Height)).height;
         stand.focus = bare(when(Focus)).focus;
         stand.blur = bare(when(Blur)).blur;
         return stand;
@@ -126,6 +127,7 @@ private:
         case Turn: return angleBetween(a.turn, b.turn);
         case Size: return largestOf(a.size - b.size);
         case FieldOfView: return std::abs(double(a.fieldOfView) - b.fieldOfView);
+        case Height: return std::abs(double(a.height) - b.height);
         case Focus: return std::abs(double(a.focus) - b.focus);
         case Blur: return std::abs(double(a.blur) - b.blur);
         case partCount: break;
@@ -144,6 +146,7 @@ private:
         case Turn: return 1e-3;
         case Size: return std::max(1e-6, 1e-3 * largestOf(now.size));
         case FieldOfView: return 0.01;
+        case Height: return std::max(1e-6, 1e-3 * now.height);
         case Focus: return std::max(1e-4, 1e-3 * now.focus);
         case Blur: return 1e-4;
         case partCount: break;
@@ -197,6 +200,7 @@ private:
                 || double((a.place + (b.place - a.place) * t - now.place).length()) > off
                 || largestOf(a.size + (b.size - a.size) * t - now.size) > 1e-3 * largestOf(now.size) + 1e-6
                 || std::abs(between(a.fieldOfView, b.fieldOfView) - now.fieldOfView) > 0.01f
+                || std::abs(between(a.height, b.height) - now.height) > 1e-3f * now.height
                 || std::abs(between(a.focus, b.focus) - now.focus) > 1e-3f * now.focus + 1e-4f
                 || std::abs(between(a.blur, b.blur) - now.blur) > 1e-3f * now.blur + 1e-5f)
                 return false;
@@ -208,7 +212,7 @@ private:
     int m_row;
     double m_reach, m_way = 0;
     bool m_moves = false;
-    double m_from[partCount] = {0, 0, 0, 0, 0, 0}, m_to[partCount] = {1, 1, 1, 1, 1, 1};
+    double m_from[partCount] = {}, m_to[partCount] = {1, 1, 1, 1, 1, 1, 1};
 };
 
 // The steps as the tracer moves a mesh by them. It has to find its way back
@@ -278,7 +282,7 @@ void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, in
         if (course.moves())
             for (const Stand &step : course.steps()) {
                 Eye then = *eye;
-                then.position = step.place, then.rotation = step.turn, then.fieldOfView = step.fieldOfView, then.blur = step.blur;
+                then.position = step.place, then.rotation = step.turn, then.fieldOfView = step.fieldOfView, then.parallelHeight = step.height, then.blur = step.blur;
                 // With none set it stays on what it was on at the frame, or it
                 // would jump as something else comes to the middle.
                 if (step.focus > 0)

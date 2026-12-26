@@ -10,16 +10,20 @@
 // dense its square is smaller, so the mesh still shows between them.
 void MAIN()
 {
+    // From an eye without perspective every line of sight goes the same way, and
+    // all is as if as far off as the view is high.
+    bool level = PROJECTION_MATRIX[3][3] > 0.5;
+    vec3 back = normalize(vec3(VIEW_MATRIX[0][2], VIEW_MATRIX[1][2], VIEW_MATRIX[2][2])) * 2.0 / abs(PROJECTION_MATRIX[1][1]);
     vec3 here = (toScene * vec4(VERTEX, 1.0)).xyz;
     vec3 there = (toScene * vec4(NORMAL, 1.0)).xyz;
     // A little nearer the eye, so the surface it lies on doesn't hide it.
-    here += (CAMERA_POSITION - here) * lift;
-    there += (CAMERA_POSITION - there) * lift;
-    float reach = 0.5 * perPixel * length(CAMERA_POSITION - here);
+    here += (level ? back : CAMERA_POSITION - here) * lift;
+    there += (level ? back : CAMERA_POSITION - there) * lift;
+    float reach = 0.5 * perPixel * length(level ? back : CAMERA_POSITION - here);
     int corner = int(UV0.x + 0.5);
     if (corner < 2) {
         // Square to the line of sight at the edge's middle.
-        vec3 side = cross(there - here, CAMERA_POSITION - (here + there) * 0.5);
+        vec3 side = cross(there - here, level ? back : CAMERA_POSITION - (here + there) * 0.5);
         float size = length(side);
         side = size > 1e-12 ? side / size : vec3(0.0);
         here += side * edgeWidth * reach * (corner == 0 ? 1.0 : -1.0);
@@ -29,7 +33,7 @@ void MAIN()
         float across = corner == 3 || corner == 4 ? 1.0 : -1.0;
         float along = corner >= 4 ? 1.0 : -1.0;
         // Squares lie over the edges that meet at them.
-        here += (CAMERA_POSITION - here) * 0.002;
+        here += (level ? back : CAMERA_POSITION - here) * 0.002;
         float size = vertexSize;
         if (UV0.y > 0.0) {
             float grown = (length(toScene[0].xyz) + length(toScene[1].xyz) + length(toScene[2].xyz)) / 3.0;

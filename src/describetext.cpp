@@ -25,6 +25,11 @@ QString gapText(double value) {
     return std::abs(value) < 0.01 ? QString::number(std::round(value * 1e5) / 1e5, 'g', 4) : num(value);
 }
 
+QString lensText(const QJsonObject &camera) {
+    return camera.contains("height") ? "no perspective, height " + num(camera.value("height").toDouble())
+                                     : "field of view " + num(camera.value("fieldOfView").toDouble());
+}
+
 QString vecText(const QJsonValue &value) {
     const QJsonArray a = value.toArray();
     QStringList parts;
@@ -259,8 +264,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             }
             if (o.value("camera").isObject()) {
                 const QJsonObject c = o.value("camera").toObject();
-                line += QString("  field of view %1  looking %2%3")
-                            .arg(num(c.value("fieldOfView").toDouble()), vecText(c.value("direction")),
+                line += QString("  %1  looking %2%3")
+                            .arg(lensText(c), vecText(c.value("direction")),
                                  c.value("renders").toBool() ? "  renders" : "");
             }
         }
@@ -499,9 +504,9 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                         .arg(refText(s), s.value("view").toString(), num(lo[0].toDouble()), num(hi[0].toDouble()),
                              num(lo[1].toDouble()), num(hi[1].toDouble()));
         }
-        lines << QString("camera %1 at %2 looking %3, field of view %4 (%5 across)")
+        lines << QString("camera %1 at %2 looking %3, %4 (%5 across)")
                      .arg(refText(c), vecText(c.value("position")), vecText(c.value("direction")),
-                          num(c.value("fieldOfView").toDouble()), num(c.value("horizontalFieldOfView").toDouble()));
+                          lensText(c), num(c.value(c.contains("height") ? "width" : "horizontalFieldOfView").toDouble()));
         lines << "  sees " + (seen.isEmpty() ? QString("nothing") : seen.join(", "));
         if (c.value("depthOfField").isObject()) {
             const QJsonObject f = c.value("depthOfField").toObject();

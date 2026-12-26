@@ -55,7 +55,7 @@ QVector<double> standing(const SceneObject *object, const QString &op, const QJs
         if (field == "width")
             return {double(object->panel.width)};
         if (field == "height")
-            return {double(object->panel.height)};
+            return {double(object->isCamera() ? object->parallelHeight : object->panel.height)};
     }
     // What a part of a blend is, where the operation changes one there is.
     if (op == "blend" && object->mesh.blend) {

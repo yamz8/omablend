@@ -1602,9 +1602,19 @@ void Writer::camera(int depth, int row) {
         focus = float(focusOf(shownScene(m_objects, m_stage.timing.first), object));
     value(depth + 1, "float focusDistance", focus);
     samples(depth + 1, "float focusDistance", focus, m_shown[row].size(), [&](qsizetype i) { return m_shown[row][i].focus; });
-    value(depth + 1, "float horizontalAperture", width);
-    line(depth + 1, "token projection = \"perspective\"");
-    value(depth + 1, "float verticalAperture", height);
+    if (object.parallelHeight > 0 || changes(object, Channel::Height)) {
+        // The film is then as large as what it shows, in tenths of a unit too.
+        const auto high = [&object](const Pose &pose) { return 10 * (pose.parallelHeight > 0 ? pose.parallelHeight : std::max(object.parallelHeight, 1.0f)); };
+        varying(depth + 1, "float horizontalAperture", row, [&](const Pose &pose) { return high(pose) * m_stage.aspect; });
+        line(depth + 1, "token projection = \"orthographic\"");
+        varying(depth + 1, "float verticalAperture", row, high);
+        if (object.fieldOfView != SceneObject().fieldOfView)
+            value(depth + 1, "custom float userProperties:omablend:fov", object.fieldOfView);
+    } else {
+        value(depth + 1, "float horizontalAperture", width);
+        line(depth + 1, "token projection = \"perspective\"");
+        value(depth + 1, "float verticalAperture", height);
+    }
     line(depth + 1, QByteArray("custom bool userProperties:omablend:renders = ") + (object.activeCamera ? '1' : '0'));
     line(depth, "}");
 }

@@ -268,6 +268,7 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.field("changed the light of", "shape", panelShapeName(a.panel.disc), panelShapeName(b.panel.disc));
     c.flag("changed the light of", "shadows", a.castsShadow, b.castsShadow);
     c.number("changed the lens of", "fov", a.fieldOfView, b.fieldOfView);
+    c.number("changed the lens of", "height", a.parallelHeight, b.parallelHeight);
     c.number("changed the lens of", "focus", a.focus, b.focus);
     c.number("changed the lens of", "blur", a.blur, b.blur);
     c.number("reshaped", "length", a.length, b.length);

@@ -35,7 +35,7 @@ inline const QStringList materialFields = QStringList{"color", "metallic", "roug
 
 inline const QStringList lightFields{"strength", "angle", "shadows", "width", "height", "shape"};
 
-inline const QStringList cameraFields{"fov", "active", "focus", "blur"};
+inline const QStringList cameraFields{"fov", "height", "active", "focus", "blur"};
 
 inline const QStringList renderFields{"width", "height", "background", "transparent", "exposure", "view", "whiteBalance", "shutter", "studioKey"};
 

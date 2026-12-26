@@ -150,7 +150,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows
 - `follow`: things that go along a path
-- `lights`: light and camera fields, brightness worked out, softboxes
+- `lights`: light and camera fields, cameras without perspective (`height`),
+  brightness worked out, softboxes
 - `picture`: exposure, environment, sky, depth of field, motion blur
 - `animation`: channels, eases, cuts between cameras, changing the timing
 - `characters`: bones, skins, poses, feet that stay put

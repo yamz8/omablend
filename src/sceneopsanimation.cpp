@@ -185,6 +185,10 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
             *error = QString("%1 is %2, which has no %3 channel").arg(nameOf(object), kindOf(object), name);
             return false;
         }
+        if (channel == Channel::FieldOfView && object.parallelHeight > 0) {
+            *error = noAngle(object);
+            return false;
+        }
         for (const QJsonValue &entryValue : entries) {
             const QJsonObject entry = entryValue.toObject();
             const int frame = entry.value("frame").toInt() + later;
@@ -201,6 +205,10 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
                 value = channel.channel == Channel::Number ? QVector3D(float(numberAt(now, channel.number, frame)), 0, 0)
                     : channel.channel == Channel::Shape ? QVector3D(float(shapeAt(now, channel.number, frame)), 0, 0)
                                                    : channelValue(ownPose(now, frame), channel.channel);
+            if (channel == Channel::Height && value.x() <= 0) {
+                *error = QString("%1 has perspective, so it has no height to set a key to: give a value, and it has no perspective in any frame").arg(nameOf(now));
+                return false;
+            }
             const Track *track = trackFor(now.tracks, channel);
             const QString ease = entry.value("ease").toString();
             if (!backend.setKeyAt(id, name, frame, value, ease) && track && track->keys.size() >= maxKeysPerTrack

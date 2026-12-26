@@ -52,7 +52,7 @@
 //
 // Not read, and said in leftOut: other animations and keys of anything else, the
 // steps on the way to a blend shape, shapes kept in files beside this one, curves and NURBS, area and volume lights,
-// orthographic cameras, vertex colours, all but the first level of detail,
+// stereo cameras, vertex colours, all but the first level of detail,
 // and any other image.
 //
 // Refused, with nothing read: a file that can't be read or isn't FBX, one past

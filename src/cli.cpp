@@ -319,10 +319,13 @@ int check(const QStringList &arguments) {
                 }
                 entry.insert("light", light);
             } else if (object.isCamera()) {
-                entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
-                                                   {"focus", toJson(object.focus)},
-                                                   {"blur", toJson(object.blur)},
-                                                   {"active", object.id == backend.activeCameraId()}});
+                QJsonObject camera{{"fov", object.fieldOfView},
+                                   {"focus", toJson(object.focus)},
+                                   {"blur", toJson(object.blur)},
+                                   {"active", object.id == backend.activeCameraId()}};
+                if (object.parallelHeight > 0)
+                    camera.insert("height", toJson(object.parallelHeight));
+                entry.insert("camera", camera);
             } else if (object.isBone()) {
                 entry.insert("length", toJson(object.length));
             }
@@ -432,7 +435,8 @@ int check(const QStringList &arguments) {
                 line += QString("  %1 %2 by %3").arg(panelShapeName(object.panel.disc)).arg(object.panel.width).arg(object.panel.tall());
             line += object.castsShadow ? "  shadows" : "  no shadows";
         } else if (object.isCamera()) {
-            line += QString("  field of view %1").arg(object.fieldOfView);
+            line += object.parallelHeight > 0 ? QString("  no perspective, height %1").arg(object.parallelHeight)
+                                              : QString("  field of view %1").arg(object.fieldOfView);
             if (object.blur > 0)
                 line += QString("  blur %1  focus %2").arg(object.blur).arg(object.focus > 0 ? QString::number(object.focus) : "not set");
             if (object.id == backend.activeCameraId())

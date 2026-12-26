@@ -3,6 +3,7 @@
 #include "bones.h"
 
 #include <QtMath>
+#include <algorithm>
 
 #include <cmath>
 
@@ -44,6 +45,10 @@ void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D
 // it is made.
 float initialStrength(const QString &kind) { return kind == "point" || kind == "spot" ? 4 : fileStrength(kind); }
 
+float parallelHeightFrom(double height) {
+    return height > 0 ? float(std::clamp(height, minParallelHeight, maxParallelHeight)) : 0;
+}
+
 float fileStrength(const QString &kind) { return kind == "sun" ? 1 : kind == "area" ? 4 : 10; }
 
 double gizmoScale(const QString &kind, double unitsPerPixel) { return kind == "area" ? 1 : unitsPerPixel * gizmoPixels; }
@@ -77,7 +82,7 @@ void rays(QVector<QVector3D> &lines, float from, float to) {
 
 } // namespace
 
-QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel) {
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel, bool parallel) {
     QVector<QVector3D> lines;
     if (kind == "point") {
         ball(lines, 0.35f);
@@ -120,16 +125,16 @@ QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldO
     } else if (kind == cameraKind) {
         // A pyramid from the eye to the frame, as wide as the render, no
         // more than two units across; a triangle on top marks which way
-        // is up.
+        // is up. Without perspective it is a box, as what it sees is.
         const double half = qDegreesToRadians(double(qBound(minFieldOfView, fieldOfView, maxFieldOfView))) / 2;
         float depth = 1.5f;
-        float h = float(depth * std::tan(half)), w = h * qMax(0.1f, aspect);
+        float h = parallel ? 0.5f : float(depth * std::tan(half)), w = h * qMax(0.1f, aspect);
         if (const float widest = qMax(w, h); widest > 1) {
             depth /= widest, h /= widest, w /= widest;
         }
         const QVector3D corners[4] = {{-w, -h, -depth}, {w, -h, -depth}, {w, h, -depth}, {-w, h, -depth}};
         for (int i = 0; i < 4; ++i)
-            lines << QVector3D() << corners[i] << corners[i] << corners[(i + 1) % 4];
+            lines << (parallel ? QVector3D(corners[i].x(), corners[i].y(), 0) : QVector3D()) << corners[i] << corners[i] << corners[(i + 1) % 4];
         const QVector3D left(-w * 0.6f, h * 1.15f, -depth), right(w * 0.6f, h * 1.15f, -depth),
             top(0, h * 1.15f + w * 0.5f, -depth);
         lines << left << right << right << top << top << left;

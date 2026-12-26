@@ -15,7 +15,11 @@ void MAIN()
     lineColor = COLOR;
     vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     vec3 sight = world - CAMERA_POSITION;
+    // Without perspective all are seen one way, as if from as far off as the
+    // view is high.
+    if (PROJECTION_MATRIX[3][3] > 0.5)
+        sight = -normalize(vec3(VIEW_MATRIX[0][2], VIEW_MATRIX[1][2], VIEW_MATRIX[2][2])) * 2.0 / abs(PROJECTION_MATRIX[1][1]);
     float height = max(abs(sight.y), 1e-4);
     float push = min(groundStep * length(sight) / height, 1.0);
-    POSITION = VIEWPROJECTION_MATRIX * vec4(CAMERA_POSITION + sight * (1.0 + push), 1.0);
+    POSITION = VIEWPROJECTION_MATRIX * vec4(PROJECTION_MATRIX[3][3] > 0.5 ? world + sight * push : CAMERA_POSITION + sight * (1.0 + push), 1.0);
 }

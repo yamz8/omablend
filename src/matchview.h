@@ -12,8 +12,7 @@ struct SceneObject;
 namespace Match {
 
 // A picture and where it is seen from: one of the scene's cameras, or a side,
-// for a drawing with no perspective. The scene's cameras all have perspective,
-// so such a view is only of the match, and is not in the scene.
+// for a drawing with no perspective, which needs no camera in the scene.
 struct Sight {
     QString file, from;
     Picture picture;

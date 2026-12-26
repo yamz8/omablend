@@ -30,6 +30,8 @@ Q3D.Node {
     // Qt Quick 3D takes no more than 1000 for this and divides it by 10000,
     // so a light falls off as 1 / (1 + d² / 10) with the distance d in scene
     // units (see lightlevel.h).
+    // How much farther off than the camera the eye is (see ParallelCamera.qml).
+    property real eyeBack: 0
     readonly property real fade: 1000 / (unit * unit)
 
     Q3D.DirectionalLight {
@@ -91,7 +93,7 @@ Q3D.Node {
                     shadowMapQuality: light.quality
                     shadowFactor: 75 + 25 * lights.shutIn
                     shadowBias: light.edge * (lights.fine ? margin : 2 * margin - 1)
-                    shadowMapFar: light.reach
+                    shadowMapFar: light.reach + lights.eyeBack
                     pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
                     // What is near the camera has pictures of its own, finer

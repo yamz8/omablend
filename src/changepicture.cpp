@@ -81,9 +81,8 @@ QImage drawColumn(Backend *scene, const QStringList &names, const SheetLayout &l
     for (const QString &name : names) {
         if (name == "camera") {
             const SceneObject &camera = objects[cameraRow(*scene)];
-            *views << cameraView(camera.position, camera.rotation, camera.fieldOfView,
+            *views << cameraView(camera,
                                  double(scene->renderWidth()) / scene->renderHeight(), picture, all, region);
-            views->last().cameraName = camera.name;
         } else {
             *views << (name == "persp" ? perspectiveView(box, all, picture) : orthographicView(name, box, all, scale, picture));
         }

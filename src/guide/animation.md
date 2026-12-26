@@ -23,8 +23,9 @@ key per frame:
 
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
-  mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
-  camera; `along` on what follows a path; and `number.width` and the like on
+  mesh; `strength` on a light; `fov`, `height`, `focus`, `blur` and `active` on a
+  camera (keys on `height` make it one without perspective in every frame: to
+  go from one kind to the other, cut); `along` on what follows a path; and `number.width` and the like on
   an object with numbers of its own.
 - `active` cuts between cameras: a key on it (its value is always `true`)
   has the scene looked through that camera from its frame until another

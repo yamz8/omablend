@@ -467,8 +467,7 @@ void TransformTool::apply() {
         } else {
             // The axis points straight at the viewer, so no plane holds it
             // usefully: moving the pointer up brings the object nearer.
-            const float depth = (m_startPosition - m_camera->position()).length();
-            const double perPixel = 2 * depth * std::tan(qDegreesToRadians(m_camera->fieldOfView()) / 2) / m_camera->viewHeight();
+            const double perPixel = m_camera->unitsPerPixel(m_startPosition);
             const float toward = QVector3D::dotProduct(axis, forward) > 0 ? -1 : 1;
             delta = axis * float((m_startPointer.y() - m_pointer.y()) * perPixel) * toward;
         }
@@ -496,7 +495,7 @@ void TransformTool::apply() {
         // Turning the pointer counterclockwise around the object turns the
         // object counterclockwise as seen from here, about whichever way the
         // axis points.
-        const QVector3D toViewer = (m_camera->position() - m_startPosition).normalized();
+        const QVector3D toViewer = -m_camera->rayTo(m_startPosition).direction;
         QVector3D around = locked ? axis : toViewer;
         // A typed angle is about the axis itself, whichever side it is seen
         // from, so 90 adds 90 to the number shown for it.
@@ -734,8 +733,7 @@ bool TransformTool::applyShape() {
     const std::optional<float> typed = typedAmount();
     const QPointF center = m_camera->project(m_startPosition);
     // How far the pointer went, in scene units at the selection's depth.
-    const float depth = QVector3D::dotProduct(m_startPosition - m_camera->position(), m_camera->forward());
-    const double perPixel = 2 * depth * std::tan(qDegreesToRadians(m_camera->fieldOfView()) / 2) / m_camera->viewHeight();
+    const double perPixel = m_camera->unitsPerPixel(m_startPosition);
     const double nearer = QLineF(center, m_startPointer).length() - QLineF(center, m_pointer).length();
     ShapeResult result;
     if (m_mode == "cut") {

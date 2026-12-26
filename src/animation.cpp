@@ -17,7 +17,7 @@ struct ChannelEntry {
 const ChannelEntry channelNames[] = {
     {Channel::Position, "position"}, {Channel::Rotation, "rotation"}, {Channel::Scale, "scale"},
     {Channel::Color, "color"},       {Channel::Metallic, "metallic"}, {Channel::Roughness, "roughness"},
-    {Channel::Emission, "emission"}, {Channel::Strength, "strength"}, {Channel::FieldOfView, "fov"},
+    {Channel::Emission, "emission"}, {Channel::Strength, "strength"}, {Channel::FieldOfView, "fov"}, {Channel::Height, "height"},
     {Channel::Focus, "focus"},       {Channel::Blur, "blur"},         {Channel::Visible, "visible"},
     {Channel::Active, "active"},     {Channel::Along, "along"},
 };
@@ -198,6 +198,7 @@ std::pair<double, double> reachOf(Channel channel, double from, double to) {
     case Channel::Emission:
     case Channel::Strength: return {0, maxStrength};
     case Channel::FieldOfView: return {minFieldOfView, maxFieldOfView};
+    case Channel::Height: return {minParallelHeight, maxParallelHeight};
     case Channel::Focus: return {0.05, 10000};
     case Channel::Blur: return {0, 10};
     case Channel::Scale: return {from >= 0 && to >= 0 ? 0 : -most, from <= 0 && to <= 0 ? 0 : most};
@@ -315,6 +316,7 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera) {
     case Channel::Strength:
         return isLight;
     case Channel::FieldOfView:
+    case Channel::Height:
     case Channel::Focus:
     case Channel::Blur:
     case Channel::Active:
@@ -405,6 +407,8 @@ QVector3D channelValue(const Pose &pose, Channel channel) {
         return {pose.strength, 0, 0};
     case Channel::FieldOfView:
         return {pose.fieldOfView, 0, 0};
+    case Channel::Height:
+        return {pose.parallelHeight, 0, 0};
     case Channel::Focus:
         return {pose.focus, 0, 0};
     case Channel::Blur:
@@ -456,6 +460,9 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
         break;
     case Channel::FieldOfView:
         pose->fieldOfView = value.x();
+        break;
+    case Channel::Height:
+        pose->parallelHeight = value.x();
         break;
     case Channel::Focus:
         pose->focus = value.x();

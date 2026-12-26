@@ -479,6 +479,8 @@
   "Cone (degrees)": "Cone (degrees)",
   "Casts shadows": "Casts shadows",
   "Field of view (degrees)": "Field of view (degrees)",
+  "Perspective": "Perspective",
+  "Height in view": "Height in view",
   "Renders come from this camera. 0 looks through it.": "Renders come from this camera. 0 looks through it.",
   "Another camera renders. Ctrl+0 makes this one the camera.": "Another camera renders. Ctrl+0 makes this one the camera.",
   "Use": "Use",

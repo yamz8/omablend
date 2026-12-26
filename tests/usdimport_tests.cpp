@@ -893,9 +893,9 @@ private slots:
               "def RectLight \"Panel\" { float inputs:width = 3\n float inputs:height = 2\n bool inputs:shadow:enable = false\n float userProperties:omablend:strength = 7 }\n"
               "def DomeLight \"Sky\" {}\n"
               "def Camera \"Eye\" { float focalLength = 35\n float verticalAperture = 24\n float focusDistance = 4\n float fStop = 2\n bool userProperties:omablend:renders = 1 }\n"
-              "def Camera \"Flat\" { token projection = \"orthographic\" }\n");
+              "def Camera \"Flat\" { token projection = \"orthographic\"\n float verticalAperture = 24\n float horizontalAperture = 32 }\n");
         QVERIFY2(model.ok(), qPrintable(whyOf(model)));
-        QCOMPARE(model.objects.size(), 6);
+        QCOMPARE(model.objects.size(), 7);
         QCOMPARE(named(model, "Sun")->kind, "sun");
         NEAR(QQuaternion::fromEulerAngles(named(model, "Sun")->rotation).rotatedVector({0, 0, -1}), QVector3D(0, -1, 0));
         QCOMPARE(named(model, "Bulb")->kind, "point");
@@ -914,7 +914,9 @@ private slots:
         QCOMPARE(eye.blur, 1.75f);
         QVERIFY(eye.activeCamera);
         QVERIFY(says(model, "DomeLight"));
-        QVERIFY(says(model, "Orthographic"));
+        // Its film is in tenths of a unit.
+        QCOMPARE(named(model, "Flat")->parallelHeight, 2.4f);
+        QCOMPARE(eye.parallelHeight, 0.0f);
     }
 
     void motion() {

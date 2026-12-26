@@ -372,7 +372,7 @@ private:
         QStringList textures, maps, crowded, primvars, unbound, skewed, flows, shadedNear, lostNormals;
         QSet<QString> kinds, solids, lights, materials;
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
-             motion = false, splines = false, subdivision = false, orthographic = false, purposes = false, groups = false, collections = false,
+             motion = false, splines = false, subdivision = false, purposes = false, groups = false, collections = false,
              specular = false, instancers = false, budget = false, ops = false, tinted = false;
     } m_left;
 };
@@ -1489,11 +1489,6 @@ void Reader::addCamera(const Item &item) {
     SceneObject object;
     object.parent = item.above + 1;
     object.kind.clear();
-    if (word(item.prim, "projection") == "orthographic") {
-        m_left.orthographic = true;
-        objects << object;
-        return;
-    }
     const Place &place = m_links[size_t(item.link)].rest;
     object.kind = cameraKind;
     object.name = item.name;
@@ -1504,6 +1499,12 @@ void Reader::addCamera(const Item &item) {
     const double lens = number(item.prim, "focalLength", 50), film = number(item.prim, "verticalAperture", 15.2908);
     if (lens > 0 && film > 0)
         object.fieldOfView = float(std::round(within(qRadiansToDegrees(2 * std::atan(film / 2 / lens)), minFieldOfView, maxFieldOfView, 50) * 1e4) / 1e4);
+    if (word(item.prim, "projection") == "orthographic") {
+        // The film is then what it shows, in tenths as well, and has no angle.
+        const double height = film / 10 * lengthOf(place, 1);
+        object.parallelHeight = parallelHeightFrom(std::isfinite(height) && height > 0 ? std::round(height * 1e5) / 1e5 : 1);
+        object.fieldOfView = float(within(number(item.prim, "userProperties:omablend:fov", 50), minFieldOfView, maxFieldOfView, 50));
+    }
     const double size = lengthOf(place, 2), stop = number(item.prim, "fStop", 0), focus = number(item.prim, "focusDistance", 0) * size;
     const auto tidy = [](double value) { return float(std::round(value * 1e5) / 1e5); };
     if (focus > 0)
@@ -2796,8 +2797,6 @@ QStringList Reader::leftOut() const {
         out << "Empty prims that held others were left out; what they held is where it was.";
     if (m_left.purposes)
         out << "Prims meant as guides or stand-ins were left out.";
-    if (m_left.orthographic)
-        out << "Orthographic cameras were left out.";
     if (!m_left.lights.isEmpty())
         out << QString("Lights of kinds Omablend has none of were left out: %1.").arg(sorted(m_left.lights).join(", "));
     if (m_left.tinted)

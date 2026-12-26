@@ -479,6 +479,8 @@
   "Cone (degrees)": "Kegle (grader)",
   "Casts shadows": "Kaster skygger",
   "Field of view (degrees)": "Synsvinkel (grader)",
+  "Perspective": "Perspektiv",
+  "Height in view": "Synlig højde",
   "Renders come from this camera. 0 looks through it.": "Billeder gengives fra dette kamera. 0 kigger gennem det.",
   "Another camera renders. Ctrl+0 makes this one the camera.": "Et andet kamera gengiver. Ctrl+0 gør dette til kameraet.",
   "Use": "Brug",

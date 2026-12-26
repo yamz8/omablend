@@ -305,6 +305,8 @@ bool formulaFits(const Run &run, int id, const QString &text, QString *why);
 // Why a channel of an object can't be given keys, or a value of its own, as a
 // formula or its path has it; empty when it can.
 QString keyRefused(const SceneObject &object, const Keyed &channel);
+// Why a camera without perspective takes no fov.
+QString noAngle(const SceneObject &camera);
 QString setRefused(const SceneObject &object, Channel channel);
 // The same after it was put somewhere, where a formula has one axis of it.
 QString setUndone(const SceneObject &object, const QVector3D &asked);

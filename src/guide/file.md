@@ -130,7 +130,7 @@ make the file fail to check.
 its objects, each with its transform and colour; a mesh with its vertex and
 face counts and its `metallic`, `roughness`, `emission` and `shading`; a
 light with `light` (`strength`, `shadows`, and a spot's `angle`); a camera
-with `camera` (`fov`, and `active` for the one that renders); an object
+with `camera` (`fov`, a `height` if it has no perspective, and `active` for the one that renders); an object
 with modifiers with `modifiers` (each with `enabled` spelled out) and
 `evaluated` (`vertices` and `faces` with the modifiers applied, and `cut`
 when a limit stopped the copies or the levels), its own `vertices` and `faces` being

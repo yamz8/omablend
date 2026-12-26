@@ -189,8 +189,64 @@ private slots:
         QVERIFY2(ball.verdict == Match::ObjectMatch::Off && std::abs(ball.laid.larger + 0.13) < 0.03, told(match).constData());
         for (const char *name : {"Tin", "Rug", "Shelf"})
             QVERIFY2(of(match, name).verdict == Match::ObjectMatch::Fits, told(match).constData());
-        const QImage sheet = Match::sheet(match, sightOf(m_photo).picture);
-        QVERIFY(sheet.width() >= m_photo.width() && sheet.height() > m_photo.height());
+    }
+
+    // The scene's forms in the picture's light: the same where they are right, and
+    // told apart where one is another form of the same outline.
+    void theFormsAreDrawnInThePicturesLight() {
+        const QByteArray camera = ",{'op': 'add', 'kind': 'sun', 'rotation': [-40, 50, 0]}, {'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 5], 'rotation': [0, 0, 0], 'height': 1.4}]";
+        Backend round, flat, blue;
+        QVERIFY(apply(round, "[{'op': 'add', 'kind': 'sphere', 'name': 'Form', 'color': '#a08060'}" + camera));
+        // As seen from the front a disc is as wide.
+        QVERIFY(apply(flat, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Form', 'rotation': [90, 0, 0], 'color': '#a08060'}" + camera));
+        QVERIFY(apply(blue, "[{'op': 'add', 'kind': 'sphere', 'name': 'Form', 'color': '#2030ff'}" + camera));
+        const Match::Sight sight = sightOf(traced(round, {320, 240}, true));
+        const auto formsOf = [&](const Backend &backend) {
+            Match::Shapes shapes;
+            const Match::Scene scene(PathTrace::SceneCopy::of(backend.objects(), backend.environment()), shapes);
+            Match::View view;
+            QString error;
+            if (!sight.resolve(backend.objects(), scene, &view, &error))
+                qWarning("%s", qPrintable(error));
+            return Match::formsOf(scene, view, sight.picture, {160, 120});
+        };
+        // How far the difference is from grey, of the pixels both have.
+        const auto coloured = [](const QImage &image) {
+            int count = 0, far = 0;
+            for (int y = 20; y < 100; ++y)
+                for (int x = 40; x < 120; ++x)
+                    if (const QRgb rgb = image.pixel(x, y); qAlpha(rgb)) {
+                        ++count;
+                        far += std::abs(qRed(rgb) - qBlue(rgb)) > 50;
+                    }
+            return double(far) / std::max(1, count);
+        };
+        const Match::Forms right = formsOf(round), wrong = formsOf(flat), other = formsOf(blue);
+        QVERIFY2(right.told > 0.9 && !right.difference.isNull(), QByteArray::number(right.told));
+        QVERIFY2(coloured(right.difference) < 0.08, QByteArray::number(coloured(right.difference)));
+        // The scene's own colour doesn't matter.
+        QCOMPARE(other.scene, right.scene);
+        QVERIFY(qAlpha(right.scene.pixel(80, 60)) == 255 && qAlpha(right.scene.pixel(2, 2)) == 0);
+        QVERIFY2(wrong.told < 0.5 || coloured(wrong.difference) > 0.3, QByteArray::number(wrong.told));
+        // It is the picture's own light that it is drawn in.
+        const QRgb drawn = right.scene.pixel(66, 46), shown = sight.picture.image.pixel(133, 93);
+        QVERIFY2(std::abs(qRed(drawn) - qRed(shown)) < 16 && std::abs(qBlue(drawn) - qBlue(shown)) < 16, qPrintable(QColor(drawn).name() + " " + QColor(shown).name()));
+    }
+
+    // One picture is as large as it is, and many are small enough for one look.
+    void theSheetIsReadable() {
+        Match::Shapes shapes;
+        const Match::Scene scene(PathTrace::SceneCopy::of(m_table.objects(), m_table.environment()), shapes);
+        const Match::Sight sight = sightOf(m_photo);
+        const Match::ViewMatch match = compared(m_table, m_photo);
+        const Match::Compared one{&match, &sight.picture};
+        const QImage single = Match::sheet(scene, {one});
+        QVERIFY(single.width() >= 2 * m_photo.width() && single.width() <= 1600 && single.height() > m_photo.height() * 1.5);
+        for (const int count : {2, 5, 8}) {
+            const QImage many = Match::sheet(scene, QVector<Match::Compared>(count, one));
+            QVERIFY2(many.width() <= Match::widestSheet && many.height() <= Match::tallestSheet, qPrintable(QString("%1 %2").arg(many.width()).arg(many.height())));
+            QVERIFY2(many.width() > 1000, qPrintable(QString::number(many.width())));
+        }
     }
 
     // What isn't there is never said to fit, though the picture has edges near.

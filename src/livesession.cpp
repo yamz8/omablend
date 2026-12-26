@@ -324,6 +324,9 @@ QJsonObject LiveSession::state() const {
                          {"rotation", numbers({float(orbit->property("pitch").toDouble()), float(orbit->property("yaw").toDouble()), 0})},
                          {"fov", orbit->fieldOfView()},
                          {"throughCamera", orbit->property("lookingThrough").toBool()}};
+        // Without perspective, as many scene units as it shows from top to bottom.
+        if (orbit->parallelHeight() > 0)
+            view.insert("height", orbit->parallelHeight());
         if (const QObject *viewport = m_window->findChild<QObject *>("viewport"))
             view.insert("shading", viewport->property("viewMode").toString());
         state.insert("view", view);

@@ -44,7 +44,7 @@ Item {
         // How much of the way to the eye it is brought nearer.
         property real lift
         // The scene's units a pixel covers, for each unit from the eye.
-        property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+        property real perPixel: viewport.perPixel
     }
 
     // The same for a part drawn compact, as plain lines and points: see
@@ -73,10 +73,14 @@ Item {
         property real spacing
         property real from
         property real always: 0
-        property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+        property real perPixel: viewport.perPixel
     }
 
     id: viewport
+
+    // The scene's units a pixel covers, for each unit from the eye; without
+    // perspective the shaders have all as far off as the view is high.
+    readonly property real perPixel: (orbit.parallelHeight > 0 ? 1 : 2 * Math.tan(orbit.fieldOfView * Math.PI / 360)) / Math.max(1, orbit.viewHeight)
 
     // The window turns the viewport's own shortcuts off while a text field
     // or a dialog has the keyboard.
@@ -192,7 +196,7 @@ Item {
         if (camera.id === undefined)
             orbit.leave()
         else
-            orbit.lookThrough(camera.position, camera.rotation, camera.fieldOfView, renderAspect)
+            orbit.lookThrough(camera.position, camera.rotation, camera.fieldOfView, renderAspect, camera.parallelHeight)
     }
     // Ctrl+Alt+0: the active camera takes the free view's place and turning
     // (a camera is added there when the scene has none), and the view looks
@@ -432,11 +436,12 @@ Item {
         id: view
         objectName: "sceneView"
         anchors.fill: parent
-        camera: sceneCamera
+        camera: orbit.parallelHeight > 0 ? parallelCamera.eye : sceneCamera
         // Drawn at the scale that suits the scene's shadows, as a render is
         // (see shadowfit.h). Picking and transforms never see it.
         readonly property var fit: backend.shadowFit
         readonly property real unit: fit.scale
+        readonly property real eyeBack: orbit.parallelHeight > 0 ? parallelCamera.eyeBack : 0
         Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
         environment: StudioEnvironment {
             id: viewEnvironment
@@ -481,7 +486,19 @@ Item {
             fieldOfView: orbit.fieldOfView
             clipNear: 0.05 * view.unit
             clipFar: 2000 * view.unit
-
+        }
+        // The same looking through a camera without perspective.
+        ParallelCamera {
+            id: parallelCamera
+            position: orbit.position
+            rotation: orbit.rotation
+            height: orbit.parallelHeight > 0 ? orbit.parallelHeight : 1
+            pixels: Math.max(1, orbit.viewHeight)
+            reach: 2000
+            fit: view.fit
+        }
+        Q3D.Node {
+            rotation: orbit.rotation
             // A soft light from the eye, so the faces the key light misses
             // still show their shape rather than going flat. The material
             // preview has the studio image for that.
@@ -495,6 +512,7 @@ Item {
             visible: viewport.drawMode !== "material" || (backend.studioKey && viewEnvironment.studioLit)
             preview: viewport.drawMode === "material"
             strength: viewEnvironment.strength
+            eyeBack: view.eyeBack
             turn: viewEnvironment.rotation
             fit: view.fit
         }
@@ -509,6 +527,7 @@ Item {
             objectName: "sceneLights"
             visible: viewport.sceneLights
             scene: backend
+            eyeBack: view.eyeBack
         }
 
         Q3D.Model {

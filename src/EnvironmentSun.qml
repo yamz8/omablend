@@ -14,6 +14,8 @@ Q3D.DirectionalLight {
     readonly property real unit: fit.scale
     // How dark a shadow is, from as always to wholly (see RenderScene.qml).
     property real shutIn: 0
+    // How much farther off than the camera the eye is (see ParallelCamera.qml).
+    property real eyeBack: 0
     readonly property real edge: fit.scale * fit.sun
     // The StudioEnvironment it belongs to.
     required property var environment
@@ -35,7 +37,7 @@ Q3D.DirectionalLight {
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
     shadowFactor: 75 + 25 * shutIn
     shadowBias: 0.03 * edge * Math.max(4, 2 * (fit.sunMargin ?? 1))
-    shadowMapFar: 60 * unit
+    shadowMapFar: 60 * unit + eyeBack
     pcfFactor: 0.03 * edge
     softShadowQuality: Q3D.Light.PCF16
     csmNumSplits: 2

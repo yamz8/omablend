@@ -107,6 +107,7 @@ LiveView TracedView::viewNow() const {
     view.position = m_camera->position();
     view.rotation = m_camera->rotation();
     view.fieldOfView = float(m_camera->fieldOfView());
+    view.parallelHeight = float(m_camera->parallelHeight());
     const qreal scale = window() ? window()->effectiveDevicePixelRatio() : 1;
     view.size = (size() * scale).toSize();
     view.background = m_background;

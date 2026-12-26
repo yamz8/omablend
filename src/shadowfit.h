@@ -33,9 +33,14 @@ struct ShadowFit {
     // whatever the camera sees, so in a larger scene each of its dots does
     // too, and a floor would shadow itself in stripes.
     double sunMargin = 1;
+    // A ball round every visible mesh, for an eye that can stand anywhere to
+    // know how far it must see (see ParallelCamera.qml).
+    QVector3D middle;
+    double radius = 0;
 
     bool operator==(const ShadowFit &other) const {
-        return scale == other.scale && sun == other.sun && sunMargin == other.sunMargin && lamps == other.lamps;
+        return scale == other.scale && sun == other.sun && sunMargin == other.sunMargin && lamps == other.lamps
+            && middle == other.middle && radius == other.radius;
     }
 };
 
