@@ -366,7 +366,7 @@ const QVector<OpSpec> &specs() {
                        {"max", Type::Number, -1e6, 1e6, "and the most"},
                        {"within", Type::Number, 0, 1e6, "how far off still counts, default 0.005"},
                        {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
-                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default)"},
+                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default); of describe --motion slides, jumps, jerks, into, hovers, bends, loops, or motion for all of those"},
                        {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
                        {"note", Type::Text, 0, 0, "why it is there"},
                        {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},

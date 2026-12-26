@@ -10,6 +10,8 @@
 #include "describe.h"
 #include "describeremarks.h"
 #include "environment.h"
+#include "motionmeasure.h"
+#include "motionreport.h"
 #include "scenediff.h"
 #include "sceneindex.h"
 #include "sceneops.h"
@@ -166,6 +168,20 @@ bool takeCases(const Backend &backend, Rule *rule, QString *error) {
         for (int id : backend.collectionObjects(rule->collection))
             rows << backend.rowOf(id);
     const Timing timing = backend.timing();
+    if (rule->what == everyMotion || motionKinds().contains(rule->what)) {
+        // What describe --motion says of the scene's range. Only those it is
+        // about are measured, as that takes a while.
+        MotionOptions options;
+        options.first = timing.first;
+        options.last = std::min(timing.last, timing.first + motion::mostFrames - 1);
+        options.only = QVector<int>(rows.cbegin(), rows.cend());
+        std::sort(options.only.begin(), options.only.end());
+        options.loop = rule->what == "loops";
+        rule->cases = motionCases(*rule, motionReport(backend.storedObjects(), timing, options, backend.filePath()), options.only, backend.storedObjects());
+        if (rule->cases.isEmpty())
+            *error = "describe --motion says nothing of that to accept";
+        return !rule->cases.isEmpty();
+    }
     rule->cases = casesFor(*rule, describeScene(backend.storedObjects(), timing, timing.first, backend.filePath(), describeOptions(backend)), rows);
     if (rule->cases.isEmpty())
         *error = "describe says nothing of that to accept";
