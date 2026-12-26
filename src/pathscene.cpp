@@ -17,7 +17,7 @@ QVector<SceneCopy::Body> SceneCopy::bodiesOf(const SceneObject &object, int row)
     body.mesh = drawnMesh(object);
     if (body.mesh.isEmpty())
         return bodies;
-    body.shading = drawnShading(object);
+    const Shading shading = drawnShading(object);
     body.place = objectTransform(object);
     body.row = row;
     body.name = object.name, body.key = object.key, body.materialId = object.materialId;
@@ -26,6 +26,7 @@ QVector<SceneCopy::Body> SceneCopy::bodiesOf(const SceneObject &object, int row)
     for (const WornMaterial &one : worn.list) {
         body.color = one.color;
         body.material = one.material;
+        body.shading = shading == Shading::Smooth && one.material.transmission > 0 ? Shading::Rounded : shading;
         body.part = worn.ofFaces.isEmpty() ? -1 : one.part;
         body.partName = one.name;
         body.mapping.reset();

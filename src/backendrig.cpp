@@ -156,6 +156,21 @@ bool Backend::setFollow(int id, const QString &field, const QVariant &value) {
     return applyRigOp(id, {{"op", "follow"}, {field, QJsonValue::fromVariant(value)}});
 }
 
+bool Backend::aimSelected() {
+    if (m_selected.size() != 2)
+        return false;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.id != m_selectedId && m_selected.contains(object.id))
+            return applyRigOp(m_selectedId, {{"op", "aim"}, {"target", '#' + object.key}});
+    return false;
+}
+
+bool Backend::stopAiming(int id) { return applyRigOp(id, {{"op", "aim"}, {"target", QJsonValue::Null}}); }
+
+bool Backend::setAim(int id, const QString &field, const QVariant &value) {
+    return applyRigOp(id, {{"op", "aim"}, {field, QJsonValue::fromVariant(value)}});
+}
+
 // With keys, it is a key at the frame shown.
 bool Backend::setAlong(int id, double value) {
     const int row = rowOf(id);
@@ -183,6 +198,10 @@ void Backend::addRigTo(QVariantMap *map, int row) const {
     map->insert("shapes", shapes);
     map->insert("numbers", numbers);
     map->insert("drives", drives);
+    if (const RigAim &aim = object.rig.aim; aim.isSet()) {
+        const int target = rowOf(withKey(aim.target));
+        map->insert("aim", QVariantMap{{"target", target < 0 ? QString() : m_objects[target].name}, {"level", aim.level}});
+    }
     if (!object.rig.follow.isSet())
         return;
     const RigFollow &follow = object.rig.follow;

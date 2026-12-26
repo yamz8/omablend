@@ -15,7 +15,11 @@
 // the view turns. It takes the material HairStrands.qml gives it.
 class HairGeometry : public QQuick3DGeometry {
     Q_OBJECT
-    Q_PROPERTY(QVariant strands READ strands WRITE setStrands NOTIFY strandsChanged)
+    // The strands of this row of a ShownHair's rows, had from there: handed
+    // over in QML they would be JavaScript's, which sees no more of them than a
+    // few bytes and would hold those of a hundred frames before it tidied up.
+    Q_PROPERTY(QAbstractItemModel *rows READ rows WRITE setRows NOTIFY rowsChanged)
+    Q_PROPERTY(int row READ row WRITE setRow NOTIFY rowChanged)
     // The most strands that are drawn. Where there are more it is the first of
     // them, which are spread as evenly as all, each as much wider as there are
     // fewer, up to three times.
@@ -25,8 +29,10 @@ class HairGeometry : public QQuick3DGeometry {
 public:
     explicit HairGeometry(QQuick3DObject *parent = nullptr) : QQuick3DGeometry(parent) {}
 
-    QVariant strands() const { return QVariant::fromValue(m_strands); }
-    void setStrands(const QVariant &strands);
+    QAbstractItemModel *rows() const { return m_rows; }
+    void setRows(QAbstractItemModel *rows);
+    int row() const { return m_row; }
+    void setRow(int row);
     int most() const { return m_most; }
     void setMost(int most);
     int drawn() const { return m_drawn; }
@@ -35,13 +41,17 @@ public:
     static constexpr int mostPoints = 500000;
 
 signals:
-    void strandsChanged();
+    void rowsChanged();
+    void rowChanged();
     void mostChanged();
     void drawnChanged();
 
 private:
     int toDraw() const;
+    void take();
     void rebuild();
+    QPointer<QAbstractItemModel> m_rows;
+    int m_row = -1;
     std::shared_ptr<const HairStrands> m_strands;
     int m_most = maxShownStrands, m_drawn = 0;
 };

@@ -18,6 +18,10 @@ inline const QList<int> shownRoles{Backend::PositionRole, Backend::RotationRole,
                             Backend::FieldOfViewRole, Backend::ParallelHeightRole, Backend::OutlinedRole, Backend::ActiveCameraRole};
 
 bool sameShown(const SceneObject &a, const SceneObject &b);
+// Whether an object at two frames is made the same: cut by the same, bent and
+// shaped as much, with the same numbers in its modifiers, and of the same size
+// where one of these measures in the scene.
+bool sameMade(const SceneObject &a, const SceneObject &b);
 
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value

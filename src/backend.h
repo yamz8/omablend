@@ -1270,6 +1270,10 @@ public:
     Q_INVOKABLE int pathToFollow(const QList<int> &selection) const;
     Q_INVOKABLE bool followSelected();
     Q_INVOKABLE bool stopFollowing(int id);
+    // Has the active object go on facing the other one selected.
+    Q_INVOKABLE bool aimSelected();
+    Q_INVOKABLE bool stopAiming(int id);
+    Q_INVOKABLE bool setAim(int id, const QString &field, const QVariant &value);
     // "gap" or "face" of the follow operation.
     Q_INVOKABLE bool setFollow(int id, const QString &field, const QVariant &value);
     Q_INVOKABLE bool setAlong(int id, double value);
@@ -1425,6 +1429,9 @@ private:
     bool setVisibility(const QList<int> &rows, bool visible);
     bool editSelectedTracks(const std::function<bool(SceneObject &object)> &edit);
     void showFrame(int frame);
+    // The object in this row as its mesh is made: the stored one, whose mesh is
+    // kept, unless the frame has another made.
+    const SceneObject &madeAt(int row) const;
     void syncShown();
     void resetAnnounced();
     void updateKeys();

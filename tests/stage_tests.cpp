@@ -16,6 +16,7 @@
 #include <QQmlEngine>
 #include <QQmlListReference>
 #include <QtQuick3D/QQuick3DObject>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtMath>
@@ -29,6 +30,7 @@
 #include "orbitcamera.h"
 #include "picking.h"
 #include "qmltypes.h"
+#include "sceneimagetexture.h"
 #include "scenefile.h"
 #include "shadowfit.h"
 #include "transformtool.h"
@@ -892,6 +894,47 @@ private slots:
         QCOMPARE(fit().value("scale").toDouble(), 32.0);
         backend.undo();
         QCOMPARE(fit().value("scale").toDouble(), 1.0);
+    }
+
+    // An image is on the graphics card once however many show it, each of
+    // another size and so drawn by itself, and gone when none does.
+    void oneImageServesAll() {
+        registerQmlTypes();
+        Backend backend;
+        for (int i = 0; i < 6; ++i) {
+            const int id = backend.add("cube");
+            backend.setTransform(id, {}, {}, QVector3D(1, 1 + i, 1));
+            QVERIFY(backend.setTexture({id}, QVariantMap{{"image", "builtin:wood"}}));
+        }
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/RenderScene.qml"));
+        std::unique_ptr<QObject> view(component.createWithInitialProperties({{"objects", QVariant::fromValue(&backend)}}));
+        QVERIFY2(view, qPrintable(component.errorString()));
+        const auto shown = [&] {
+            QCoreApplication::processEvents();
+            QSet<QObject *> images;
+            int wearing = 0;
+            for (auto *image : view->findChildren<SharedImage *>())
+                if (image->source() == "builtin:wood" && image->texture()) {
+                    images << image->texture();
+                    ++wearing;
+                }
+            return QPair<int, int>(wearing, int(images.size()));
+        };
+        QCOMPARE(shown(), (QPair<int, int>(6, 1)));
+        QPointer<QQuick3DTextureData> image;
+        for (auto *one : view->findChildren<SharedImage *>())
+            if (one->texture())
+                image = one->texture();
+        QVERIFY(image);
+        backend.setTexture({backend.objects()[0].id}, QVariant());
+        QCOMPARE(shown(), (QPair<int, int>(5, 1)));
+        QVERIFY(image);
+        for (const SceneObject &object : backend.objects())
+            backend.setTexture({object.id}, QVariant());
+        QCOMPARE(shown().first, 0);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!image);
     }
 
     void theRenderSceneLoadsCleanly() {

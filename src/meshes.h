@@ -73,12 +73,17 @@ struct Mesh {
 // Faces meeting at less than this many degrees are drawn smooth across
 // their edge, and sharper ones crisp: a sphere stays round and a cylinder's
 // caps stay flat with no setting on the object.
-constexpr float smoothAngle = 40;
+constexpr float smoothAngle = 40, roundedAngle = 60;
 
 // How an object's faces are shaded: Auto smooths across edges gentler than
 // smoothAngle, Flat leaves every face faceted, and Smooth blends across
 // every edge. Written in files as "auto", "flat" and "smooth".
-enum class Shading { Auto, Flat, Smooth };
+//
+// Rounded isn't one to choose: it is Smooth but for edges sharper than
+// roundedAngle, and how the path tracer has smooth glass. Light is bent by a
+// normal, and one that is half a wall's and half its rim's sends it out where
+// there is no glass.
+enum class Shading { Auto, Flat, Smooth, Rounded };
 QString shadingName(Shading shading);
 // False for a name that is none of the three.
 bool shadingFromName(const QString &name, Shading *shading);

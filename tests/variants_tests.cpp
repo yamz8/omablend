@@ -12,6 +12,7 @@
 #include "livesession.h"
 #include "scenefile.h"
 #include "sceneops.h"
+#include "variantboard.h"
 #include "variants.h"
 
 namespace {
@@ -304,6 +305,29 @@ private slots:
         const Run refused = run({"variant", "take", scene, "up"});
         QCOMPARE(refused.code, 1);
         QVERIFY2(refused.err.contains("must hold"), refused.err);
+    }
+
+    // Beside each other they are seen at the frame the scene is.
+    void theBoardIsAtTheScenesFrame() {
+        const QString scene = m_dir->filePath("room.omablend");
+        QCOMPARE(run({"edit", scene, "--new"}, json("[{'op': 'add', 'kind': 'cube', 'name': 'Sofa'}, {'op': 'key', 'object': 'Sofa', 'channel': 'position', 'keys': ["
+                                                    "{'frame': 1, 'value': [0, 0, 0], 'ease': 'linear'}, {'frame': 41, 'value': [40, 0, 0]}]}]")).code, 0);
+        QCOMPARE(run({"variant", "new", scene, "red"}).code, 0);
+        Backend window;
+        QVERIFY(window.open(scene));
+        window.setCurrentFrame(21);
+        VariantBoard board;
+        board.setScene(&window);
+        QCOMPARE(board.open(), 1);
+        QTRY_VERIFY(!board.entries().isEmpty() && board.entries()[0].toMap().value("ready").toBool());
+        const auto *red = board.entries()[0].toMap().value("scene").value<Backend *>();
+        QVERIFY(red);
+        QCOMPARE(red->objects()[0].position, QVector3D(20, 0, 0));
+        // And all are in view there.
+        QCOMPARE(board.center().x(), 20.0f);
+        window.setCurrentFrame(11);
+        QCOMPARE(red->objects()[0].position, QVector3D(10, 0, 0));
+        board.close();
     }
 
     // In the window it is one step, and the person's unsaved work is kept.

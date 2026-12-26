@@ -282,6 +282,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  parent " + refText(o.value("parent"));
         if (const QJsonObject follow = o.value("follow").toObject(); !follow.isEmpty())
             line += QString("  follows %1 at %2 of %3").arg(refText(follow.value("path"))).arg(follow.value("along").toDouble()).arg(follow.value("length").toDouble());
+        if (const QJsonObject aim = o.value("aim").toObject(); !aim.isEmpty())
+            line += "  aims at " + refText(aim.value("target"));
         if (const QJsonObject reach = o.value("reach").toObject(); !reach.isEmpty()) {
             line += QString("  reaches for %1 with %2 bones").arg(refText(reach.value("target"))).arg(reach.value("bones").toInt());
             if (reach.contains("pole"))
@@ -325,7 +327,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                     last = first;
                 frames << (last > first ? QString("%1-%2").arg(keyed[first].toInt()).arg(keyed[last].toInt()) : QString::number(keyed[first].toInt()));
             }
-            line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
+            // One without keys goes by its parent, or by what it aims at, follows or is told by a formula.
+            line += frames.isEmpty() ? QString(o.value("parent").isNull() || o.value("parent").isUndefined() ? "  moves without keys of its own" : "  moves with its parent") : "  keys at " + frames.join(", ");
             QStringList eases;
             for (const QJsonValue &track : o.value("tracks").toArray())
                 for (const QJsonValue &ease : track.toObject().value("eases").toArray())
