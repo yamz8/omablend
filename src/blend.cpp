@@ -71,6 +71,17 @@ struct Piece {
     // How far from an edge the way a box or a flat limb faces begins to turn.
     double turns = 0;
 
+    // How long it takes to ask, as measured, a ball that is round being 10.
+    int cost() const {
+        switch (kind) {
+        case Ball: return half.x == half.y && half.y == half.z ? 10 : 38;
+        case Limb: return 13;
+        case Flat: return 30;
+        case Box: return 16;
+        }
+        return 10;
+    }
+
     // The way the surface near a place faces, for the join that comes after.
     // That is the way out of it, but for an edge, where it goes from one side's
     // to the other's little by little: a fillet that runs over an edge would
@@ -295,6 +306,16 @@ public:
         double later = 0;
         for (size_t i = parts.size(); i-- > 0;)
             later = parts[i].over = std::max(later, parts[i].soft);
+        for (const Piece &piece : pieces) {
+            // A hair more, for what is lost in rounding.
+            Round round{piece.at, piece.kind == Piece::Ball ? std::max({piece.half.x, piece.half.y, piece.half.z}) : length(piece.half) + piece.round};
+            if (piece.kind == Piece::Limb || piece.kind == Piece::Flat) {
+                round.at = piece.at + piece.axes.x * (piece.length / 2);
+                round.radius = piece.length / 2 + std::max(piece.first, piece.last) + piece.round;
+            }
+            round.radius *= 1 + 1e-9;
+            rounds.push_back(round);
+        }
         for (const Copy &copy : copies)
             for (int k = copy.first; k < copy.first + copy.count; ++k) {
                 Piece &piece = pieces[size_t(k)];
@@ -306,6 +327,19 @@ public:
                     piece.turns = std::min(over, piece.length / 2);
             }
     }
+
+    // Whether all of a ball is this far from a place or farther, which is
+    // quicker to tell than how far what is in it is.
+    struct Round {
+        V3 at;
+        double radius = 0;
+        bool beyond(const V3 &p, double reach) const {
+            const V3 to = p - at;
+            const double least = reach + radius;
+            return least <= 0 || dot(to, to) >= least * least;
+        }
+    };
+    std::vector<Round> rounds; // About each piece.
 
     std::vector<Entry> all() const {
         std::vector<Entry> entries;
@@ -330,9 +364,27 @@ public:
                 const V3 there = times(p, flip);
                 Away near;
                 const Piece *piece = nullptr;
-                for (; i < entries.size() && entries[i].copy == side; ++i)
-                    if (const Away one = pieces[size_t(entries[i].piece)].away(there); one.d < near.d)
-                        near = one, piece = &pieces[size_t(entries[i].piece)];
+                const size_t begin = i;
+                while (i < entries.size() && entries[i].copy == side)
+                    ++i;
+                const auto ask = [&](size_t k) {
+                    const Piece &other = pieces[size_t(entries[k].piece)];
+                    if (const Away one = other.away(there); one.d < near.d)
+                        near = one, piece = &other;
+                };
+                // The one whose middle is nearest first: few of a path's others
+                // have to be asked then.
+                size_t likely = begin;
+                if (i - begin > 1) {
+                    double close = nowhere;
+                    for (size_t k = begin; k < i; ++k)
+                        if (const V3 to = there - rounds[size_t(entries[k].piece)].at; dot(to, to) < close)
+                            close = dot(to, to), likely = k;
+                }
+                ask(likely);
+                for (size_t k = begin; k < i; ++k)
+                    if (k != likely && !rounds[size_t(entries[k].piece)].beyond(there, near.d))
+                        ask(k);
                 if (nearest && std::abs(near.d) < least)
                     least = std::abs(near.d), *nearest = number;
                 const Joined one{near.d, times(near.way, flip), piece ? times(piece->faces(there, near.way), flip) : V3()};
@@ -375,23 +427,6 @@ public:
         }
         *low = {a[0], a[1], a[2]}, *high = {b[0], b[1], b[2]};
         *beyond = adding > 1 ? soft * (1 - 1 / std::sqrt(double(adding))) : 0;
-    }
-
-    // About how much surface the parts have between them.
-    double area() const {
-        double sum = 0;
-        for (const Copy &copy : copies)
-            for (int k = copy.first; k < copy.first + copy.count; ++k) {
-                const Piece &piece = pieces[size_t(k)];
-                const V3 h = piece.half + V3(1, 1, 1) * (piece.kind == Piece::Box ? piece.round : 0);
-                if (piece.kind == Piece::Ball)
-                    sum += 4 * M_PI * (h.x * h.y + h.y * h.z + h.z * h.x) / 3;
-                else if (piece.kind == Piece::Box)
-                    sum += 8 * (h.x * h.y + h.y * h.z + h.z * h.x);
-                else
-                    sum += M_PI * (piece.first + piece.last + 2 * piece.round) * (piece.length + (copy.count == 1 ? piece.first + piece.last : 0));
-            }
-        return sum;
     }
 
 private:
@@ -500,47 +535,41 @@ QString enough(double value) {
     return QString::number(std::ceil(value / unit) * unit, 'g', 6);
 }
 
-// The most places of the grid, blocks of it that hold surface, and pieces to
-// ask in all of those, which is what the time and the memory go by.
+// The most places of the grid, which is what the memory goes by, and blocks of
+// it that may hold surface: with more there are more faces than may be. And the
+// most work: what every block asks, by Piece::cost(), for that is what the time
+// goes by. Many parts in one place, each with a say in the same fillet, reach
+// it long before there are too many faces.
 constexpr double mostNodes = 3e8;
-constexpr qint64 mostBlocks = 40000, mostAsked = 1200000;
+constexpr qint64 mostBlocks = 40000, mostWork = 16000000;
 constexpr int side = 8; // Of a block, in nodes.
+// Searching asks a cube once, and a block that is found asks some this many times.
+constexpr qint64 asksOfBlock = 500;
 
 // Finds which nodes of the grid are inside, asking only near the surface.
 class Mesher {
 public:
-    Mesher(const Blend &blend, const Field &field) : m_field(field), m_detail(blend.detail) {}
+    Mesher(const Field &field, double detail) : m_field(field), m_detail(detail) {}
 
     PolyMesh made(QVector<int> *seen, QString *why) {
-        V3 low, high;
-        double beyond;
-        m_field.bounds(&low, &high, &beyond);
-        double total = 1, tooMany = 1;
-        qint64 first[3], count[3];
-        for (int i = 0; i < 3; ++i) {
-            const double from = low[i] - beyond, to = high[i] + beyond;
-            if (std::max(std::abs(from), std::abs(to)) / m_detail > 1e7) {
-                *why = QString("a detail of %1 is too fine %2 from the object's own origin, where the blend is: give at least %3, or put the parts near [0, 0, 0] and place the object with its position")
-                           .arg(numberText(m_detail), numberText(std::max(std::abs(from), std::abs(to))), enough(std::max(std::abs(from), std::abs(to)) / 9e6));
-                return {};
-            }
-            // Whole blocks, so that the same places are asked wherever it ends.
-            first[i] = qint64(std::floor(std::floor(from / m_detail - 3) / side)) * side;
-            count[i] = (qint64(std::floor((to / m_detail + 3) / side)) + 1) * side - first[i];
-            total *= double(count[i]);
-            tooMany *= (to - from) / m_detail + 24;
+        double from, to;
+        if (!lay(&from, &to)) {
+            const double off = std::max(std::abs(from), std::abs(to));
+            *why = QString("a detail of %1 is too fine %2 from the object's own origin, where the blend is: give at least %3, or put the parts near [0, 0, 0] and place the object with its position")
+                       .arg(numberText(m_detail), numberText(off), enough(off / 9e6));
+            return {};
         }
-        if (total > mostNodes || tooMany > mostNodes)
-            return tooFine(low, high, beyond, why);
-        for (size_t i = 0; i < 3; ++i) {
-            m_first[i] = first[i];
-            m_nodes.count[i] = int(count[i]);
-            m_blocks[i] = int(count[i] / side);
+        if (m_total > mostNodes || !find()) {
+            *why = QString("a detail of %1 is too fine for a blend %2 across with these parts: one has at most %3 faces, and fewer where many parts are in one place: give at least about %4")
+                       .arg(numberText(m_detail), numberText(m_across)).arg(Blend::maxFaces).arg(enough(fitting(m_detail)));
+            return {};
         }
-        m_nodes.in.assign(size_t(m_nodes.total() / 64 + 1), 0);
-        m_slots.assign(size_t(m_blocks[0]) * size_t(m_blocks[1]) * size_t(m_blocks[2]), -1);
-        if (!find())
-            return tooFine(low, high, beyond, why);
+        if (const qint64 faces = crossings(); faces > Blend::maxFaces) {
+            *why = QString("a detail of %1 makes %2 faces, and a blend has at most %3: give at least about %4")
+                       .arg(numberText(m_detail)).arg(faces).arg(Blend::maxFaces)
+                       .arg(enough(fitting(m_detail * std::sqrt(double(faces) / Blend::maxFaces) * 1.02)));
+            return {};
+        }
 
         PolyMesh mesh = gridSurface(&m_nodes, [&](int axis, const std::array<int, 3> &node, bool) {
             std::array<int, 3> next = node;
@@ -548,12 +577,6 @@ public:
             const float a = value(node), b = value(next);
             return float(node[size_t(axis)]) + ((a < 0) != (b < 0) ? std::clamp(a / (a - b), 0.001f, 0.999f) : 0.5f);
         });
-        if (mesh.faces.size() > Blend::maxFaces) {
-            *why = QString("a detail of %1 makes %2 faces, and a blend has at most %3: give at least %4")
-                       .arg(numberText(m_detail)).arg(mesh.faces.size()).arg(Blend::maxFaces)
-                       .arg(enough(m_detail * std::sqrt(double(mesh.faces.size()) / Blend::maxFaces) * 1.02));
-            return {};
-        }
         if (!mesh.isEmpty())
             settle(&mesh, seen);
         return mesh;
@@ -566,14 +589,101 @@ private:
         std::unique_ptr<std::array<float, side * side * side>> values;
     };
 
-    PolyMesh tooFine(const V3 &low, const V3 &high, double beyond, QString *why) const {
-        double box = 1;
-        for (int i = 0; i < 3; ++i)
-            box *= high[i] - low[i] + 2 * beyond;
-        const double least = std::max({std::sqrt(1.6 * m_field.area() / Blend::maxFaces), 1.1 * std::cbrt(box / mostNodes), m_detail * 1.2});
-        *why = QString("a detail of %1 is too fine for a blend %2 across with these parts, as one has at most %3 faces: give at least about %4")
-                   .arg(numberText(m_detail), numberText(std::max({high.x - low.x, high.y - low.y, high.z - low.z}))).arg(Blend::maxFaces).arg(enough(least));
-        return {};
+    // The grid about all of it. False where it is too far from the origin for
+    // cells as small as these, with the two ends of the axis that is.
+    bool lay(double *from, double *to) {
+        V3 low, high;
+        double beyond;
+        m_field.bounds(&low, &high, &beyond);
+        m_across = std::max({high.x - low.x, high.y - low.y, high.z - low.z});
+        m_total = 1;
+        std::array<double, 3> count;
+        for (int i = 0; i < 3; ++i) {
+            *from = low[i] - beyond, *to = high[i] + beyond;
+            if (std::max(std::abs(*from), std::abs(*to)) / m_detail > 1e7)
+                return false;
+            // Whole blocks, so that the same places are asked wherever it ends.
+            const double first = std::floor(std::floor(*from / m_detail - 3) / side) * side;
+            count[size_t(i)] = (std::floor((*to / m_detail + 3) / side) + 1) * side - first;
+            m_first[size_t(i)] = qint64(first);
+            m_total *= count[size_t(i)];
+        }
+        if (m_total <= mostNodes)
+            for (size_t i = 0; i < 3; ++i) {
+                m_nodes.count[i] = int(count[i]);
+                m_blocks[i] = int(count[i] / side);
+            }
+        return true;
+    }
+
+    // How many times wider the cells have to be for it to be no more than it
+    // may, about: 1 or less when it is. Only searched for, which takes next to
+    // nothing beside making it. 0 when it is so much that it wasn't counted.
+    double over() {
+        double from, to;
+        if (!lay(&from, &to))
+            return std::max(std::abs(from), std::abs(to)) / m_detail / 9e6;
+        if (m_total > mostNodes)
+            return std::cbrt(m_total / mostNodes);
+        m_planned = true;
+        find();
+        return m_tooMany ? 0 : std::sqrt(std::max(double(m_blocksFound) / double(mostBlocks), double(m_work) / double(mostWork)));
+    }
+
+    // The least detail from this one on that isn't too much work, near enough, of
+    // three figures as it is told. Each is tried, as what a block asks doesn't go
+    // by its size alone.
+    double workable(double detail) const {
+        detail = enough(detail).toDouble();
+        bool leapt = false;
+        for (int i = 0; i < 60; ++i) {
+            const double times = Mesher(m_field, detail).over();
+            if (times > 0 && times <= 1) {
+                const double less = enough(detail * times * 1.04).toDouble();
+                if (const double then = leapt && less < detail ? Mesher(m_field, less).over() : 0; then > 0 && then <= 1)
+                    detail = less;
+                break;
+            }
+            leapt = times == 0;
+            detail = enough(detail * (leapt ? 1.6 : std::max(1.02, times * 1.01))).toDouble();
+        }
+        return detail;
+    }
+    // The same, with no more faces than there may be.
+    double fitting(double detail) const {
+        detail = workable(detail);
+        // The faces it makes then, told by those of a coarser one, though not of
+        // one so coarse that it loses the thinnest part.
+        double thin = nowhere;
+        for (const Piece &piece : m_field.pieces)
+            thin = std::min(thin, piece.kind == Piece::Limb || piece.kind == Piece::Flat ? std::max(piece.first, piece.last) + piece.round
+                                                                                         : std::min({piece.half.x, piece.half.y, piece.half.z}) + piece.round);
+        const double sampled = detail * std::clamp(thin / (2.5 * detail), 1.0, 3.0);
+        Mesher sample(m_field, sampled);
+        double from, to;
+        if (sample.lay(&from, &to) && sample.m_total <= mostNodes && sample.find())
+            if (const double wider = sampled * std::sqrt(double(sample.crossings()) / Blend::maxFaces) * 1.03; wider > detail)
+                detail = workable(wider);
+        return detail;
+    }
+
+    // The edges of the grid that go through the surface, each of which is a face.
+    qint64 crossings() const {
+        std::atomic<qint64> sum{0};
+        share(m_found.size(), [&](size_t i, int) {
+            const std::array<int, 3> &at = m_found[i].at;
+            qint64 own = 0;
+            for (int z = at[2] * side; z < (at[2] + 1) * side; ++z)
+                for (int y = at[1] * side; y < (at[1] + 1) * side; ++y)
+                    for (int x = at[0] * side; x < (at[0] + 1) * side; ++x) {
+                        const bool in = m_nodes.isIn(m_nodes.at(x, y, z));
+                        own += x + 1 < m_nodes.count[0] && in != m_nodes.isIn(m_nodes.at(x + 1, y, z));
+                        own += y + 1 < m_nodes.count[1] && in != m_nodes.isIn(m_nodes.at(x, y + 1, z));
+                        own += z + 1 < m_nodes.count[2] && in != m_nodes.isIn(m_nodes.at(x, y, z + 1));
+                    }
+            sum += own;
+        });
+        return sum;
     }
 
     V3 place(double x, double y, double z) const {
@@ -608,6 +718,8 @@ private:
     }
 
     void fill(const std::array<int, 3> &from, int size) {
+        if (m_planned)
+            return;
         for (int z = from[2]; z < std::min(from[2] + size, m_nodes.count[2]); ++z)
             for (int y = from[1]; y < std::min(from[1] + size, m_nodes.count[1]); ++y)
                 for (int x = from[0]; x < std::min(from[0] + size, m_nodes.count[0]); x += side)
@@ -631,6 +743,8 @@ private:
         const double half = size / 2.0 * std::sqrt(3.0) * m_detail * 1.0001;
         std::vector<double> far;
         std::vector<Entry> kept = near(asked, middle, half + 3.5 * m_detail, &far);
+        if ((m_searched += costOf(asked) + costOf(kept)) > mostWork * asksOfBlock / 10)
+            m_tooMany = true;
         const double soft = m_field.soft;
         double sum = 0;
         bool outside = true, inside = false, cut = false;
@@ -651,7 +765,7 @@ private:
             return;
         if (inside && !cut)
             return fill(from, size);
-        if (const double here = m_field.at(kept, middle).d; std::abs(here) > 2.5 * half) {
+        if (const double here = m_field.at(kept, middle).d; std::abs(here) > 1.6 * half) {
             // Nearly a distance, so this is all but sure; spread() sees to the rest.
             if (here < 0)
                 fill(from, size);
@@ -664,11 +778,25 @@ private:
             return;
         }
         count(kept);
+        if (m_planned)
+            return;
         found->push_back({{from[0] / side, from[1] / side, from[2] / side}, std::move(kept), nullptr});
     }
+    // Of a path's many pieces few are asked in full, and the others are passed
+    // over for some third of the time.
+    int costOf(const std::vector<Entry> &asked) const {
+        int sum = 0;
+        for (size_t i = 0; i < asked.size(); ++i)
+            sum += i && asked[i].copy == asked[i - 1].copy ? 4 : m_field.pieces[size_t(asked[i].piece)].cost();
+        return sum;
+    }
     void count(const std::vector<Entry> &asked) {
-        const qint64 blocks = ++m_count, pieces = m_asked += qint64(asked.size());
-        if (blocks > mostBlocks || pieces > mostAsked)
+        // Many times too much is counted too when it is only to know by how much.
+        // The few blocks that spread() finds are let go beyond, as what was
+        // planned can't know of them.
+        const double times = m_planned ? 16 : m_spreading ? 2 : 1;
+        const qint64 blocks = ++m_blocksFound, work = m_work += costOf(asked);
+        if (double(blocks) > double(mostBlocks) * times || double(work) > double(mostWork) * times)
             m_tooMany = true;
     }
 
@@ -704,6 +832,10 @@ private:
     // False when it is too much.
     bool find() {
         constexpr int large = 64;
+        if (!m_planned) {
+            m_nodes.in.assign(size_t(m_nodes.total() / 64 + 1), 0);
+            m_slots.assign(size_t(m_blocks[0]) * size_t(m_blocks[1]) * size_t(m_blocks[2]), -1);
+        }
         std::vector<std::array<int, 3>> cubes;
         for (int z = 0; z < m_nodes.count[2]; z += large)
             for (int y = 0; y < m_nodes.count[1]; y += large)
@@ -724,6 +856,7 @@ private:
                 m_slots[numberOf(block.at)] = int(m_found.size());
                 m_found.push_back(std::move(block));
             }
+            m_spreading = true;
             wave = spread(begun, all);
             if (m_tooMany)
                 return false;
@@ -826,7 +959,7 @@ private:
         const std::vector<Entry> none;
         std::vector<std::vector<int>> on(static_cast<size_t>(mostRuns()), std::vector<int>(m_field.parts.size()));
         const PolyMesh &read = *mesh;
-        inRuns(count, 5000, [&](qsizetype begin, qsizetype end, int run) {
+        inRuns(count, 200, [&](qsizetype begin, qsizetype end, int run) {
             for (qsizetype i = begin; i < end; ++i)
                 if (block[size_t(i)] >= 0) {
                     int part = -1;
@@ -849,7 +982,10 @@ private:
     GridNodes m_nodes;
     std::vector<int> m_slots; // For each block of the grid its place in m_found, or -1.
     std::vector<Block> m_found;
-    std::atomic<qint64> m_count{0}, m_asked{0};
+    double m_total = 0, m_across = 0; // The nodes, and the longest side of the parts.
+    bool m_spreading = false;         // The first blocks are asked, and those beside them looked at.
+    bool m_planned = false;           // Only what there would be to do is counted.
+    std::atomic<qint64> m_blocksFound{0}, m_work{0}, m_searched{0};
     std::atomic<bool> m_tooMany{false};
 };
 
@@ -922,7 +1058,7 @@ PolyMesh blendMesh(const Blend &blend, QString *why) {
         return {};
     }
     auto kept = std::make_shared<Blend>(blend);
-    PolyMesh mesh = Mesher(blend, field).made(&kept->seen, said);
+    PolyMesh mesh = Mesher(field, blend.detail).made(&kept->seen, said);
     if (mesh.isEmpty()) {
         if (said->isEmpty())
             *said = std::any_of(blend.parts.cbegin(), blend.parts.cend(), [](const BlendPart &part) { return part.cut; })

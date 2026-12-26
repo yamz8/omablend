@@ -542,6 +542,47 @@ private slots:
         }
     }
 
+    // What counts is the skin, not all there is within it: many parts in one
+    // place are made as long as they come to few enough faces, and one that is
+    // refused is told soon, with a detail that will do.
+    void manyPartsMayBeInOnePlace() {
+        QJsonArray wound, heaped;
+        for (int i = 0; i < 160; ++i) {
+            QJsonArray points;
+            for (int k = 0; k < 11; ++k)
+                points << QJsonArray{1.2 * std::sin(i * 1.7 + k * 0.5), 1.2 * std::sin(i * 2.3 + k * 0.37), 1.2 * std::sin(i * 0.9 + k * 0.43)};
+            wound << QJsonObject{{"points", points}, {"radius", 0.1}};
+        }
+        for (int i = 0; i < Blend::maxParts; ++i)
+            heaped << QJsonObject{{"ball", 0.6}, {"at", QJsonArray{i * 0.0005, 0, 0}}};
+        const auto made = [](const QJsonArray &parts, double soft, double detail, QString *why) {
+            Blend blend;
+            if (!blendFromJson(QJsonObject{{"parts", parts}, {"soft", soft}, {"detail", detail}}, &blend, why))
+                return PolyMesh();
+            QElapsedTimer timer;
+            timer.start();
+            const PolyMesh mesh = blendMesh(blend, why);
+            qInfo("%lld faces in %lld ms", qlonglong(mesh.faces.size()), timer.elapsed());
+            return mesh;
+        };
+        QString why;
+        const PolyMesh knot = made(wound, 0.05, 0.03, &why);
+        QVERIFY2(!knot.isEmpty(), qPrintable(why));
+        QVERIFY(isClosedMesh(knot) && meshVolume(knot) > 0);
+
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(made(heaped, 0.5, 0.0005, &why).isEmpty());
+        QVERIFY2(timer.elapsed() < 15000 * slower, qPrintable(QString::number(timer.elapsed())));
+        const double least = QRegularExpression("give at least about ([0-9.e-]*[0-9])").match(why).captured(1).toDouble();
+        // All of their surfaces together would have asked for 0.04.
+        QVERIFY2(least > 0.0005 && least < 0.01, qPrintable(why));
+        // The same is said each time, however the threads went.
+        const QString said = why;
+        QVERIFY(made(heaped, 0.5, 0.0005, &why).isEmpty());
+        QCOMPARE(why, said);
+    }
+
     // As much as a file may hold is made or refused in a while, not in hours.
     void whatIsTooMuchIsRefusedSoon() {
         QJsonArray heaped, paths, points;

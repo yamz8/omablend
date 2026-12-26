@@ -220,7 +220,8 @@ void easeQuads(PolyMesh *mesh, float share, const std::function<QVector3D(qsizet
     const PolyMesh &read = *mesh;
     QVector<V> eased = mesh->vertices;
     V *to = eased.data();
-    inRuns(read.vertices.size(), 2000, [&](qsizetype begin, qsizetype end, int) {
+    // Few to a thread, as one may take long to settle: of many parts, say.
+    inRuns(read.vertices.size(), 200, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i) {
             const V at = read.vertices.at(i);
             V sum;
