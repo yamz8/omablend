@@ -379,6 +379,14 @@ add_dependencies(maps_tests omablend)
 add_test(NAME maps_tests COMMAND maps_tests)
 set_tests_properties(maps_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
+# Baking: what is true of a surface put in pictures, from itself and from a more
+# detailed one, and the command that does it.
+add_executable(bake_tests tests/bake_tests.cpp)
+target_link_libraries(bake_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(bake_tests omablend)
+add_test(NAME bake_tests COMMAND bake_tests)
+set_tests_properties(bake_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Subdivision: Catmull-Clark on its own, with no window and no QML.
 add_executable(subdivision_tests tests/subdivision_tests.cpp)
 target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)

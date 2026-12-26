@@ -469,6 +469,7 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend match scene.omablend photo.png        # how far each thing is from where a picture has it
+omablend bake scene.omablend --object Low --from High  # a detailed object's look as pictures on a simple one
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb, .usda, .usdz or .stl
 omablend import model.glb model.omablend       # a glTF, FBX, USD or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes

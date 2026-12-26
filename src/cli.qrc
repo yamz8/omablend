@@ -26,6 +26,7 @@
         <file>guide/person.md</file>
         <file>guide/import.md</file>
         <file>guide/export.md</file>
+        <file>guide/bake.md</file>
         <file>guide/file.md</file>
     </qresource>
 </RCC>

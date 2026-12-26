@@ -1,5 +1,6 @@
 #include "studiokey.h"
 
+#include <QImage>
 #include <algorithm>
 #include <cmath>
 
@@ -8,6 +9,9 @@
 #include "materialparts.h"
 #include "modifiers.h"
 #include "picking.h"
+#include "sceneimage.h"
+#include "texcoords.h"
+#include "textureexport.h"
 
 namespace {
 double linearOf(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
@@ -26,6 +30,56 @@ double areaOf(const PolyMesh &mesh, const QVector3D &scale, const QVector<int> &
     }
     return area;
 }
+double luminanceOf(double r, double g, double b) { return 0.2126 * linearOf(r) + 0.7152 * linearOf(g) + 0.0722 * linearOf(b); }
+
+// How bright the picture of what glows is where it lies on those faces, on
+// average: most of such a picture is black.
+double pictured(const SceneObject &object, const PolyMesh &mesh, const WornMaterials &worn, const WornMaterial &one) {
+    const SceneTexture &texture = one.material.texture;
+    const QImage image = sceneimage::load(texture.emission);
+    if (image.isNull())
+        return 0;
+    const QVector<QVector<QVector2D>> at = textureCoordinates(mesh, textureMapping(object.kind, object.scale, texture));
+    struct Triangle {
+        QVector2D a, b, c;
+        double area;
+    };
+    QVector<Triangle> triangles;
+    double all = 0;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        if (!worn.ofFaces.isEmpty() && worn.ofFaces[f] != one.part)
+            continue;
+        const Face face = mesh.faces[f];
+        for (qsizetype i = 2; i < face.size(); ++i) {
+            const QVector3D a = mesh.vertices[face[0]] * object.scale;
+            const double area = QVector3D::crossProduct(mesh.vertices[face[i - 1]] * object.scale - a, mesh.vertices[face[i]] * object.scale - a).length() / 2;
+            triangles << Triangle{at[f][0], at[f][i - 1], at[f][i], area};
+            all += area;
+        }
+    }
+    if (!(all > 0))
+        return 0;
+    // Evenly over the surface, by where so many steps of the same area end.
+    constexpr int most = 4096;
+    const bool once = liesOnce(texture.fit);
+    const auto within = [once](double t) { return once ? std::clamp(t, 0.0, 1.0) : t - std::floor(t); };
+    double sum = 0, before = 0;
+    qsizetype t = 0;
+    for (int i = 0; i < most; ++i) {
+        const double place = all * (i + 0.5) / most;
+        while (t + 1 < triangles.size() && before + triangles[t].area < place)
+            before += triangles[t++].area;
+        double u = std::fmod(i * 0.7548776662, 1), v = std::fmod(i * 0.5698402910, 1);
+        if (u + v > 1)
+            u = 1 - u, v = 1 - v;
+        const Triangle &here = triangles.at(t);
+        const QVector2D uv = here.a + (here.b - here.a) * float(u) + (here.c - here.a) * float(v);
+        const QRgb pixel = image.pixel(std::min(int(within(uv.x()) * image.width()), image.width() - 1),
+                                       std::min(int((1 - within(uv.y())) * image.height()), image.height() - 1));
+        sum += luminanceOf(qRed(pixel) / 255.0, qGreen(pixel) / 255.0, qBlue(pixel) / 255.0);
+    }
+    return sum / most;
+}
 } // namespace
 
 double glowingLight(const QVector<SceneObject> &shown) {
@@ -39,8 +93,10 @@ double glowingLight(const QVector<SceneObject> &shown) {
                 if (!(one.material.emission > 0))
                     continue;
                 const QColor c = one.color;
-                const double bright = 0.2126 * linearOf(c.redF()) + 0.7152 * linearOf(c.greenF()) + 0.0722 * linearOf(c.blueF());
-                sent += bright * one.material.emission * areaOf(evaluatedMesh(object), object.scale, worn.ofFaces, one.part);
+                const PolyMesh mesh = evaluatedMesh(object);
+                // A picture of what glows has its own colours, in place of the object's.
+                const double bright = one.material.texture.emission.isEmpty() ? luminanceOf(c.redF(), c.greenF(), c.blueF()) : pictured(object, mesh, worn, one);
+                sent += bright * one.material.emission * areaOf(mesh, object.scale, worn.ofFaces, one.part);
             }
         }
     if (sent <= 0)

@@ -27,6 +27,10 @@ public:
     bool clean(std::vector<V3> &light, const std::vector<V3> &albedo, const std::vector<V3> &normal, const QSize &size, bool quick,
                const std::function<bool()> &stopped);
 
+    // The same once, for a large picture: in light itself rather than in copies,
+    // and a part at a time where it would take more than so many megabytes.
+    static bool cleanWithin(int megabytes, std::vector<V3> &light, const std::vector<V3> &albedo, const std::vector<V3> &normal, const QSize &size);
+
     // Lets go of what it works in, hundreds of megabytes for a large picture,
     // until there is one to clean again.
     void rest();

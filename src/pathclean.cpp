@@ -83,6 +83,32 @@ bool Cleaner::clean(std::vector<V3> &light, const std::vector<V3> &albedo, const
     return true;
 }
 
+bool Cleaner::cleanWithin(int megabytes, std::vector<V3> &light, const std::vector<V3> &albedo, const std::vector<V3> &normal, const QSize &size) {
+    const OIDNDevice device = oidnNewDevice(OIDN_DEVICE_TYPE_CPU);
+    if (!device)
+        return false;
+    oidnCommitDevice(device);
+    const OIDNFilter filter = oidnNewFilter(device, "RT");
+    const size_t w = size_t(size.width()), h = size_t(size.height());
+    // It only reads what isn't its output, though it asks for all alike.
+    const auto image = [&](const char *name, const std::vector<V3> &pixels) {
+        oidnSetSharedFilterImage(filter, name, const_cast<V3 *>(pixels.data()), OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+    };
+    image("color", light);
+    image("albedo", albedo);
+    image("normal", normal);
+    image("output", light);
+    oidnSetFilterBool(filter, "hdr", true);
+    oidnSetFilterInt(filter, "maxMemoryMB", megabytes);
+    oidnCommitFilter(filter);
+    oidnExecuteFilter(filter);
+    const char *message = nullptr;
+    const bool good = oidnGetDeviceError(device, &message) == OIDN_ERROR_NONE;
+    oidnReleaseFilter(filter);
+    oidnReleaseDevice(device);
+    return good;
+}
+
 void Cleaner::rest() {
     if (m->filter)
         oidnReleaseFilter(m->filter);
@@ -100,6 +126,7 @@ bool Cleaner::available() { return false; }
 bool Cleaner::clean(std::vector<V3> &, const std::vector<V3> &, const std::vector<V3> &, const QSize &, bool, const std::function<bool()> &) {
     return false;
 }
+bool Cleaner::cleanWithin(int, std::vector<V3> &, const std::vector<V3> &, const std::vector<V3> &, const QSize &) { return false; }
 
 #endif
 
