@@ -703,7 +703,7 @@ private slots:
         int row = 0;
         while (objects[row].name != "Dog")
             ++row;
-        scene.setFrame(5);
+        scene.setCurrentFrame(5);
         scene.previewTransform(lead.id, {9, 0, 0}, lead.rotation, lead.scale);
         QCOMPARE(named(scene.objects(), "Dog").position.x(), 8.0f);
         scene.cancelTransform(lead.id);
@@ -833,7 +833,7 @@ private slots:
             QCOMPARE(xOf(scene, "Dog"), 2.0f);
             QCOMPARE(xOf(scene, "Dog 2"), 7.0f);
             QCOMPARE(xOf(scene, "Stray"), 2.0f);
-            scene.setSelection({named(scene, "Dog").id, named(scene, "Lead").id}, named(scene, "Dog").id);
+            scene.selectObjects({named(scene, "Dog").id, named(scene, "Lead").id});
             scene.duplicateSelected();
             const SceneObject &copy = scene.storedObjects().last();
             QVERIFY(copy.rig.reads() || scene.storedObjects()[scene.storedObjects().size() - 2].rig.reads());
