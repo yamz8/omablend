@@ -35,7 +35,7 @@
 // Colours, materials and the strength of a light are those of the frame.
 namespace PathTrace {
 
-constexpr qint64 mostBent = qint64(1) << 30;
+constexpr qint64 mostBent = qint64(1) << 29;
 
 // Writes into a copy of the scene as shown at the frame, and into the eye on
 // it, what moves. The objects are as stored, in the order of those the copy

@@ -74,15 +74,21 @@ struct Bender {
         return true;
     }
     // How far off half way between two times is, at most, where there is one so
-    // many after each.
+    // many after each. A few strands of thousands may leap, as they find another
+    // way round what they lie on, and no number of times would do for those.
     double off(int step) const {
-        float far = 0;
+        if (size() == 0)
+            return 0;
+        std::vector<float> far(size_t(size()), 0.0f);
         for (int time = step; time < most; time += 2 * step)
             for (qsizetype i = 0; i < size(); ++i)
-                far = std::max(far, (point(time, i) - (point(time - step, i) + point(time + step, i)) / 2).lengthSquared());
-        return std::sqrt(double(far));
+                far[size_t(i)] = std::max(far[size_t(i)], (point(time, i) - (point(time - step, i) + point(time + step, i)) / 2).lengthSquared());
+        const auto worst = far.begin() + (qsizetype(far.size()) - 1 - (strands ? qsizetype(far.size()) / 200 : 0));
+        std::nth_element(far.begin(), worst, far.end());
+        return std::sqrt(double(*worst));
     }
-    // Half a thousandth of its size, as for what moves.
+    // Half a thousandth of its size, as for what moves, and twice that for hair,
+    // which has far more points and lies too close for more to be seen.
     double least() const {
         if (size() == 0)
             return 0;
@@ -91,7 +97,7 @@ struct Bender {
         for (qsizetype i = 1; i < size(); ++i)
             for (int k = 0; k < 3; ++k)
                 low[k] = std::min(low[k], at(i)[k]), high[k] = std::max(high[k], at(i)[k]);
-        return 5e-4 * double((high - low).length()) / 2;
+        return (strands ? 1e-3 : 5e-4) * double((high - low).length()) / 2;
     }
 };
 
