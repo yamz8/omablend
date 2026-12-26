@@ -1,6 +1,7 @@
 #include "bake.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -552,7 +553,6 @@ Baked bake(const Job &job, const Progress &progress) {
 
     const bool gathers = light || look || occlusion;
     const int places = std::clamp(job.samples, 1, 16);
-    const int rays = gathers ? std::max(1, (job.samples + places - 1) / places) : 0;
 
     const auto work = [&](size_t texel) {
         const quint32 begin = raster.start[texel], end = raster.start[texel + 1];
@@ -562,8 +562,12 @@ Baked bake(const Job &job, const Progress &progress) {
         const quint32 seed = hashed(quint32(x), quint32(y) + 0x3c6ef3u);
         V3 colors, normals, glows, light3, look3;
         float shares = 0, roughs = 0, metals = 0, opens = 0;
-        int asked = 0, gathered = 0;
-        const auto ask = [&](quint32 triangle, float u, float v, int place) {
+        int asked = 0;
+        // Where the surface was found, for the rays that gather light there:
+        // as many for a texel that an island only just covers as for any.
+        std::array<Baker::Found, 16> spots;
+        int gathered = 0;
+        const auto ask = [&](quint32 triangle, float u, float v) {
             const Surface::Corner *corner = &surface.corners[3 * size_t(triangle)];
             const float w = 1 - u - v;
             const auto across = [&](V3 Surface::Corner::*what) { return corner[0].*what * w + corner[1].*what * u + corner[2].*what * v; };
@@ -589,22 +593,7 @@ Baked bake(const Job &job, const Progress &progress) {
             colors += found.color * found.share, glows += found.glow * found.share;
             roughs += found.roughness * found.share, metals += found.metallic * found.share;
             normals += inTangents(across(&Surface::Corner::tangent), across(&Surface::Corner::binormal), unit(across(&Surface::Corner::normal)), found.normal) * found.share;
-            ++gathered;
-            for (int ray = 0; ray < rays; ++ray) {
-                const quint32 index = quint32(ray * places + place);
-                if (occlusion) {
-                    Sampler sampler{index, hashed(seed, 0x51u)};
-                    opens += baker.open(found, shade, sampler) ? 1 : 0;
-                }
-                if (light) {
-                    Sampler sampler{index, hashed(seed, 0x52u)};
-                    light3 += baker.light(found, false, sampler);
-                }
-                if (look) {
-                    Sampler sampler{index, hashed(seed, 0x53u)};
-                    look3 += baker.light(found, true, sampler);
-                }
-            }
+            spots[size_t(gathered++)] = found;
         };
         for (int place = 0; place < places; ++place) {
             Sampler sampler{quint32(place), seed};
@@ -613,7 +602,7 @@ Baked bake(const Job &job, const Progress &progress) {
             float u, v;
             for (quint32 i = begin; i < end; ++i)
                 if (sharesAt(surface, raster.triangles[i], spot, &u, &v)) {
-                    ask(raster.triangles[i], u, v, place);
+                    ask(raster.triangles[i], u, v);
                     break;
                 }
         }
@@ -631,7 +620,7 @@ Baked bake(const Job &job, const Progress &progress) {
             float u, v;
             sharesAt(surface, which, spot, &u, &v);
             u = std::clamp(u, 0.0f, 1.0f), v = std::clamp(v, 0.0f, 1 - u);
-            ask(which, u, v, 0);
+            ask(which, u, v);
         }
         there[texel] = shares > 0 ? 1 : 2;
         if (!solid.empty())
@@ -642,7 +631,23 @@ Baked bake(const Job &job, const Progress &progress) {
         if (!color.texels.empty())
             color.texels[texel] = colors * each;
         normal.texels[texel] = unit(normals);
-        const float ray = rays > 0 ? 1.0f / float(gathered * rays) : 0;
+        const int rays = gathers ? job.samples : 0;
+        for (int ray = 0; ray < rays; ++ray) {
+            const Baker::Found &found = spots[size_t(ray % gathered)];
+            if (occlusion) {
+                Sampler sampler{quint32(ray), hashed(seed, 0x51u)};
+                opens += baker.open(found, shade, sampler) ? 1 : 0;
+            }
+            if (light) {
+                Sampler sampler{quint32(ray), hashed(seed, 0x52u)};
+                light3 += baker.light(found, false, sampler);
+            }
+            if (look) {
+                Sampler sampler{quint32(ray), hashed(seed, 0x53u)};
+                look3 += baker.light(found, true, sampler);
+            }
+        }
+        const float ray = 1.0f / float(job.samples);
         grey.texels[texel] = {roughs * each, metals * each, opens * ray};
         if (!glow.texels.empty())
             glow.texels[texel] = glows * each;

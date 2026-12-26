@@ -10,9 +10,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "backend.h"
 #include "gltflayers.h"
+#include "materialparts.h"
+#include "modifiers.h"
+#include "sceneimage.h"
+#include "texcoords.h"
 
 namespace {
 constexpr int Float = 5126;
@@ -140,9 +145,25 @@ bool keepsSize(const Document &document, int accessor, const QVector3D &size) {
     return true;
 }
 
+// By how many nodes a mesh is worn, and in how many of them numbers are.
+struct Uses {
+    QHash<int, int> meshes, accessors;
+    explicit Uses(const Document &document) {
+        for (const QJsonValue &node : document.nodes)
+            if (node.toObject().contains("mesh"))
+                ++meshes[node.toObject().value("mesh").toInt()];
+        for (const QJsonValue &mesh : document.meshes)
+            for (const QJsonValue &primitive : mesh.toObject().value("primitives").toArray()) {
+                for (const QJsonValue &accessor : primitive.toObject().value("attributes").toObject())
+                    ++accessors[accessor.toInt()];
+                ++accessors[primitive.toObject().value("indices").toInt()];
+            }
+    }
+};
+
 // Gives the mesh a node has the node's scale, so the node can do without. One
 // that other nodes have as well is copied first.
-void bakeScale(Document *document, int node, QHash<QString, int> *made, const QHash<int, int> &meshUses, const QHash<int, int> &accessorUses) {
+void bakeScale(Document *document, int node, QHash<QString, int> *made, const Uses &uses) {
     QJsonObject entry = document->nodes[node].toObject();
     const QVector3D scale = vectorOf(entry.value("scale"), {1, 1, 1});
     if (scale == QVector3D(1, 1, 1))
@@ -165,7 +186,7 @@ void bakeScale(Document *document, int node, QHash<QString, int> *made, const QH
     for (qsizetype p = 0; p < primitives.size(); ++p) {
         QJsonObject primitive = primitives[p].toObject(), attributes = primitive.value("attributes").toObject();
         const auto own = [&](int accessor) {
-            return meshUses.value(mesh) == 1 && accessorUses.value(accessor) == 1 ? accessor : document->copied(accessor);
+            return uses.meshes.value(mesh) == 1 && uses.accessors.value(accessor) == 1 ? accessor : document->copied(accessor);
         };
         const int positions = own(attributes.value("POSITION").toInt()), normals = own(attributes.value("NORMAL").toInt());
         QVector3D low, high;
@@ -206,7 +227,7 @@ void bakeScale(Document *document, int node, QHash<QString, int> *made, const QH
     }
     shape.insert("primitives", primitives);
     int at = mesh;
-    if (meshUses.value(mesh) == 1) {
+    if (uses.meshes.value(mesh) == 1) {
         document->meshes[mesh] = shape;
     } else {
         document->meshes << shape;
@@ -331,21 +352,12 @@ QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneOb
     for (int node = 0; node < count; ++node)
         if (above[node] >= 0)
             hasChildren[above[node]] = true;
-    QHash<int, int> meshUses, accessorUses;
-    for (const QJsonValue &node : std::as_const(document.nodes))
-        if (node.toObject().contains("mesh"))
-            ++meshUses[node.toObject().value("mesh").toInt()];
-    for (const QJsonValue &mesh : std::as_const(document.meshes))
-        for (const QJsonValue &primitive : mesh.toObject().value("primitives").toArray()) {
-            for (const QJsonValue &accessor : primitive.toObject().value("attributes").toObject())
-                ++accessorUses[accessor.toInt()];
-            ++accessorUses[primitive.toObject().value("indices").toInt()];
-        }
+    const Uses uses(document);
     QHash<QString, int> made;
     QVector<bool> dropped(count, false); // Its size's keys, which would undo that.
     for (int node = 0; node < count; ++node)
         if (hasChildren[node]) {
-            bakeScale(&document, node, &made, meshUses, accessorUses);
+            bakeScale(&document, node, &made, uses);
             dropped[node] = true;
         }
 
@@ -396,6 +408,39 @@ QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneOb
     }
     document.write();
     return rehung;
+}
+
+void evenOutBumps(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex) {
+    std::optional<Document> document;
+    std::optional<Uses> uses;
+    QHash<QString, int> made;
+    for (int row = 0; row < objects.size(); ++row) {
+        const SceneObject &object = objects[row];
+        const int node = nodeIndex.isEmpty() ? row : nodeIndex[row];
+        const QVector3D size(std::abs(object.scale.x()), std::abs(object.scale.y()), std::abs(object.scale.z()));
+        const float least = std::min({size.x(), size.y(), size.z()}), most = std::max({size.x(), size.y(), size.z()});
+        if (node < 0 || !object.hasMesh() || !(least > 0) || most < 1.001f * least || object.hasSkin() || !object.mesh.shapes.isEmpty())
+            continue;
+        bool bumps = false;
+        forEachTexture(object, [&](const SceneTexture &texture) { bumps = bumps || (!texture.normal.isEmpty() && !sceneimage::isBuiltin(texture.normal) && !liesOnce(texture.fit)); });
+        if (!bumps || !ownTextureCoordinates(evaluatedMesh(object)))
+            continue;
+        if (!document)
+            document.emplace(gltf, bin), uses.emplace(*document);
+        const auto grows = [&](const QJsonValue &channel) {
+            const QJsonObject target = channel.toObject().value("target").toObject();
+            return target.value("node").toInt(-1) == node && target.value("path").toString() == "scale";
+        };
+        bool still = true;
+        for (const QJsonValue &animation : std::as_const(document->animations)) {
+            const QJsonArray channels = animation.toObject().value("channels").toArray();
+            still = still && std::none_of(channels.cbegin(), channels.cend(), grows);
+        }
+        if (still)
+            bakeScale(&*document, node, &made, *uses);
+    }
+    if (document)
+        document->write();
 }
 
 void nameMaterials(QJsonObject *gltf) {

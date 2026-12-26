@@ -41,7 +41,11 @@ QString quoted(const QString &name) { return '"' + name + '"'; }
 QString inWords(const QStringList &names) {
     return names.size() < 2 ? names.join("") : names.mid(0, names.size() - 1).join(", ") + " and " + names.last();
 }
-QString percent(double share) { return QString::number(share * 100, 'f', share < 0.0995 && share > 0 ? 1 : 0) + " %"; }
+QString percent(double share) {
+    if (share > 0 && share < 0.0005)
+        return "Less than 0.1 %";
+    return QString::number(share * 100, 'f', share < 0.0995 && share > 0 ? 1 : 0) + " %";
+}
 double rounded(double value) { return QString::number(value, 'g', 4).toDouble(); }
 
 // Set by Ctrl+C or a polite kill, so that nothing is left half written.
@@ -386,7 +390,7 @@ int bakeCommand(const QStringList &arguments) {
         if (worn && shownParts(job.scene[targets[i]]).size() > job.scene[targets[i]].parts.size())
             done << i;
     bool anew = parser.isSet("unwrap");
-    for (int attempt = 0;; ++attempt) {
+    for (;;) {
         ops = {};
         tried.keepNoHistory();
         tried.startFrom(backend);

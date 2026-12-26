@@ -792,6 +792,7 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts, flo
     if (counts)
         *counts = gltf.counts;
     nameMaterials(&gltf.json);
+    evenOutBumps(&gltf.json, &gltf.bin, objects);
     nestNodes(&gltf.json, &gltf.bin, objects);
     return packGlb(gltf.json, gltf.bin);
 }
@@ -814,6 +815,7 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }
     nameMaterials(&gltf.json);
+    evenOutBumps(&gltf.json, &gltf.bin, objects, nodeIndex);
     const QVector<int> rehung = nestNodes(&gltf.json, &gltf.bin, objects, nodeIndex);
     if (leftOut)
         *leftOut += gltfRehung(objects, rehung, nodeIndex);

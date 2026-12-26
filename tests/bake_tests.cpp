@@ -10,10 +10,12 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <cmath>
 
 #include "backend.h"
 #include "bake.h"
+#include "gltfexport.h"
 #include "livesession.h"
 #include "materialparts.h"
 #include "pathtrace.h"
@@ -279,6 +281,29 @@ private slots:
             }
         QVERIFY2(std::abs(lit - 2) < 0.1, qPrintable(QString::number(lit)));
         QVERIFY2(looked > 0.8 * 2 * linear(128) && looked < 1.35 * 2 * linear(128), qPrintable(QString::number(looked)));
+    }
+
+    // Some programs read a normal map before an object's scale and some after,
+    // so one that is wider than high goes out with its size in its mesh.
+    void unevenOnesAreExportedEven() {
+        const QString normal = m_folder.filePath("n.png");
+        QImage flat(4, 4, QImage::Format_RGB888);
+        flat.fill(QColor(128, 128, 255));
+        QVERIFY(flat.save(normal));
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Bumpy', 'scale': [2, 1, 1]}, {'op': 'unwrap', 'object': 'Bumpy'}, {'op': 'duplicate', 'object': 'Bumpy', 'name': 'Plain'},"
+                               "{'op': 'set', 'object': 'Bumpy', 'texture': {'normal': '" + normal + "'}}]"));
+        const QByteArray glb = glbBytes(backend.objects(), nullptr);
+        const QJsonObject json = QJsonDocument::fromJson(glb.mid(20, qFromLittleEndian<quint32>(glb.constData() + 12))).object();
+        const auto node = [&](int i) { return json.value("nodes").toArray()[i].toObject(); };
+        const auto width = [&](int i) {
+            const int at = json.value("meshes").toArray()[node(i).value("mesh").toInt()].toObject().value("primitives").toArray()[0].toObject().value("attributes").toObject().value("POSITION").toInt();
+            return json.value("accessors").toArray()[at].toObject().value("max").toArray()[0].toDouble();
+        };
+        QCOMPARE(node(0).value("scale").toArray(), QJsonArray({1.0, 1.0, 1.0}));
+        QCOMPARE(width(0), 1.0);
+        QCOMPARE(node(1).value("scale").toArray(), QJsonArray({2.0, 1.0, 1.0}));
+        QCOMPARE(width(1), 0.5);
     }
 
     void overlapsAreSeen() {
