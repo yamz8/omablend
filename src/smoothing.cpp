@@ -37,7 +37,13 @@ std::vector<int> cornerStarts(const PolyMesh &mesh) {
 namespace {
 float cornerAngle(const QVector3D &previous, const QVector3D &at, const QVector3D &next) {
     const QVector3D a = unitVector(previous - at), b = unitVector(next - at);
-    return std::acos(qBound(-1.0f, QVector3D::dotProduct(a, b), 1.0f));
+    const float along = QVector3D::dotProduct(a, b);
+    // So near to 1 a float has only a few steps left, and a corner thinner than a
+    // twelfth of a degree would come out as none or as several times itself. How
+    // far apart the two are is as good as their angle there.
+    if (along > 0.999999f)
+        return (a - b).length();
+    return std::acos(qBound(-1.0f, along, 1.0f));
 }
 } // namespace
 
@@ -266,13 +272,20 @@ public:
         return {float(all[0] / most), float(all[1] / most), float(all[2] / most)};
     }
 
-    // Goes through groups of at most this many that face much the same way.
+    // Goes through all in groups that face much the same way, of at most this many
+    // or of what the smallest part of the tree has.
     template <typename Work>
     void eachGroup(int most, const Work &work) const {
         inRuns(qsizetype(m_nodes.size()), 2000, [&](qsizetype begin, qsizetype end, int) {
             for (size_t n = size_t(begin); n < size_t(end); ++n)
-                if (isGroup(m_nodes[n], most) && (m_nodes[n].above < 0 || !isGroup(m_nodes[size_t(m_nodes[n].above)], most)))
-                    work(m_order.data() + m_nodes[n].begin, m_order.data() + m_nodes[n].end);
+                if (isGroup(m_nodes[n], most) && (m_nodes[n].above < 0 || !isGroup(m_nodes[size_t(m_nodes[n].above)], most))) {
+                    const int *first = m_order.data() + m_nodes[n].begin, *last = m_order.data() + m_nodes[n].end;
+                    if (isNarrow(m_nodes[n]))
+                        work(first, last);
+                    else
+                        for (; first != last; ++first)
+                            work(first, first + 1);
+                }
         });
     }
 
@@ -285,15 +298,15 @@ private:
         int right = -1; // The left one comes next; -1 for a leaf.
         int above = -1;
     };
-    // Every part of a group is one too, so the highest are told by what is above.
-    static bool isGroup(const Node &node, int most) {
-        if (node.end - node.begin > most)
-            return false;
+    static bool isNarrow(const Node &node) {
         for (size_t a = 0; a < 3; ++a)
-            if (node.high[a] - node.low[a] > 0.05f && node.right >= 0)
+            if (node.high[a] - node.low[a] > 0.05f)
                 return false;
         return true;
     }
+    // Every part of a group is one too, so the highest are told by what is above.
+    // The smallest parts always are, or what is in them would be left out.
+    static bool isGroup(const Node &node, int most) { return node.right < 0 || (node.end - node.begin <= most && isNarrow(node)); }
     const QVector3D &wayOf(int i) const { return m_ways[size_t(m_corners[i].face)]; }
     float placeOf(int i, int axis) const { return axis < 3 ? wayOf(i)[axis] : std::log2(std::max(m_corners[i].reach, 1e-30f)) / 4; }
 

@@ -254,6 +254,26 @@ private slots:
             }
             QVERIFY2(most < 1e-3, qPrintable(QString("%1 faces: off by %2").arg(faces).arg(most)));
         }
+        // Past 16384 those that face nearly the same way have one answer between
+        // them, which is still near to it for every one. On a cone that is not what
+        // each has by itself, as all it shares with lean to the same side.
+        for (const int faces : {17000, 40000, 70000}) {
+            const PolyMesh burst = fanOf(faces, 1.5f);
+            const Normals normals = cornerNormals(burst, Shading::Auto);
+            std::vector<QVector3D> ways;
+            for (int f = 0; f < faces; ++f)
+                ways.push_back(faceNormal(burst, f));
+            const float limit = std::cos(smoothAngle * 3.14159265358979323846f / 180);
+            double most = 0;
+            for (int f = 0; f < faces; f += faces / 500) {
+                QVector3D sum;
+                for (int g = 0; g < faces; ++g)
+                    if (f == g || QVector3D::dotProduct(ways[size_t(f)], ways[size_t(g)]) >= limit)
+                        sum += ways[size_t(g)];
+                most = std::max(most, apart(normals[f][0], sum.normalized()));
+            }
+            QVERIFY2(most < 0.01, qPrintable(QString("%1 faces: off by %2").arg(faces).arg(most)));
+        }
         // Marks part them as they do few, and a shallow one is all one to auto.
         const PolyMesh wide = fanOf(4000, 0.2f);
         QVERIFY(apart(cornerNormals(wide, Shading::Auto), cornerNormals(wide, Shading::Smooth)) < 1e-4);
