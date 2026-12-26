@@ -626,6 +626,53 @@ private slots:
         QVERIFY(backend.channelKeys().isEmpty());
     }
 
+    // Four numbers from the window, set at once or pulled about first.
+    void aCurveIsPulledAsADrag() {
+        Backend backend;
+        const int id = movingCube(backend);
+        const int other = backend.add("cube");
+        backend.setKeyAt(other, "position", 1, {0, 0, 0});
+        backend.setKeyAt(other, "position", 21, {4, 0, 0});
+        const int still = backend.add("cube");
+        backend.selectObjects({id, other, still}, id);
+        backend.setKeyEase({1}, "linear");
+        backend.setCurrentFrame(5);
+        const auto x = [&](int which) { return backend.get(which).value("position").value<QVector3D>().x(); };
+        for (const char *wrong : {"", "sideways", "[1, 2]", "[2, 0, 0, 1]", "[0, 0, 0, ", "{}"}) {
+            QVERIFY(!backend.setKeyEase({1}, wrong));
+            backend.previewKeyEase({1}, wrong);
+            QVERIFY(!backend.easeCurve(wrong).value("points").toList().isEmpty());
+        }
+        const QByteArray before = sceneToJson(backend.storedObjects(), backend.renderSettings(), backend.timing());
+        const float was = x(id), otherWas = x(other);
+        backend.previewKeyEase({1}, "[0, 1, 0, 1]");
+        QVERIFY(x(id) > was + 1);
+        QVERIFY(x(other) > otherWas + 1);
+        backend.previewKeyEase({1}, "[1, 0, 1, 0]");
+        QVERIFY(x(id) < was);
+        backend.cancelKeyEase();
+        QCOMPARE(x(id), was);
+        QCOMPARE(sceneToJson(backend.storedObjects(), backend.renderSettings(), backend.timing()), before);
+        // Pulled away and back again is no step.
+        const QString old = backend.keyEase({1});
+        backend.previewKeyEase({1}, "[1, 0, 1, 0]");
+        backend.previewKeyEase({1}, old);
+        backend.commitKeyEase();
+        QCOMPARE(sceneToJson(backend.storedObjects(), backend.renderSettings(), backend.timing()), before);
+        backend.previewKeyEase({1}, "[0, 1, 0, 1]");
+        backend.previewKeyEase({1}, "[0.3, 0, 0.1, 1]");
+        backend.commitKeyEase();
+        QCOMPARE(backend.keyEase({1}), QString("[0.3, 0, 0.1, 1]"));
+        backend.undo();
+        QCOMPARE(sceneToJson(backend.storedObjects(), backend.renderSettings(), backend.timing()), before);
+        QVERIFY(backend.setKeyEase({1, 21}, "[0.7, 0, 0.1, 1]"));
+        QCOMPARE(backend.keyEase({1, 21}), QString("[0.7, 0, 0.1, 1]"));
+        const QVariantMap curve = backend.easeCurve("[0.7, 0, 0.1, 1]");
+        QCOMPARE(curve.value("handles").toList(), (QVariantList{0.7, 0.0, 0.1, 1.0}));
+        QCOMPARE(curve.value("points").toList().first().toPointF(), QPointF(0, 0));
+        QCOMPARE(curve.value("points").toList().last().toPointF(), QPointF(1, 1));
+    }
+
     // An agent's curve, and an ease with no button, through all that is done to
     // keys in the window.
     void aCurveIsKeptInTheWindow() {

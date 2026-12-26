@@ -50,6 +50,25 @@ using SceneSink = std::function<bool(QByteArrayView)>;
 // lights.h) has no mesh, nor has a bone (see bones.h); its kind says which it
 // is for good.
 struct SceneState;
+// What a motion was before `ground` put it on the ground, and what that made of it,
+// so that it can be done again when the ground has changed, or be undone.
+inline constexpr Channel groundedChannels[] = {Channel::Position, Channel::Rotation};
+struct GroundMemory {
+    QVector<Track> flat, made;
+    // Whether it is what the legs carry rather than what stands, and what was put
+    // on the ground with it, by lasting ids: of a foot the bodies that went with it,
+    // of a body the feet. Two that no body is over have nothing to do with each other.
+    bool body = false;
+    QVector<QString> with;
+    bool isSet() const { return !made.isEmpty(); }
+    // As all the keys for its place were.
+    void move(const QVector3D &by);
+    // Of a copy: it goes with the copies of what its original went with, and with
+    // none of the others.
+    void goWith(const QVector<QString> &originals, const QHash<QString, QString> &copies);
+    bool operator==(const GroundMemory &other) const { return flat == other.flat && made == other.made && body == other.body && with == other.with; }
+};
+
 struct SceneObject {
     int id = 0;
     // Its lasting id, kept in the file, where `id` is only the running app's
@@ -140,6 +159,7 @@ struct SceneObject {
     // world-space values like the rest pose; see shownscene.h for how a
     // frame is shown.
     QVector<Track> tracks;
+    GroundMemory ground;
     // Fields of its entry in the file that Omablend doesn't know (a newer
     // version's, another tool's notes, a typo), kept so that saving never
     // drops them; see unknownFields() in scenefile.h.
@@ -170,7 +190,7 @@ struct SceneObject {
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && rig == other.rig && extra == other.extra;
+            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && ground == other.ground && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);
@@ -1176,7 +1196,17 @@ public:
     Q_INVOKABLE bool moveKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool copyKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool deleteKeys(const QList<int> &frames);
+    // An ease is said as keyEase() says it: a name, or "[0.3, 0, 0.1, 1]".
     Q_INVOKABLE bool setKeyEase(const QList<int> &frames, const QString &ease);
+    // A curve being pulled about, as previewTransform() for a transform: shown
+    // live, any number of times, then made one step or put back.
+    Q_INVOKABLE void previewKeyEase(const QList<int> &frames, const QString &ease);
+    Q_INVOKABLE void commitKeyEase();
+    Q_INVOKABLE void cancelKeyEase();
+    // What an ease looks like: "points" from (0, 0) to (1, 1), the share of the
+    // way over the share of the time, and "handles", the four numbers it is
+    // shaped from (see curveNear()). Smooth's for "" and for what is no ease.
+    Q_INVOKABLE QVariantMap easeCurve(const QString &ease) const;
     // The ease the selected objects' keys at these frames share, or "" when
     // they differ or there are none: the timeline's `ease`. One of a key's own
     // is given by its four numbers, "[0.3, 0, 0.1, 1]".
