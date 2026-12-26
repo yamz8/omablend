@@ -207,6 +207,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.hairs = merger.pick(b.hairs, m.hairs, t.hairs, "hair");
     o.particles = merger.pick(b.particles, m.particles, t.particles, "particles");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
+    o.ground = merger.pick(b.ground, m.ground, t.ground, "ground");
     // One side may have taken away a number the other gave keys.
     dropLostNumberKeys(&o);
     o.extra = merger.pick(b.extra, m.extra, t.extra, "notes");

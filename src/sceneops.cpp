@@ -87,7 +87,7 @@ QString heightRefused(const SceneObject &object, const QJsonObject &op) {
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "onSurface", "lean", "modifiers"};
     static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
@@ -328,6 +328,14 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         restOnIds = {restOnId};
     }
     const bool onFloor = op.value("onFloor").toBool();
+    QVector<int> surfaceIds;
+    if (op.contains("onSurface")) {
+        if (!resolveMany("onSurface", &surfaceIds))
+            return false;
+    } else if (op.contains("lean")) {
+        *error = "lean goes with onSurface, which says what it is to stand on";
+        return false;
+    }
     const bool alone = op.value("alone").toBool();
     if (alone && hasFrame) {
         *error = "alone leaves the children of a pose as they are, and a key's children go where it takes them: leave out frame or alone";
@@ -451,7 +459,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     // so a parent and its child in one list each end where asked.
     const bool moves = op.contains("position") || op.contains("move") || op.contains("rotation") || op.contains("rotate")
                     || op.contains("scale") || op.contains("scaleBy") || op.contains("lookAt") || op.contains("restOn")
-                    || onFloor;
+                    || op.contains("onSurface") || onFloor;
     struct Place {
         int id;
         QVector3D position, rotation, scale;
@@ -534,6 +542,13 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             for (const Place &place : std::as_const(places))
                 if (!stand(run, place.id, onFloor ? QVector<int>() : restOnIds, hasFrame, direct, error))
                     return false;
+        if (op.contains("onSurface")) {
+            QVector<int> standing;
+            for (const Place &place : std::as_const(places))
+                standing << place.id;
+            if (!standOnSurface(run, standing, surfaceIds, op.value("lean").toDouble(), hasFrame, direct, error))
+                return false;
+        }
         for (const auto &[child, parent] : std::as_const(letGo))
             backend.setParent({child}, parent);
     }
@@ -703,7 +718,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             fields.remove(field);
     if (isBoneKind(kind))
         placeBone(&fields);
-    for (const char *field : {"restOn", "onFloor"})
+    for (const char *field : {"restOn", "onFloor", "onSurface", "lean"})
         if (fields.contains(field))
             resting.insert(field, fields.take(field));
     if (!fields.isEmpty() && !applySet(run, {id}, fields, error))
@@ -1118,6 +1133,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyKey(run, ids, op, outcome, error);
     if (name == "unkey")
         return applyUnkey(run, ids, op, outcome, error);
+    if (name == "ground")
+        return applyGround(run, ids, op, outcome, error);
     if (name == "simulate")
         return applySimulate(run, ids, op, outcome, error);
     if (name == "drape")

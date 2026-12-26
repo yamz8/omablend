@@ -102,3 +102,45 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   does so only in programs that know how: glTF has no word for it, and Blender
   must be told (`omablend guide export`). OBJ and STL have it as it is at
   rest. Motion blur doesn't blur a bend, only whole objects.
+
+## Over hills, stairs and rubble
+
+Make the walk on level ground, and have `ground` put it on what is there. After
+the walker above, a hill it goes up:
+
+```json
+[{"op": "add", "kind": "sphere", "name": "Hill", "position": [0, -1, 4], "scale": [10, 2.8, 10], "color": "#7d9b6a"},
+ {"op": "ground", "objects": ["Step.L", "Step.R"], "on": ["Hill", "Floor"], "tilt": true}]
+```
+
+- `objects` are what the feet `reach` for, not the feet. A ball, a wheel or a
+  car goes over it as well: name the thing with the keys on its position, and
+  what hangs from it counts as its underside.
+- What stands is raised by the ground under it and stays where it was put, to a
+  hair; what rolls or slides follows the ground at every frame; in the air it
+  goes from the one height to the next in an arch that clears what is between.
+  A foot right before a stair waits a few frames while it is lifted.
+- `on` is one mesh, several or a collection, as drawn at each frame, moving or
+  not. The highest of them at a place counts, so leave out roofs, bridges it
+  goes under and the crowns of trees.
+- `tilt` leans what stands with the slope, by `most` (35 degrees) at most. What
+  turns over as it goes, as a ball, isn't leaned.
+- The hips, or whatever over the legs has keys, go up and down with the feet
+  evenly, and lower where a leg would be too short. `body` names them otherwise,
+  and `[]` leaves them out. `level` is the height the walk was made for.
+- It sets ordinary keys, more of them where the ground needs it. **Doing it again
+  doesn't add up**: the scene remembers the walk as it was on level ground, and
+  begins there each time, so do it again whenever the ground or the walk was
+  changed. Keys you changed or added since are kept, as so much more or less than
+  what it had made; edited in time (`retime`, a key taken away) they can't be told
+  apart, and it asks for `"from": "before"` or `"now"`. `"undo": true` gives back
+  the walk on level ground.
+- The result says what stood partly over an edge, what was set a little aside
+  because its toes were just on the next stair, where there was no ground (it goes
+  on at the height it had) and whose legs can't reach. Then run
+  `describe --motion`.
+- It changes heights and leaning, not where the steps go: make them as long as
+  the stairs are deep, or feet land on edges. Down stairs a calf can brush the
+  step behind. It knows nothing of what a body or a swinging leg might hit, a
+  ball turns as it did on the level though the way over bumps is a little longer,
+  and what follows a path has no keys to raise: raise the path.

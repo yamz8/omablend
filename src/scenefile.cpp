@@ -350,6 +350,8 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         // Only an animated object says so.
         if (!object.tracks.isEmpty())
             entry.insert("tracks", tracksToJson(object.tracks));
+        if (object.ground.isSet())
+            entry.insert("ground", QJsonObject{{"flat", tracksToJson(object.ground.flat)}, {"made", tracksToJson(object.ground.made)}});
         rigToJson(object.rig, &entry);
         addUnknown(&entry, object.extra, objectParts);
         list << entry;
@@ -641,6 +643,12 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         // After the numbers, which can have keys.
         if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
             return false;
+        if (const QJsonObject ground = entry.value("ground").toObject(); entry.contains("ground")) {
+            if (!entry.value("ground").isObject() || !ground.contains("flat") || !ground.contains("made"))
+                return bad("ground");
+            if (!tracksFromJson(ground.value("flat"), object, number, &object.ground.flat, error) || !tracksFromJson(ground.value("made"), object, number, &object.ground.made, error))
+                return false;
+        }
         dropLostShapes(&object);
         object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;

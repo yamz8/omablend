@@ -68,6 +68,8 @@ QVector<Field> lookFields() {
         {"lookAt", Type::Target, 0, 0, "turn to face a point or an object's centre (-Z forward, no roll)"},
         {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom, its children's too, touches the top of this object"},
         {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom, its children's too, touches y = 0"},
+        {"onSurface", Type::Ref, 0, 0, "mesh: move along Y so it stands on the ground under it, as a tree on a hillside: on the surface of this object at that place, where restOn goes by its highest point. On a slope it is set in so far that no gap shows under its bottom"},
+        {"lean", Type::Number, 0, 90, "with onSurface: turn it square to the slope, by so many degrees at most; default 0, upright"},
     };
     // The layers sit with the rest of the material, after what glass has.
     qsizetype at = 1 + std::distance(fields.cbegin(), std::find_if(fields.cbegin(), fields.cend(), [](const Field &f) { return f.name == "ior"; }));
@@ -623,6 +625,16 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the first frame"}},
                       "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
+        ops << OpSpec{"ground", "Put a motion made for level ground on a hill, stairs or rubble: feet, by what they reach for, a ball, a wheel, a car. What it makes are ordinary keys, and doing it again begins from the motion as it was before.",
+                      {objectField(), objectsField(),
+                       {"on", Type::Refs, 0, 0, "the ground: one mesh or several, or a collection, as they are drawn. The highest of them at a place counts, so leave out roofs and the crowns of trees"},
+                       {"body", Type::Refs, 0, 0, "what goes up and down with the feet, and low enough for the legs to reach; default the uppermost bone over the legs with keys on its position, [] for none"},
+                       {"tilt", Type::Bool, 0, 0, "true: lean what stands with the slope under it; default false"},
+                       {"most", Type::Number, 0, 80, "the most it leans, in degrees; default 35"},
+                       {"level", Type::Number, -lastFrame, lastFrame, "the height of the level ground the motion was made for; default 0"},
+                       {"from", Type::Text, 0, 0, "where keys it made were moved in time or taken away since: \"before\" begins from the motion as it was before the last time, \"now\" takes the keys as they are for a motion on level ground"},
+                       {"undo", Type::True, 0, 0, "give back the motion as it was on level ground"}},
+                      "{\"op\": \"ground\", \"objects\": [\"Step.L\", \"Step.R\"], \"on\": [\"Hill\"], \"tilt\": true}"};
         ops << OpSpec{"simulate", "Let solid objects fall, collide, stack and roll until they lie still; what they do becomes ordinary keys.",
                       {objectField(), objectsField(),
                        {"still", Type::Refs, 0, 0, "what they hit, in its true shape: it stands still, or goes where its own keys take it and pushes them; "
@@ -824,7 +836,7 @@ const QStringList &paintLooks() {
 const QHash<QString, Channel> &channelFields() {
     static const QHash<QString, Channel> map{
         {"position", Channel::Position}, {"move", Channel::Position},       {"restOn", Channel::Position},
-        {"onFloor", Channel::Position},  {"rotation", Channel::Rotation},   {"rotate", Channel::Rotation},
+        {"onFloor", Channel::Position},  {"onSurface", Channel::Position}, {"lean", Channel::Rotation}, {"rotation", Channel::Rotation},   {"rotate", Channel::Rotation},
         {"lookAt", Channel::Rotation},   {"scale", Channel::Scale},         {"scaleBy", Channel::Scale},
         {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
         {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView}, {"height", Channel::Height},
@@ -838,7 +850,7 @@ const QHash<QString, Channel> &channelFields() {
 const QVector<QPair<QString, QString>> &clashes() {
     static const QVector<QPair<QString, QString>> pairs{
         {"object", "objects"}, {"position", "move"}, {"rotation", "rotate"}, {"rotation", "lookAt"},
-        {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"frame", "rest"},
+        {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"restOn", "onSurface"}, {"onFloor", "onSurface"}, {"lookAt", "lean"}, {"frame", "rest"},
         {"frame", "keys"},     {"value", "keys"},    {"frame", "frames"},    {"remove", "apply"},
         {"strength", "brightness"}, {"radius", "profile"},   {"position", "head"}, {"rotation", "tail"}, {"length", "tail"},
     };
@@ -850,7 +862,7 @@ bool isCollectionRef(const QJsonValue &value) {
     return object.size() == 1 && object.value("collection").isString() && !object.value("collection").toString().trimmed().isEmpty();
 }
 
-bool takesCollection(const QString &field) { return field == "object" || field == "restOn"; }
+bool takesCollection(const QString &field) { return field == "object" || field == "restOn" || field == "onSurface"; }
 
 // The op with the long names of fields put as the file spells them.
 bool normalise(QJsonObject *op, QString *why) {
@@ -973,7 +985,7 @@ static QString operationFor(const QString &name) {
         {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
-        {"metaball", "blend"}, {"metaballs", "blend"}, {"smoothunion", "blend"}, {"fillet", "blend"}, {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
+        {"metaball", "blend"}, {"metaballs", "blend"}, {"smoothunion", "blend"}, {"fillet", "blend"}, {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"terrain", "ground"}, {"footplant", "ground"}, {"plant", "ground"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
         {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"sparks", "particles"}, {"rain", "particles"}, {"snow", "particles"}, {"dust", "particles"}, {"smoke", "particles"},
         {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
     return meant.value(name.toLower());

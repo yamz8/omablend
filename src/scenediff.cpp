@@ -353,6 +353,8 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.note("changed the aim of");
     if (a.rig.along != b.rig.along)
         c.field("moved", "along", a.rig.along, b.rig.along);
+    if (!(a.ground == b.ground) && a.tracks == b.tracks)
+        c.note("changed what is remembered of the ground of");
     if (a.extra != b.extra)
         c.note("changed the notes of");
     return c;

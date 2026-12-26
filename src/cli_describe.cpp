@@ -1,9 +1,14 @@
 #include "agentcommands.h"
 
 #include <QCommandLineParser>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointF>
+#include <QRegularExpression>
+#include <QtMath>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -16,10 +21,13 @@
 #include "describeframes.h"
 #include "describeremarks.h"
 #include "framelist.h"
+#include "ground.h"
 #include "livesession.h"
 #include "motionmeasure.h"
 #include "motionreport.h"
 #include "scenediff.h"
+#include "sceneindex.h"
+#include "shownscene.h"
 
 // omablend describe: the scene in numbers, worked out by describeScene()
 // with no window and no GPU. See agentcommands.h for the shape it prints.
@@ -56,6 +64,77 @@ private:
     // Last, as it uses the others from when it begins.
     std::thread m_waits;
 };
+// The places --at names: X,Z each, or a file of them, or - for standard input, as
+// JSON [[x, z], ...] or a place a line.
+bool placesFrom(const QStringList &given, QVector<QPointF> *places, QString *why) {
+    const auto place = [&](const QString &text) {
+        const QStringList parts = text.split(QRegularExpression("[,\\s]+"), Qt::SkipEmptyParts);
+        bool x = false, z = false;
+        const QPointF at(parts.value(0).toDouble(&x), parts.value(1).toDouble(&z));
+        if (parts.size() != 2 || !x || !z || !std::isfinite(at.x()) || !std::isfinite(at.y()))
+            return false;
+        *places << at;
+        return true;
+    };
+    for (const QString &one : given) {
+        if (place(one))
+            continue;
+        QFile file(one);
+        if (one == "-" ? !file.open(stdin, QFile::ReadOnly) : !file.open(QFile::ReadOnly)) {
+            *why = QString("--at takes a place as X,Z, or a file of them: \"%1\" is neither.").arg(one);
+            return false;
+        }
+        const QByteArray text = file.readAll();
+        if (text.trimmed().startsWith('[')) {
+            const QJsonDocument json = QJsonDocument::fromJson(text);
+            for (const QJsonValue &item : json.array()) {
+                const QJsonArray pair = item.toArray();
+                if (pair.size() != 2 || !pair[0].isDouble() || !pair[1].isDouble()) {
+                    *why = QString("--at: place %1 of the list isn't [x, z].").arg(places->size() + 1);
+                    return false;
+                }
+                *places << QPointF(pair[0].toDouble(), pair[1].toDouble());
+            }
+            if (!json.isArray()) {
+                *why = "--at: that list isn't good JSON.";
+                return false;
+            }
+            continue;
+        }
+        int line = 0;
+        for (const QByteArray &said : text.split('\n'))
+            if (++line; !said.trimmed().isEmpty() && !place(QString::fromUtf8(said))) {
+                *why = QString("--at: line %1 isn't a place, X,Z.").arg(line);
+                return false;
+            }
+    }
+    if (places->isEmpty())
+        *why = "--at: there are no places to ask about.";
+    return !places->isEmpty();
+}
+
+// How high the ground is at each place, as it is drawn at the frame.
+QJsonObject heightsAt(const QVector<SceneObject> &stored, const QVector<QPointF> &places, const QVector<int> &only, int frame) {
+    const QVector<SceneObject> shown = shownScene(stored, frame);
+    QVector<int> rows;
+    for (int row = 0; row < shown.size(); ++row)
+        if (shown[row].hasMesh() && (only.isEmpty() ? shown[row].visible : only.contains(row)))
+            rows << row;
+    const Ground ground(shown, rows);
+    const auto rounded = [](double value) { return std::round(value * 1e5) / 1e5 + 0.0; };
+    QJsonArray heights;
+    for (const QPointF &place : places) {
+        const Ground::Spot spot = ground.at(place.x(), place.y());
+        QJsonObject one{{"at", QJsonArray{place.x(), place.y()}}, {"height", spot.found() ? QJsonValue(rounded(spot.height)) : QJsonValue()}};
+        if (spot.found()) {
+            one.insert("normal", QJsonArray{rounded(double(spot.normal.x())), rounded(double(spot.normal.y())), rounded(double(spot.normal.z()))});
+            one.insert("slope", std::round(qRadiansToDegrees(std::acos(std::clamp(double(spot.normal.y()), 0.0, 1.0))) * 100) / 100);
+            one.insert("object", QJsonObject{{"index", spot.row}, {"id", shown[spot.row].key}, {"name", shown[spot.row].name}});
+        }
+        heights << one;
+    }
+    return {{"heights", heights}};
+}
 } // namespace
 
 int describeCommand(const QStringList &arguments) {
@@ -76,6 +155,7 @@ int describeCommand(const QStringList &arguments) {
     parser.addOption({"motion", "Say what an animator would see wrong over the scene's range, or over --frames 1-48: feet that slide, jumps, "
                                 "things that go into each other, what hangs in the air, joints that lose their form"});
     parser.addOption({"loop", "With --motion: the end is to meet the beginning, so say where it doesn't"});
+    parser.addOption({"at", "Say only how high the ground is here, how it slopes and whose it is: the highest surface seen at X,Z, or that of the --object, --tree or --collection named. Repeatable, or a file of places, or - for standard input: [[x, z], ...] or one a line", "X,Z"});
     parser.addOption({"object", "List only this object, by place or name (repeatable)", "ref"});
     parser.addOption({"collection", "List only what is in this collection, by name (repeatable)", "name"});
     parser.addOption({"tree", "List only this object and its children, by place or name (repeatable)", "ref"});
@@ -147,6 +227,30 @@ int describeCommand(const QStringList &arguments) {
         for (int id : inside)
             if (const int row = backend.rowOf(id); !only.contains(row))
                 only << row;
+    }
+    if (parser.isSet("at")) {
+        for (const char *option : {"frames", "motion", "loop", "list", "brief", "all"})
+            if (parser.isSet(option))
+                return refuse(QString("--at asks only how high the ground is; leave out --%1.").arg(option), file);
+        QVector<QPointF> places;
+        QString why;
+        if (!placesFrom(parser.values("at"), &places, &why))
+            return refuse(why, file);
+        QJsonObject said = heightsAt(backend.storedObjects(), places, only, frame);
+        if (json) {
+            said.insert("ok", true);
+            said.insert("file", file);
+            said.insert("frame", frame);
+            print(stdout, QString::fromUtf8(QJsonDocument(said).toJson(QJsonDocument::Compact)));
+            return 0;
+        }
+        for (const QJsonValue &one : said.value("heights").toArray()) {
+            const QJsonArray at = one["at"].toArray();
+            const QString place = QString("%1, %2").arg(at[0].toDouble()).arg(at[1].toDouble());
+            print(stdout, one["object"].isObject() ? QString("%1: %2, on %3, %4 degrees steep").arg(place).arg(one["height"].toDouble()).arg(one["object"]["name"].toString()).arg(one["slope"].toDouble())
+                                                   : place + ": nothing there");
+        }
+        return 0;
     }
     if (parser.isSet("loop") && !parser.isSet("motion"))
         return refuse("--loop goes with --motion.", file);
