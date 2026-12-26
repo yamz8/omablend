@@ -2,6 +2,7 @@
 
 #include "blendops.h"
 
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonObject>
 
@@ -13,6 +14,7 @@
 #include "environment.h"
 #include "sceneindex.h"
 #include "sceneops.h"
+#include "texture.h"
 
 // The operations on modifiers.
 
@@ -81,6 +83,19 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
     }
     if (!list.isEmpty())
         outcome->extra.insert("trouble", list);
+}
+
+void reportMissingImages(const Run &run, const QVector<int> &ids, Outcome *outcome) {
+    QVector<SceneObject> objects;
+    for (int id : ids)
+        objects << run.object(id);
+    const QStringList missing = missingImages(objects, QFileInfo(run.backend.filePath()).absolutePath());
+    if (missing.isEmpty())
+        return;
+    QJsonArray list = outcome->extra.value("trouble").toArray();
+    for (const QString &one : missing)
+        list << one;
+    outcome->extra.insert("trouble", list);
 }
 
 void reportLostAims(const Run &run, Outcome *outcome) {

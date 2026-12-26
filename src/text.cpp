@@ -236,8 +236,11 @@ PolyMesh textMesh(const Text &text, QString *why) {
             wordOf << float(letter.word);
             lineOf << float(letter.line);
         }
-        if (mesh.vertices.size() > maxMadePoints)
-            return fail(QString("the text would have more than %1 points: give fewer letters, or fewer steps (it has %2)").arg(maxMadePoints).arg(text.steps));
+        if (mesh.vertices.size() > maxMadePoints) {
+            PolyMesh none = fail(QString("the text would have more than %1 points: give fewer letters, or fewer steps (it has %2)").arg(maxMadePoints).arg(text.steps));
+            none.text = std::make_shared<const Text>(text);
+            return none;
+        }
     }
     if (mesh.isEmpty())
         return fail("the text has no letters that can be seen");

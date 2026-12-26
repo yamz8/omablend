@@ -160,8 +160,9 @@ QString curveFolds(const Curve &curve) {
 }
 
 PolyMesh curveMesh(const Curve &curve) {
-    PolyMesh mesh = swept(curve, nullptr).mesh;
-    if (!mesh.isEmpty())
+    const ShapeResult made = swept(curve, nullptr);
+    PolyMesh mesh = made.mesh;
+    if (!mesh.isEmpty() || made.tooLarge)
         mesh.curve = std::make_shared<const Curve>(curve);
     return mesh;
 }
@@ -326,7 +327,7 @@ QJsonObject curveToJson(const Curve &curve) {
     return json;
 }
 
-bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why) {
+bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why, bool *tooLarge) {
     const auto fail = [&](const QString &what) {
         *why = what;
         return false;
@@ -410,8 +411,11 @@ bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why) {
     }
     if (json.contains("radius") && !readNumber(json.value("radius"), Curve::minRadius, Curve::maxRadius, &read.radius))
         return fail(QString("radius must be from %1 to %2").arg(double(Curve::minRadius)).arg(double(Curve::maxRadius)));
-    if (const QString problem = curveProblem(read); !problem.isEmpty())
-        return fail(problem);
+    const ShapeResult made = swept(read, nullptr);
+    if (tooLarge)
+        *tooLarge = made.tooLarge;
+    if (!made.ok() && !(tooLarge && made.tooLarge))
+        return fail(made.error);
     *curve = read;
     return true;
 }

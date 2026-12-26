@@ -501,7 +501,9 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
 }
 
 void Backend::startFrom(const Backend &other) {
-    startScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules, other.m_extra, other.m_filePath);
+    // With a drag that is held apart as it is seen, or what is then taken from
+    // the copy would put it back.
+    startScene(other.m_pendingDrag ? other.m_pending : other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules, other.m_extra, other.m_filePath);
     m_nextId = other.m_nextId;
     m_imageFolder = other.m_imageFolder;
     m_held = other.m_held;

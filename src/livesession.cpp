@@ -47,7 +47,7 @@ QJsonArray sorted(QList<int> values) {
 
 // Sends a request to a socket and waits for its one line of answer.
 LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait, const std::function<void()> &slow = {},
-               int slowAfter = 0) {
+               int slowAfter = 0, const std::function<bool()> &givenUp = {}) {
     QLocalSocket socket;
     socket.connectToServer(socketFile);
     // A socket left by a window that died refuses at once.
@@ -60,9 +60,9 @@ LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait, 
     bool told = !slow;
     while (!reply.endsWith('\n')) {
         const int left = wait - int(timer.elapsed());
-        if (left <= 0)
+        if (left <= 0 || (givenUp && givenUp()))
             break;
-        const int untilSlow = told ? left : std::max(0, slowAfter - int(timer.elapsed()));
+        const int untilSlow = std::min(told ? left : std::max(0, slowAfter - int(timer.elapsed())), givenUp ? 250 : left);
         if (socket.bytesAvailable() || socket.waitForReadyRead(std::min(left, untilSlow))) {
             reply += socket.readAll();
         } else if (socket.state() != QLocalSocket::ConnectedState) {
@@ -335,11 +335,11 @@ QJsonObject LiveSession::state() const {
 }
 
 LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds, const std::function<void()> &slow,
-                     int slowMilliseconds) {
+                     int slowMilliseconds, const std::function<bool()> &givenUp) {
     const QString socket = sceneRuntimeFile(scenePath, "sock");
     if (socket.isEmpty() || !QFileInfo::exists(socket))
         return {};
-    return ask(socket, request, waitMilliseconds, slow, slowMilliseconds);
+    return ask(socket, request, waitMilliseconds, slow, slowMilliseconds, givenUp);
 }
 
 QString windowBusyWith(const QString &scenePath) {

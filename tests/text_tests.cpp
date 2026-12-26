@@ -1,10 +1,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QtTest>
+#include <cmath>
 
 #include "attributes.h"
 #include "backend.h"
+#include "curve.h"
 #include "describe.h"
 #include "meshes.h"
 #include "meshshape.h"
@@ -239,6 +243,64 @@ private slots:
         QVERIFY(!textMesh(text).isEmpty());
         qInfo("%lld ms", timer.elapsed());
         QVERIFY(timer.elapsed() < 5000);
+    }
+
+    // A file may hold a text or a curve that is too large to be made. The rest
+    // of the scene opens, it says why it is empty, and it is saved as it was.
+    void oneTooLargeStillOpens_data() {
+        QTest::addColumn<QJsonObject>("mesh");
+        QTest::newRow("text") << QJsonObject{{"text", QJsonObject{{"string", QString("Sag&@ ").repeated(1600)}, {"steps", 32}}}};
+        QJsonArray points, profile;
+        for (int i = 0; i < 200; ++i)
+            points << QJsonArray{i, i % 2, 0};
+        for (int i = 0; i < 2000; ++i)
+            profile << QJsonArray{std::cos(i * M_PI / 1000) / 100, std::sin(i * M_PI / 1000) / 100};
+        QTest::newRow("curve") << QJsonObject{{"curve", QJsonObject{{"points", points}, {"steps", 64}, {"profile", profile}}}};
+    }
+    void oneTooLargeStillOpens() {
+        QFETCH(QJsonObject, mesh);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("large.omablend");
+        Backend made;
+        made.add("cube");
+        QVERIFY(made.saveAs(path));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject scene = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonArray objects = scene.value("objects").toArray();
+        objects << QJsonObject{{"name", "Large"}, {"kind", importedKind}, {"position", QJsonArray{0, 0, 0}}, {"rotation", QJsonArray{0, 0, 0}},
+                               {"scale", QJsonArray{1, 1, 1}}, {"color", "#ffffff"}, {"mesh", mesh}};
+        scene.insert("objects", objects);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(scene).toJson()) > 0);
+        file.close();
+
+        Backend opened;
+        QVERIFY2(opened.open(path), qPrintable(opened.error()));
+        QCOMPARE(opened.count(), 2);
+        QVERIFY(opened.objects()[1].mesh.isEmpty());
+        QCOMPARE(bool(opened.objects()[1].mesh.text), mesh.contains("text"));
+        QCOMPARE(bool(opened.objects()[1].mesh.curve), mesh.contains("curve"));
+        QVERIFY(opened.save());
+        Backend again;
+        QVERIFY2(again.open(path), qPrintable(again.error()));
+        QVERIFY(again.objects()[1].mesh == opened.objects()[1].mesh);
+        QProcess process;
+        process.start(qEnvironmentVariable("OMABLEND"), {"describe", path});
+        QVERIFY(process.waitForFinished(60000));
+        const QByteArray said = process.readAllStandardOutput();
+        QCOMPARE(process.exitCode(), 0);
+        QVERIFY2(said.contains("has no faces to draw: ") && said.contains("3000000"), said.constData());
+        // Making one is refused as before, and the one there can be removed.
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QJsonObject op = mesh.begin().value().toObject();
+        op.insert("op", mesh.begin().key());
+        QVERIFY(!applyOps(again, {op}, &results, &error, &failedAt));
+        QVERIFY2(error.contains("3000000"), qPrintable(error));
+        QVERIFY2(applyOps(again, {QJsonObject{{"op", "remove"}, {"object", "Large"}}}, &results, &error, &failedAt), qPrintable(error));
+        QCOMPARE(again.count(), 1);
     }
 };
 
