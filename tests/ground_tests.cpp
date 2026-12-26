@@ -460,6 +460,40 @@ private slots:
         return "[" + list.join(", ") + ", {'op': 'scene', 'first': 1, 'last': 20}]";
     }
 
+    // The eases of the level walk are what comes back, their numbers and all, though the
+    // ground needed keys of its own between them.
+    void aWalkWithCurvesOfItsOwn() {
+        QString walk = hops({"A", "B", "X"});
+        walk.replace("0.4, 1]}", "0.4, 1], 'ease': [0.2, 0.7, 0.3, 1.2]}").replace("'frame': 6, 'value'", "'ease': [0.6, 0, 0.9, 0.5], 'frame': 6, 'value'");
+        const Height hill = [](double x, double z) { return 0.2 * z + 0.1 * std::sin(3 * z + x); };
+        const QString again = "[{'op': 'ground', 'objects': ['A', 'B'], 'on': ['Hill'], 'body': ['X']}]", undo = "[{'op': 'ground', 'object': 'A', 'undo': true}]";
+        Scene flat, scene;
+        QVERIFY2(flat.apply(walk), qPrintable(flat.error));
+        QVERIFY2(scene.apply(field("Hill", hill)) && scene.apply(walk) && scene.apply(again), qPrintable(scene.error));
+        QCOMPARE(trackFor(flat.named("A").tracks, Channel::Position)->keys[1].ease, Ease(0.6f, 0, 0.9f, 0.5f));
+        QVERIFY(scene.keyCount("A") > flat.keyCount("A"));
+        for (const char *name : {"A", "B"})
+            for (int frame : {1, 6, 14, 20})
+                QVERIFY2(std::abs(scene.over(name, frame, hill)) < 0.02, qPrintable(QString("%1 at %2: %3").arg(name).arg(frame).arg(scene.over(name, frame, hill))));
+        const QStringList names{"A", "B", "X"};
+        QVector<QVector<Track>> once;
+        for (const QString &name : names)
+            once << scene.named(name).tracks;
+        // From a file too, as that has the curves in what is remembered as well.
+        QTemporaryDir folder;
+        QVERIFY(scene.backend.saveAs(folder.filePath("s.omablend")));
+        Scene read;
+        QVERIFY2(read.backend.open(folder.filePath("s.omablend")), qPrintable(read.backend.error()));
+        for (Scene *one : {&scene, &read}) {
+            QVERIFY2(one->apply(again), qPrintable(one->error));
+            for (int i = 0; i < names.size(); ++i)
+                QVERIFY2(one->named(names[i]).tracks == once[i], qPrintable(names[i]));
+            QVERIFY2(one->apply(undo), qPrintable(one->error));
+            for (const QString &name : names)
+                QVERIFY2(one->named(name).tracks == flat.named(name).tracks, qPrintable(name));
+        }
+    }
+
     void whatWentTogetherStaysTogether() {
         Scene flat;
         QVERIFY(flat.apply(hops({"A", "B", "X", "Y"})));
