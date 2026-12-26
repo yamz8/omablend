@@ -9,7 +9,10 @@
 // of Chiang, Bitterli, Tappan and Burley, "A Practical and Controllable Hair
 // and Fur Model for Production Path Tracing" (2016), which follows Marschner
 // and others, "Light Scattering from Human Hair Fibers" (2003), and as Pharr's
-// "The Implementation of a Hair Scattering Model" (2016) works it out.
+// "The Implementation of a Hair Scattering Model" (2016) works it out. Its
+// numbers and some of its steps are those of pbrt-v3's src/materials/hair.cpp,
+// Copyright (c) 1998-2016 Matt Pharr, Greg Humphreys and Wenzel Jakob, under
+// the BSD licence in third_party/pbrt/LICENSE.
 //
 // A strand is a coloured glass fibre covered in small scales. Some light is
 // turned back at its surface, which is the white highlight across a head of
