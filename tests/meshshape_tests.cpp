@@ -678,6 +678,19 @@ private slots:
         }
     }
 
+    // Each number within its bounds, and all memory filled by what they come to together.
+    void shapesTooLargeToMakeAreRefused() {
+        QVector<QPointF> profile;
+        QVector<QVector3D> path;
+        for (int i = 0; i < 8000; ++i) {
+            const double turn = i * 2 * M_PI / 8000;
+            profile << QPointF(2 + std::cos(turn), std::sin(turn));
+            path << QVector3D(float(i) * 10, 0, 0);
+        }
+        QVERIFY(sweep(profile, path, false, 0, {}).error.contains("points"));
+        QVERIFY(lathe(profile, 512, 360, 0).error.contains("segments"));
+    }
+
     void lathesThatCantBeDoneSayWhy() {
         QVERIFY(lathe({{1, 0}, {1, 1}}, 2).error.contains("3 to 512"));
         QVERIFY(lathe({{1, 0}, {1, 1}}, 8, 0).error.contains("360"));

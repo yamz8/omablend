@@ -336,7 +336,27 @@ void applyAim(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
 
 bool aimSettles(const SceneObject &object) { return object.rig.aim.settles() && !object.isBone(); }
 
-QVector<int> rigOrder(QVector<RigNode> *nodes) {
+namespace {
+// Whether what this row aims at waits for the row itself.
+bool aimsAtItself(const QVector<RigNode> &nodes, int row) {
+    QVector<bool> seen(nodes.size(), false);
+    QVector<int> waiting{nodes[row].aimed};
+    while (!waiting.isEmpty()) {
+        const int at = waiting.takeLast();
+        if (at < 0 || seen[at])
+            continue;
+        if (at == row)
+            return true;
+        seen[at] = true;
+        const RigNode &node = nodes[at];
+        waiting << node.parent << node.path << node.behind << node.target << node.pole << node.aimed << node.after;
+    }
+    return false;
+}
+
+// Parents first and so on, with the links that close a loop cut. `lost` is set when
+// one of them was no aim.
+QVector<int> orderOf(QVector<RigNode> *nodes, bool *lost) {
     const qsizetype count = nodes->size();
     QVector<int> order, waiting;
     order.reserve(count);
@@ -362,14 +382,32 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
                 continue;
             // One not done by now waits for this one: a loop.
             for (int *other : {&node.parent, &node.path, &node.behind, &node.target, &node.pole, &node.aimed})
-                if (*other >= 0 && state[*other] != Done)
+                if (*other >= 0 && state[*other] != Done) {
+                    *lost |= other != &node.aimed;
                     *other = -1;
-            node.after.removeIf([&](int other) { return state[other] != Done; });
+                }
+            *lost |= node.after.removeIf([&](int other) { return state[other] != Done; }) > 0;
             state[row] = Done;
             order << row;
         }
     }
     return order;
+}
+} // namespace
+
+QVector<int> rigOrder(QVector<RigNode> *nodes) {
+    const QVector<RigNode> asked = *nodes;
+    bool lost = false;
+    const QVector<int> order = orderOf(nodes, &lost);
+    if (!lost || std::none_of(asked.cbegin(), asked.cend(), [](const RigNode &node) { return node.aimed >= 0; }))
+        return order;
+    // Which link closes a loop hangs on where it is entered, and an aim gives way
+    // before a parent or a path does, wherever they are in the list.
+    *nodes = asked;
+    for (int row = 0; row < asked.size(); ++row)
+        if (asked[row].aimed >= 0 && aimsAtItself(asked, row))
+            (*nodes)[row].aimed = -1;
+    return orderOf(nodes, &lost);
 }
 
 bool hasRig(const SceneObject &object) { return !object.rig.isEmpty() || hasFormulas(object); }

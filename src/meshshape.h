@@ -47,6 +47,9 @@ struct ShapeResult {
 constexpr int maxBevelSegments = 32;
 constexpr int maxLoopCuts = 100;
 constexpr int maxLatheSegments = 512;
+// The most points a shape made from numbers may come to: a few of them say as
+// much as fills all memory.
+constexpr qint64 maxMadePoints = 3000000;
 
 // Whether the mesh has no border: every edge is walked once each way for
 // each pair of faces along it. A solid is, and a plane isn't.
