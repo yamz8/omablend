@@ -101,7 +101,7 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   motion it makes, and bring them back in as keys. A skin that keeps its volume
   does so only in programs that know how: glTF has no word for it, and Blender
   must be told (`omablend guide export`). OBJ and STL have it as it is at
-  rest. Motion blur doesn't blur a bend, only whole objects.
+  rest. Motion blur blurs a bend in plain renders; traced, only whole objects.
 
 ## Over hills, stairs and rubble
 
@@ -122,19 +122,23 @@ the walker above, a hill it goes up:
   A foot right before a stair waits a few frames while it is lifted.
 - `on` is one mesh, several or a collection, as drawn at each frame, moving or
   not. The highest of them at a place counts, so leave out roofs, bridges it
-  goes under and the crowns of trees.
+  goes under and the crowns of trees. What is hidden in a collection is left out;
+  name a hidden one by itself to have it count.
 - `tilt` leans what stands with the slope, by `most` (35 degrees) at most. What
   turns over as it goes, as a ball, isn't leaned.
 - The hips, or whatever over the legs has keys, go up and down with the feet
   evenly, and lower where a leg would be too short. `body` names them otherwise,
-  and `[]` leaves them out. `level` is the height the walk was made for.
+  and `[]` leaves them out. They stay together: doing it again, or undoing it, for
+  one foot does it for the other and the body too. `level` is the height the walk was made for.
 - It sets ordinary keys, more of them where the ground needs it. **Doing it again
   doesn't add up**: the scene remembers the walk as it was on level ground, and
   begins there each time, so do it again whenever the ground or the walk was
   changed. Keys you changed or added since are kept, as so much more or less than
-  what it had made; edited in time (`retime`, a key taken away) they can't be told
-  apart, and it asks for `"from": "before"` or `"now"`. `"undo": true` gives back
-  the walk on level ground.
+  what it had made, and `retime` and `duplicate` take the memory along. With a key
+  it made taken away they can't be told apart, and it asks for `"from": "before"`
+  or `"now"`. `"undo": true` gives back the walk on level ground. `said` tells
+  when an edit made it forget: then undo by hand or go back a version, as doing
+  it again would raise the keys twice.
 - The result says what stood partly over an edge, what was set a little aside
   because its toes were just on the next stair, where there was no ground (it goes
   on at the height it had) and whose legs can't reach. Then run

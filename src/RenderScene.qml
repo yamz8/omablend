@@ -57,6 +57,12 @@ Q3D.View3D {
     property bool lensOn: false
     property real lensFocus: 5
     property vector2d lensShift: Qt.vector2d(0, 0)
+    // Motion blur: LensRender draws the frame at many moments while the shutter
+    // is open, each a share of the picture (see ShutterEffect.qml), which is on
+    // from the first such frame.
+    property bool shutterOn: false
+    property real shutterShare: 1
+    property bool shutterFirst: true
     // The part of the picture drawn, all of it by default, as shares of it from
     // its top left corner (see pictureregion.h): the view is then that part's
     // own picture.
@@ -101,7 +107,9 @@ Q3D.View3D {
         aoDither: false
         // The material preview's studio image and glow.
         sceneLit: !view.studioKey
-        glow: emissionGlow.effect
+        glow: view.objects && !view.objects.halo ? null : emissionGlow.effect
+        shutterOn: view.shutterOn
+        shutter: ShutterEffect { share: view.shutterShare; first: view.shutterFirst }
         behind: BackdropEffect {
             source: !sceneEnvironment.backdropLaid ? "" : sceneEnvironment.kind === "sky" ? "sky:" + sceneEnvironment.sunHeight : sceneEnvironment.setting.image ?? ""
             strength: sceneEnvironment.strength
@@ -117,7 +125,11 @@ Q3D.View3D {
         }
     }
     // What makes the glow, from the objects' emission alone.
-    EmissionGlow { id: emissionGlow }
+    EmissionGlow {
+        id: emissionGlow
+        // Down to where its smallest picture has two pixels.
+        times: !view.inPart ? 1 : Math.max(1, Math.min(1 / view.region.width, 1 / view.region.height, Math.min(view.width, view.height) / 16))
+    }
 
     Q3D.PerspectiveCamera {
         id: renderCamera

@@ -333,6 +333,7 @@ DescribeOptions describeOptions(const Backend &backend) {
     options.environment = backend.environment();
     options.view = backend.renderSettings().view;
     options.shutter = backend.renderSettings().shutter;
+    options.halo = backend.renderSettings().halo;
     options.collections = backend.collections();
     options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     return options;
@@ -1080,7 +1081,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         {"picture", QJsonObject{{"exposure", options.view.exposure},
                                 {"view", viewName(options.view.filmic)},
                                 {"whiteBalance", options.view.whiteBalance},
-                                {"shutter", options.shutter}}},
+                                {"shutter", options.shutter},
+                                {"halo", options.halo ? QJsonValue(*options.halo) : QJsonValue()}}},
         {"animation", QJsonObject{{"first", timing.first},
                                   {"last", timing.last},
                                   {"fps", timing.fps},

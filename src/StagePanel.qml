@@ -510,8 +510,17 @@ ColumnLayout {
                 backend.setPictureView({view: checked ? "filmic" : "standard"})
             }
         }
+        PanelSwitch {
+            objectName: "haloSwitch"
+            text: qsTr("Halo round what glows")
+            checked: backend.halo
+            onToggled: {
+                stage.keyHome.forceActiveFocus()
+                backend.halo = checked
+            }
+        }
         // How long the shutter is open (see pathmotion.h).
-        Caption { text: qsTr("Motion blur in traced renders (0 to 1)"); Layout.fillWidth: true; elide: Text.ElideRight }
+        Caption { text: qsTr("Motion blur (0 to 1)"); Layout.fillWidth: true; elide: Text.ElideRight }
         PropertyField {
             objectName: "shutterField"
             Layout.fillWidth: true

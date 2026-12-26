@@ -18,6 +18,7 @@
 #include <QVector>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include "collections.h"
 #include "hair.h"
@@ -386,7 +387,10 @@ class Backend : public QAbstractListModel {
     // "plain" (nothing to do), "filmic", and the rows "red", "green" and
     // "blue" of what the light is multiplied by.
     Q_PROPERTY(QVariantMap pictureView READ pictureViewMap NOTIFY renderSettingsChanged)
-    // How much of a frame a traced render's shutter is open, 0 to 1.
+    // Whether what glows has its halo, in the window and the plain render, and in
+    // the traced one. A scene may have said neither (see RenderSettings::halo).
+    Q_PROPERTY(bool halo READ halo WRITE setHalo NOTIFY renderSettingsChanged)
+    // How much of a frame a render's shutter is open, 0 to 1.
     Q_PROPERTY(double shutter READ shutter NOTIFY renderSettingsChanged)
     // The environment (environment.h) as a map of its fields, the image
     // absolute, for the window.
@@ -529,6 +533,19 @@ public:
     const QVector<SceneObject> &storedObjects() const { return m_objects; }
     // The stored objects as shown at any frame, for renders and exports.
     QVector<SceneObject> shownAt(double frame) const;
+    // For a render with motion blur (see lensrender.h): the views are shown the
+    // scene as it is given, a moment while the shutter is open, so many seconds
+    // after the frame, until endMoments() shows them the frame again. Nothing
+    // stored changes, and the frame stays what it is.
+    void showMoment(const QVector<SceneObject> &shown, double ahead);
+    void endMoments();
+    // What the window's renders draw: this scene, or while something may move in it as
+    // the shutter is open, a copy of it at this frame, so that the window goes on
+    // showing the frame and not its moments. It is here until endRenderScene(it).
+    Q_INVOKABLE QObject *renderScene();
+    Q_INVOKABLE void endRenderScene(QObject *scene);
+    bool inMoment() const { return m_inMoment; }
+    double momentAhead() const { return m_inMoment ? m_momentAhead : 0; }
 
     bool editing() const { return m_editing; }
     QString elementMode() const;
@@ -1062,6 +1079,8 @@ public:
     // Changes the fields given ("exposure", "view", "whiteBalance"), numbers
     // clamped to their range, as a step.
     Q_INVOKABLE void setPictureView(const QVariantMap &changes);
+    bool halo() const { return m_render.drawnHalo(); }
+    void setHalo(bool halo);
     double shutter() const { return m_render.shutter; }
     // Clamped to its range, as a step.
     Q_INVOKABLE void setShutter(double share);
@@ -1355,6 +1374,7 @@ signals:
     void renderSettingsChanged();
     void savingRenderChanged();
     void currentFrameChanged();
+    void momentChanged();
     void timingChanged();
     void collectionsChanged();
     void changeNoted();
@@ -1687,6 +1707,10 @@ private:
     mutable QVector<SceneObject> m_shown;
     mutable bool m_shownValid = false;
     mutable bool m_shownIsStored = true;
+    std::vector<std::unique_ptr<Backend>> m_renderCopies;
+    bool m_inMoment = false;
+    double m_momentAhead = 0;
+    QVector<SceneObject> m_shownAtFrame; // While moments are shown.
     // The shown objects as the views were last told of them, to tell them
     // only of what a frame or a key changes; unused (the stored list stands
     // for them) while nothing is animated. m_announcing is set while

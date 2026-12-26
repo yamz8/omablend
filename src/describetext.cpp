@@ -129,7 +129,7 @@ QStringList stageText(const QJsonObject &d) {
                      .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
                           num(picture.value("whiteBalance").toDouble()));
     if (const double shutter = d.value("picture").toObject().value("shutter").toDouble(); shutter > 0)
-        lines << QString("shutter open for %1 of a frame: traced renders blur what moves").arg(num(shutter));
+        lines << QString("shutter open for %1 of a frame: renders blur what moves").arg(num(shutter));
     const QJsonObject environment = d.value("environment").toObject();
     if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
         || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
