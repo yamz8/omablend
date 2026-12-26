@@ -20,15 +20,21 @@ struct Peak {
 class Relief {
 public:
     // Values from 0 to 1, three a pixel. `least` is the faintest edge that
-    // counts; 0 has it found from how rough the picture is.
-    Relief(std::vector<float> values, const QSize &size, float least);
+    // counts; 0 has it found from how rough the picture is. `channels`: how many
+    // of the three have anything in them.
+    Relief(std::vector<float> values, const QSize &size, float least, int channels = 3);
 
     struct Level {
         int scale = 1; // Pixels of the picture to one of this.
         int wide = 0, high = 0;
         float least = 0;
-        std::vector<float> slopes;                // Across and down for each channel, six a pixel.
-        std::array<std::vector<float>, 8> far;    // To the nearest edge of about that direction, in the picture's pixels; none at scale 1.
+        int channels = 3;
+        // Across and down for each channel, and to the nearest edge of about each
+        // direction, in the picture's pixels, none at scale 1. In small whole
+        // numbers, as a fit holds these for every picture all the time.
+        std::vector<qint16> slopes;
+        std::array<std::vector<quint16>, 8> far;
+        static constexpr float slope = 0.5f / 32767, away = 1 / 16.0f;
     };
     const std::vector<Level> &levels() const { return m_levels; }
     // The one of that scale, or the coarsest there is.
