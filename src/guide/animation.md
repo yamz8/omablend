@@ -109,7 +109,8 @@ pull it.
 
 A curve passes too far once at each end; more swings are `elastic`, or more keys.
 A `through` beside it takes up its speed. Exports have it on every frame, and in
-the window the keys keep it, with a small picture of it among the eases.
+the window the keys keep it, and the last of the timeline's ease buttons opens
+it to be pulled into another.
 
 **Seeing what is wrong.** `describe scene.omablend --motion` looks at every
 frame and says what jumps, stops at a key, slides, goes into something or hangs

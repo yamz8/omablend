@@ -154,6 +154,10 @@ bool keyedFromName(const QString &name, Keyed *keyed);
 // A curve has no name: easeName() gives its numbers, "[0.3, 0, 0.1, 1]", to be
 // shown and not read back.
 QString easeName(const Ease &ease);
+// The four numbers to start from when an ease is shaped by hand: its own for a
+// curve; the same motion, to two decimals, for the names that are such a curve;
+// and something near for those that hold, bounce or swing, which none can be.
+Ease curveNear(const Ease &ease);
 bool easeFromName(const QString &name, Ease *ease);
 // Every ease's name, in the order they are offered.
 QStringList easeNames();

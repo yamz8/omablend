@@ -38,16 +38,16 @@ Item {
         { ease: "overshoot", tip: qsTr("Overshoot") },
         { ease: "bounce", tip: qsTr("Bounce") }
     ]
-    // One that none of the buttons gives, as only an agent does so far: a curve
-    // by its numbers, "[0.3, 0, 0.1, 1]", or a name with no button. It has a
-    // button of its own while it is chosen, which shows it and does nothing.
+    // One that none of the buttons gives: a curve by its numbers,
+    // "[0.3, 0, 0.1, 1]", or a name with no button. The last button shows it,
+    // and opens the curve to be pulled about whatever the ease is.
     readonly property bool ownEase: hasSelectedKeys && ease !== "" && !eases.some(one => one.ease === ease)
-    readonly property var otherEases: ({
-        anticipate: qsTr("Draws back first"),
-        anticipateOvershoot: qsTr("Draws back first, then overshoots"),
-        elastic: qsTr("Swings past and back")
-    })
-    readonly property string ownTip: otherEases[ease] || qsTr("A curve of its own: %1").arg(ease.replace(/[\[\]]/g, ""))
+    readonly property var otherEases: [
+        { ease: "anticipate", tip: qsTr("Draws back first") },
+        { ease: "anticipateOvershoot", tip: qsTr("Draws back first, then overshoots") },
+        { ease: "elastic", tip: qsTr("Swings past and back") }
+    ]
+    readonly property string ownTip: (otherEases.find(one => one.ease === ease) || {}).tip || qsTr("A curve of its own: %1").arg(ease.replace(/[\[\]]/g, ""))
     property string easePointed: ""
     readonly property string easeHint: {
         const shown = easePointed !== "" ? easePointed : hasSelectedKeys ? ease : ""
@@ -68,6 +68,8 @@ Item {
     signal keysMoveRequested(int delta, bool copy)
     signal keysDeleteRequested()
     signal easeRequested(string ease)
+    // The curve is asked for, to be opened over this button.
+    signal curveRequested(Item button)
     signal retimeRequested()
 
     implicitHeight: 72
@@ -138,168 +140,12 @@ Item {
         color: theme.colors.selection
     }
 
-    // A small square button with a drawn icon, reached by Tab alone: a click
-    // leaves the keyboard where it was, or hands it back from a field. Not
-    // checkable, so `on` stays bound to the property it shows.
-    component IconButton: Button {
-        id: button
-        // The window reads this to keep its single keys off.
-        readonly property bool holdsKeys: true
-        property string glyph: ""
-        property bool on: false
-        property string tip
-
-        focusPolicy: Qt.TabFocus
-        implicitWidth: 26
-        implicitHeight: 26
-        // Material pads its buttons on each side by name, which a plain
-        // `padding` doesn't reach; that leaves the icon no room at all.
-        leftPadding: 0
-        rightPadding: 0
-        topPadding: 0
-        bottomPadding: 0
-        topInset: 0
-        bottomInset: 0
-        leftInset: 0
-        rightInset: 0
-        Accessible.name: tip
-        ToolTip.text: tip
-        ToolTip.visible: hovered && tip !== ""
-        ToolTip.delay: 600
-        contentItem: Canvas {
-            id: drawing
-            readonly property color ink: !button.enabled ? timeline.muted
-                                       : button.on ? theme.accentForeground : theme.foreground
-            onInkChanged: requestPaint()
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
-            Connections {
-                target: button
-                function onGlyphChanged() { drawing.requestPaint() }
-            }
-            onPaint: {
-                const g = getContext("2d")
-                const w = width, h = height
-                g.reset()
-                g.strokeStyle = ink
-                g.fillStyle = ink
-                g.lineWidth = 1.5
-                g.lineJoin = "round"
-                g.lineCap = "round"
-                const cx = w / 2, cy = h / 2
-                g.beginPath()
-                if (button.glyph === "play") {
-                    g.moveTo(cx - 4, cy - 5.5); g.lineTo(cx + 5.5, cy); g.lineTo(cx - 4, cy + 5.5)
-                    g.closePath()
-                    g.fill()
-                } else if (button.glyph === "pause") {
-                    g.rect(cx - 4.5, cy - 5, 3, 10)
-                    g.rect(cx + 1.5, cy - 5, 3, 10)
-                    g.fill()
-                } else if (button.glyph === "loop") {
-                    // A circle of arrows: an arc and its arrowhead.
-                    g.arc(cx, cy, 5.5, -Math.PI * 0.35, Math.PI * 1.45)
-                    g.stroke()
-                    g.beginPath()
-                    const ax = cx + 5.5 * Math.cos(-Math.PI * 0.35), ay = cy + 5.5 * Math.sin(-Math.PI * 0.35)
-                    g.moveTo(ax - 3.5, ay - 1.5); g.lineTo(ax + 0.5, ay + 0.5); g.lineTo(ax + 0.5, ay - 4)
-                    g.stroke()
-                } else if (button.glyph === "constant") {
-                    g.moveTo(cx - 6, cy + 4); g.lineTo(cx, cy + 4); g.lineTo(cx, cy - 4); g.lineTo(cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "linear") {
-                    g.moveTo(cx - 6, cy + 4); g.lineTo(cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "smooth") {
-                    g.moveTo(cx - 6, cy + 4)
-                    g.bezierCurveTo(cx - 1, cy + 4, cx + 1, cy - 4, cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "through") {
-                    // Past a key on the way, without stopping at it.
-                    g.moveTo(cx - 6, cy + 5)
-                    g.bezierCurveTo(cx - 3, cy + 4, cx - 3, cy + 1, cx, cy)
-                    g.bezierCurveTo(cx + 3, cy - 1, cx + 3, cy - 4, cx + 6, cy - 5)
-                    g.stroke()
-                    g.beginPath()
-                    g.arc(cx, cy, 2, 0, Math.PI * 2)
-                    g.fill()
-                } else if (button.glyph === "easeIn") {
-                    g.moveTo(cx - 6, cy + 4)
-                    g.quadraticCurveTo(cx + 2, cy + 4, cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "easeOut") {
-                    g.moveTo(cx - 6, cy + 4)
-                    g.quadraticCurveTo(cx - 2, cy - 4, cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "overshoot") {
-                    g.moveTo(cx - 6, cy + 5)
-                    g.bezierCurveTo(cx - 2, cy - 9, cx + 1, cy - 6, cx + 6, cy - 2)
-                    g.stroke()
-                } else if (button.glyph === "bounce") {
-                    g.moveTo(cx - 6, cy + 5)
-                    g.quadraticCurveTo(cx - 3, cy + 4, cx - 2, cy - 4)
-                    g.quadraticCurveTo(cx + 0.5, cy + 3, cx + 3, cy - 4)
-                    g.quadraticCurveTo(cx + 4.5, cy - 1, cx + 6, cy - 4)
-                    g.stroke()
-                } else if (button.glyph === "anticipate") {
-                    g.moveTo(cx - 6, cy + 2)
-                    g.bezierCurveTo(cx - 1, cy + 6, cx + 2, cy + 9, cx + 6, cy - 5)
-                    g.stroke()
-                } else if (button.glyph === "anticipateOvershoot") {
-                    g.moveTo(cx - 6, cy + 3)
-                    g.bezierCurveTo(cx, cy + 13, cx, cy - 13, cx + 6, cy - 3)
-                    g.stroke()
-                } else if (button.glyph === "elastic") {
-                    g.moveTo(cx - 6, cy + 5)
-                    g.bezierCurveTo(cx - 4, cy - 10, cx - 2.5, cy - 6, cx - 1, cy - 1)
-                    g.bezierCurveTo(cx + 0.5, cy + 2, cx + 1.5, cy - 4, cx + 3, cy - 3)
-                    g.lineTo(cx + 6, cy - 2.5)
-                    g.stroke()
-                } else if (button.glyph.startsWith("[")) {
-                    // The curve itself, made as low as it takes to be seen whole.
-                    const [x1, y1, x2, y2] = JSON.parse(button.glyph)
-                    const at = (a, b, s) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
-                    const spots = []
-                    for (let i = 0; i <= 24; ++i)
-                        spots.push([at(x1, x2, i / 24), at(y1, y2, i / 24)])
-                    const low = Math.min(...spots.map(one => one[1])), high = Math.max(...spots.map(one => one[1]))
-                    spots.forEach((one, i) => {
-                        const x = cx - 6 + 12 * one[0], y = cy + 5 - 10 * (one[1] - low) / (high - low)
-                        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)
-                    })
-                    g.stroke()
-                } else if (button.glyph === "retime") {
-                    // Two frames with the time between them pulled out.
-                    g.moveTo(cx - 6, cy - 5); g.lineTo(cx - 6, cy + 5)
-                    g.moveTo(cx + 6, cy - 5); g.lineTo(cx + 6, cy + 5)
-                    g.moveTo(cx - 3.5, cy); g.lineTo(cx + 3.5, cy)
-                    g.moveTo(cx - 1.5, cy - 2); g.lineTo(cx - 3.5, cy); g.lineTo(cx - 1.5, cy + 2)
-                    g.moveTo(cx + 1.5, cy - 2); g.lineTo(cx + 3.5, cy); g.lineTo(cx + 1.5, cy + 2)
-                    g.stroke()
-                } else if (button.glyph === "delete") {
-                    // A key's diamond, struck through.
-                    g.moveTo(cx, cy - 5); g.lineTo(cx + 5, cy); g.lineTo(cx, cy + 5); g.lineTo(cx - 5, cy)
-                    g.closePath()
-                    g.stroke()
-                    g.beginPath()
-                    g.moveTo(cx - 6, cy + 6); g.lineTo(cx + 6, cy - 6)
-                    g.stroke()
-                }
-            }
-        }
-        background: Rectangle {
-            radius: Math.min(4, theme.radius)
-            color: button.on ? theme.accent
-                : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, button.down ? 0.14 : 0.06)
-            border.width: 1
-            border.color: button.activeFocus ? theme.accent : theme.colors.selection
-        }
+    // A click hands the keyboard back from a field, and Escape from the button.
+    component IconButton: MarkButton {
         onClicked: {
             if (!activeFocus)
                 timeline.release()
         }
-        Keys.onReturnPressed: clicked()
-        Keys.onEnterPressed: clicked()
         Keys.onEscapePressed: timeline.release()
     }
 
@@ -441,9 +287,7 @@ Item {
                     delegate: IconButton {
                         required property var modelData
                         objectName: "timelineEase-" + modelData.ease
-                        // Narrower beside a ninth, so that the ruler stays where
-                        // it is as a key is pressed to be dragged.
-                        implicitWidth: timeline.ownEase ? 17 : 20
+                        implicitWidth: 17
                         glyph: modelData.ease
                         tip: modelData.tip
                         enabled: timeline.hasSelectedKeys
@@ -455,11 +299,12 @@ Item {
                 }
                 IconButton {
                     objectName: "timelineEase-own"
-                    visible: timeline.ownEase
                     implicitWidth: 17
-                    glyph: timeline.ownEase ? timeline.ease : ""
-                    tip: timeline.ownEase ? timeline.ownTip : ""
-                    on: true
+                    glyph: timeline.ownEase ? timeline.ease : "curve"
+                    tip: timeline.ownEase ? timeline.ownTip : qsTr("Shape the curve")
+                    enabled: timeline.hasSelectedKeys
+                    on: timeline.ownEase
+                    onClicked: timeline.curveRequested(this)
                 }
             }
         }

@@ -33,7 +33,7 @@ ApplicationWindow {
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
     // Something is open over the window, or held in the panel.
-    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
+    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active || curveEditor.active
         || recoveryDialog.active || exportMenu.active || mainMenu.active || brushMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -672,6 +672,7 @@ ApplicationWindow {
                 onKeysMoveRequested: (delta, copy) => win.moveKeys(delta, copy)
                 onKeysDeleteRequested: backend.deleteKeys(win.keySelection)
                 onEaseRequested: ease => backend.setKeyEase(win.keySelection, ease)
+                onCurveRequested: button => curveEditor.openOver(button)
                 onRetimeRequested: retimeDialog.openAt(backend.currentFrame, win.keySelection)
             }
 
@@ -811,6 +812,17 @@ ApplicationWindow {
         objectName: "retimeDialog"
         rightToLeft: win.rightToLeft
         onDone: text => win.say(text)
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    CurveEditor {
+        id: curveEditor
+        objectName: "curveEditor"
+        strip: timeline
+        rightToLeft: win.rightToLeft
+        frames: win.keySelection
+        ease: timeline.ease
+        ready: timeline.eases.concat(timeline.otherEases)
         onClosed: viewport.forceActiveFocus()
     }
 
