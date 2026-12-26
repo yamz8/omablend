@@ -17,6 +17,14 @@ namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
+// What a merge has to say beside what it changed, each on a line of its own.
+QString saidOf(const QJsonObject &result) {
+    QString text;
+    for (const QJsonValue &one : result.value("said").toArray())
+        text += '\n' + one.toString();
+    return text;
+}
+
 QString help() {
     return "Usage: omablend variant <what> <scene> [...] [--json]\n\n"
            "Try something on a copy of a scene, several at once if need be, and take back what is good. The scene\n"
@@ -212,7 +220,7 @@ int variantCommand(const QStringList &arguments) {
         OpenVariant now;
         if (!openVariant(path, name, &now, &error) || !updateVariant(now, scene, prefer, &result))
             return failWith(error.isEmpty() ? result.value("error").toString() : error, result);
-        return done(QString("Brought into \"%1\": %2.").arg(name, changedText(result.value("changes").toObject())));
+        return done(QString("Brought into \"%1\": %2.").arg(name, changedText(result.value("changes").toObject())) + saidOf(result));
     }
 
     TakeOptions options;
@@ -237,8 +245,9 @@ int variantCommand(const QStringList &arguments) {
         for (const MergeConflict &one : merged.conflicts)
             conflicts << QJsonObject{{"id", one.id.isEmpty() ? QJsonValue() : QJsonValue(one.id)}, {"name", one.name}, {"field", one.field}};
         diff.insert("conflicts", conflicts);
+        tellUngrounded(merged, &diff);
         result = diff;
-        return done(diffText(diff, 200) + (merged.conflicts.isEmpty() ? QString() : "\nBoth changed: " + conflictsText(merged.conflicts)));
+        return done(diffText(diff, 200) + (merged.conflicts.isEmpty() ? QString() : "\nBoth changed: " + conflictsText(merged.conflicts)) + saidOf(diff));
     }
     bool saved = true;
     if (inWindow && !dry) {
@@ -281,5 +290,6 @@ int variantCommand(const QStringList &arguments) {
                    : inWindow && !saved ? QString("Took \"%1\" in the open window, which has unsaved changes of the person's, so %2 is not saved yet").arg(name, path)
                    : inWindow          ? QString("Took \"%1\" in the open window, and saved %2").arg(name, path)
                                        : QString("Took \"%1\" into %2").arg(name, path))
-                + (conflicts ? QString("; where both had changed one thing, %1 time%2, by the %3's").arg(conflicts).arg(conflicts == 1 ? "" : "s", prefer) : QString()));
+                + (conflicts ? QString("; where both had changed one thing, %1 time%2, by the %3's").arg(conflicts).arg(conflicts == 1 ? "" : "s", prefer) : QString())
+                + saidOf(result));
 }

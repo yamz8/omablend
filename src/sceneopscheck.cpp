@@ -19,6 +19,7 @@
 #include "depthoffield.h"
 #include "environment.h"
 #include "modelling.h"
+#include "sculptshown.h"
 #include "shapeops.h"
 
 // Whether an operation has the shape its table entry says, before anything is
@@ -300,7 +301,8 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     }
     case Type::Refs: {
         const QJsonArray list = value.toArray();
-        if (!value.isArray() || list.isEmpty())
+        // Only ground's body may be none, as leaving it out has one found.
+        if (!value.isArray() || (list.isEmpty() && field.name != "body"))
             return fail("a list of objects' indexes or names");
         for (const QJsonValue &item : list)
             if (!isRef(item) && !(item.isObject() && item.toObject().size() == 1 && item.toObject().value("collection").isString()))
@@ -940,6 +942,10 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
         if (remove && op->size() != 4) {
             *why = "remove takes the object and the attribute's name, and nothing else";
+            return false;
+        }
+        if (!remove && op->value("name").toString() == maskAttribute) {
+            *why = QString("\"%1\" is where sculpting keeps what its mask holds still: give the attribute another name, or use sculpt with the mask brush").arg(maskAttribute);
             return false;
         }
         if (all && (op->contains("faces") || op->contains("points") || op->value("edges").isString())) {
