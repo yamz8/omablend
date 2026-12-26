@@ -27,11 +27,11 @@ Q3D.Node {
     // these are in must be drawn at its scale.
     readonly property var fit: scene ? scene.shadowFit : ({scale: 1, sun: 1, lamps: {}})
     readonly property real unit: fit.scale
+    // How much farther off than the camera the eye is (see ParallelCamera.qml).
+    property real eyeBack: 0
     // Qt Quick 3D takes no more than 1000 for this and divides it by 10000,
     // so a light falls off as 1 / (1 + d² / 10) with the distance d in scene
     // units (see lightlevel.h).
-    // How much farther off than the camera the eye is (see ParallelCamera.qml).
-    property real eyeBack: 0
     readonly property real fade: 1000 / (unit * unit)
 
     Q3D.DirectionalLight {

@@ -214,7 +214,7 @@ private:
     friend class EyeSearch;
     bool eyeAt(const QVector<SceneObject> &objects, const Values &values, size_t v, View *view) const;
 
-    // A camera as seven numbers: its position, rotation and field of view.
+    // A camera as eight numbers: its position, rotation, field of view and height.
     std::array<double, 8> eyeOf(const Values &values, size_t v);
 
     // The scene without these objects.
