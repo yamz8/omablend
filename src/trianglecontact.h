@@ -66,6 +66,8 @@ struct SurfaceContact {
     bool touching = false, overlapping = false;
     // How far one would have to move to come clear, in the way it is least.
     float depth = 0;
+    // That way for the first of them, or none where it isn't known.
+    QVector3D out;
     // The box round where they meet.
     QVector3D low, high;
 };
