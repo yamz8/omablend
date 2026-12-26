@@ -180,8 +180,9 @@
 // height 0.001 to 100000, focus 0.05 to 10000, blur 0 to 10, visible 0 or 1
 // (true and false are read too); rotation is degrees as keyed, never
 // wrapped. A key's "ease" ("constant", "linear", "smooth", "through", "easeIn",
-// "easeOut", "overshoot" or "bounce", see animation.h) is how the value goes on
-// to the next key, smooth when left out. A key's frame is a
+// "easeOut", "overshoot", "bounce", "anticipate", "anticipateOvershoot" or
+// "elastic", or a curve of its own as four numbers, [x1, y1, x2, y2], see
+// animation.h) is how the value goes on to the next key, smooth when left out. A key's frame is a
 // whole number from 0 to 100000 and may lie outside the scene's range.
 // Keys, like the rest pose, are where things are in the scene, not relative
 // to a parent. An unknown channel or ease, a channel the object can't have,

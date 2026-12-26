@@ -200,6 +200,60 @@ class MotionTests : public QObject {
         return made.ok;
     }
 
+    // What the keys say at every frame is in both files, and in the scenes made
+    // of them again.
+    void checkBaked(Backend &backend) {
+        // The way there is far from straight, or this would say nothing.
+        const Track keyed = object(backend, "A").tracks[0];
+        double bent = 0;
+        for (int frame = 1; frame < 21; ++frame)
+            bent = std::max(bent, std::abs(at(keyed, frame) - (frame - 1) / 20.0));
+        QVERIFY(bent > 0.2);
+        const Glb glb(sceneGlbBytes(backend.storedObjects(), backend.timing()));
+        const QVector<QVector3D> places = glb.vectors(glb.sampler("A", "translation").value("output").toInt());
+        QCOMPARE(places.size(), 81);
+        for (int frame = 1; frame <= 81; ++frame) {
+            QVector3D want;
+            valueAt(object(backend, "A").tracks[0], frame, &want);
+            QVERIFY((places[frame - 1] - want).length() < 1e-5f);
+        }
+        // And in USD, whose samples are at the same frames.
+        QVERIFY(backend.saveAs(path("e.omablend")));
+        QCOMPARE(run({"export", "e.omablend", "e.usda"}).code, 0);
+        QFile usd(path("e.usda"));
+        QVERIFY(usd.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(usd.readAll());
+        const auto sample = [&](int frame) {
+            const qsizetype from = text.indexOf("translate.timeSamples");
+            const QRegularExpression entry(QString("[{,] %1: \\(([^)]*)\\)").arg(frame));
+            const QStringList parts = entry.match(text, from).captured(1).split(',');
+            return parts.size() == 3 ? QVector3D(parts[0].toFloat(), parts[1].toFloat(), parts[2].toFloat()) : QVector3D(99, 99, 99);
+        };
+        for (int frame : {11, 30, 41, 50, 72}) {
+            QVector3D want;
+            valueAt(object(backend, "A").tracks[0], frame, &want);
+            QVERIFY2((sample(frame) - want).length() < 1e-4f, qPrintable(QString::number(frame)));
+        }
+        backend.saveAs(path("e.omablend"));
+        QCOMPARE(run({"export", "e.omablend", "e.glb"}).code, 0);
+        for (const char *made : {"e.glb", "e.usda"}) {
+            const Result imported = run({"import", made, "back.omablend", "--force"});
+            QVERIFY2(imported.code == 0, imported.err.constData());
+            Backend again;
+            QVERIFY(again.open(path("back.omablend")));
+            for (int frame = 1; frame <= 81; ++frame) {
+                QVector3D want, got(99, 99, 99);
+                valueAt(object(backend, "A").tracks[0], frame, &want);
+                // glTF counts from time 0, which is the first frame.
+                const QVector<SceneObject> shown = shownScene(again.storedObjects(), frame - backend.timing().first + again.timing().first);
+                for (const SceneObject &one : shown)
+                    if (one.name == "A")
+                        got = one.position;
+                QVERIFY2((got - want).length() < 5e-3f, qPrintable(QString("%1 at %2: %3 off").arg(made).arg(frame).arg((got - want).length())));
+            }
+        }
+    }
+
 private slots:
     // ---- Turns.
 
@@ -282,7 +336,7 @@ private slots:
             QCOMPARE(easeName(ease), name);
         }
         Ease none;
-        QVERIFY(!easeFromName("elastic", &none));
+        QVERIFY(!easeFromName("wobble", &none));
         // What a key is with nothing said, and so what every old file means.
         QCOMPARE(Key().ease, Ease::Smooth);
         const Track old = track(Channel::Position, {key(0, 0), key(10, 1), key(20, 2)});
@@ -353,7 +407,138 @@ private slots:
         QCOMPARE(object(again, "A").tracks, object(backend, "A").tracks);
     }
 
+    // Everywhere an ease can be given, a curve can be, and it comes back as it
+    // was written, from the file too.
+    void aCurveGoesWhereverAnEaseDoes() {
+        Backend backend;
+        const Applied applied = apply(backend,
+            "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'skeleton', 'bones': [{'name': 'Hip', 'head': [0, 0, 3], 'tail': [0, 1, 3]}]},"
+            " {'op': 'key', 'object': 'A', 'channel': 'position', 'ease': [0.7, 0, 0.1, 1], 'keys': [{'frame': 1, 'value': [0, 0, 0]},"
+            "  {'frame': 21, 'value': [4, 0, 0], 'ease': [0.6, -0.4, 0.3, 1]}, {'frame': 41, 'value': [4, 2, 0], 'ease': 'elastic'}, {'frame': 61, 'value': [0, 0, 0]}]},"
+            " {'op': 'key', 'object': 'A', 'channel': 'roughness', 'frame': 1, 'value': 0.2, 'ease': [0.16, 1, 0.3, 1]},"
+            " {'op': 'set', 'object': 'A', 'frame': 30, 'roughness': 0.8, 'move': [1, 0, 0], 'ease': [0, 0.5, 1, 0.5]},"
+            " {'op': 'pose', 'frame': 5, 'ease': [0.3, 1.8, 0.6, 1], 'bones': {'Hip': {'turn': [20, 0, 0], 'move': [0, 0.1, 0]}}},"
+            " {'op': 'duplicate', 'object': 'A', 'offset': [0, 0, 5], 'name': 'B'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const Ease whip(0.7f, 0, 0.1f, 1), back(0.6f, -0.4f, 0.3f, 1), given(0, 0.5f, 1, 0.5f);
+        const Track place = *trackFor(object(backend, "A").tracks, Channel::Position), rough = *trackFor(object(backend, "A").tracks, Channel::Roughness);
+        QCOMPARE(place.keys.size(), 5);
+        QCOMPARE(place.keys[0].ease, whip);
+        QCOMPARE(place.keys[1].ease, back);
+        QCOMPARE(place.keys[2].ease, given);
+        QCOMPARE(place.keys[3].ease, Ease::Elastic);
+        QCOMPARE(place.keys[4].ease, whip);
+        QCOMPARE(rough.keys[0].ease, Ease(0.16f, 1, 0.3f, 1));
+        QCOMPARE(rough.keys[1].ease, given);
+        for (const Track &track : object(backend, "Hip").tracks)
+            QCOMPARE(track.keys[0].ease, Ease(0.3f, 1.8f, 0.6f, 1));
+        QCOMPARE(object(backend, "Hip").tracks.size(), 2);
+        const Track *copied = trackFor(object(backend, "B").tracks, Channel::Position);
+        for (int i = 0; i < 5; ++i)
+            QCOMPARE(copied->keys[i].ease, place.keys[i].ease);
+        // Another value at the same frame leaves the ease, and an ease the value.
+        QVERIFY(apply(backend, "[{'op': 'key', 'object': 'A', 'channel': 'position', 'frame': 1, 'value': [0, 1, 0]}]").ok);
+        QCOMPARE(object(backend, "A").tracks[0].keys[0].ease, whip);
+
+        QVERIFY(backend.saveAs(path("curve.omablend")));
+        QFile file(path("curve.omablend"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray written = file.readAll();
+        QByteArray tight = written;
+        tight.replace(" ", "").replace("\n", "");
+        QVERIFY(tight.contains("\"ease\":[0.7,0,0.1,1]"));
+        QVERIFY(tight.contains("\"ease\":[0.6,-0.4,0.3,1]"));
+        Backend again;
+        QVERIFY(again.open(path("curve.omablend")));
+        for (const char *name : {"A", "B", "Hip"})
+            QCOMPARE(object(again, name).tracks, object(backend, name).tracks);
+        QVERIFY(again.saveAs(path("curve2.omablend")));
+        QFile second(path("curve2.omablend"));
+        QVERIFY(second.open(QIODevice::ReadOnly));
+        QCOMPARE(second.readAll(), written);
+
+        // describe gives the numbers, as a list and in words.
+        const Result said = run({"describe", "curve.omablend"});
+        QVERIFY2(said.out.contains("[0.7, 0, 0.1, 1]") && said.out.contains("elastic"), said.out.constData());
+        const Result json = run({"describe", "curve.omablend", "--json"});
+        QByteArray listed = json.out;
+        listed.replace(" ", "").replace("\n", "");
+        QVERIFY(listed.contains("[0.7,0,0.1,1]"));
+        // Two that differ by their numbers alone are a change.
+        const SceneState before = SceneState::of(backend);
+        QVERIFY(apply(backend, "[{'op': 'key', 'object': 'A', 'channel': 'position', 'frame': 21, 'ease': [0.6, -0.4, 0.3, 0.9]}]").ok);
+        QVERIFY(QJsonDocument(diffScenes(before, SceneState::of(backend), false)).toJson(QJsonDocument::Compact).contains("\"changed\":[21]"));
+    }
+
+    void aWrongCurveSaysWhatIsRight() {
+        for (const auto &[ease, said] : {std::pair("[0.3, 0, 1.2, 1]", "x2 is 1.2 and must be from 0 to 1"), std::pair("[-0.1, 0, 0.2, 1]", "x1 is -0.1 and must be from 0 to 1"),
+                                         std::pair("[0.3, 0, 0.2]", "this has 3"), std::pair("[0.3, 0, 'a', 1]", "its x2"), std::pair("0.3", "[0.3, 0, 0.1, 1]"),
+                                         std::pair("null", "[0.3, 0, 0.1, 1]"), std::pair("'cubic-bezier(0.4, 0, 0.2, 1)'", "Write its numbers by themselves: [0.4, 0, 0.2, 1]"),
+                                         std::pair("'cubic-bezier(1.4, 0, 0.2, 1)'", "x1 is 1.4"), std::pair("'easeInBack'", "Did you mean \"anticipate\"?"),
+                                         std::pair("'ease-in-out'", "Did you mean \"smooth\"?"), std::pair("'elastc'", "Did you mean \"elastic\"?")}) {
+            for (const char *op : {"{'op': 'key', 'object': 'A', 'channel': 'position', 'frame': 9, 'ease': %1}",
+                                   "{'op': 'key', 'object': 'A', 'channel': 'position', 'keys': [{'frame': 9, 'ease': %1}]}",
+                                   "{'op': 'set', 'object': 'A', 'position': [1, 0, 0], 'frame': 9, 'ease': %1}",
+                                   "{'op': 'pose', 'frame': 9, 'ease': %1, 'bones': {'A': [1, 0, 0]}}"}) {
+                Backend backend;
+                QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}]").ok);
+                const Applied applied = apply(backend, QString("[%1]").arg(QString(op).arg(ease)).toUtf8().constData());
+                QVERIFY(!applied.ok);
+                QVERIFY2(applied.error.contains(said), qPrintable(applied.error));
+                QVERIFY2(*ease == '\'' || !applied.error.contains("Did you mean"), qPrintable(applied.error));
+                QVERIFY(object(backend, "A").tracks.isEmpty());
+            }
+        }
+        Backend backend;
+        const Applied applied = apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'set', 'object': 'A', 'position': [1, 0, 0], 'ease': 'linear'}]");
+        QVERIFY(!applied.ok && applied.error.contains("give frame"));
+    }
+
+    // What is simulated from where its keys had it goes on at the curve's speed.
+    void aSimulationGoesOnFromACurve() {
+        Backend backend;
+        const Applied applied = apply(backend,
+            "[{'op': 'scene', 'first': 1, 'last': 40}, {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 5, 0]},"
+            " {'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 5, 0], 'ease': [0.7, 0, 0.84, 0]}, {'frame': 31, 'value': [6, 5, 0]}]},"
+            " {'op': 'simulate', 'object': 'Ball', 'from': 25, 'to': 40, 'gravity': [0, 0, 0]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const Track keyed = track(Channel::Position, {{1, {0, 5, 0}, Ease(0.7f, 0, 0.84f, 0)}, {31, {6, 5, 0}}});
+        const double speed = 2 * (at(keyed, 25) - at(keyed, 24.5)); // A frame.
+        QVERIFY(speed > 0.3); // Evenly it would be 0.2.
+        const Track now = *trackFor(object(backend, "Ball").tracks, Channel::Position);
+        QVERIFY2(std::abs(at(now, 30) - at(now, 25) - 5 * speed) < 0.02 * 5 * speed, qPrintable(QString("%1, not %2").arg(at(now, 30) - at(now, 25)).arg(5 * speed)));
+        // And before it, it is as it was.
+        for (int frame = 1; frame <= 25; ++frame)
+            QVERIFY2(std::abs(at(now, frame) - at(keyed, frame)) < 1e-3, qPrintable(QString::number(frame)));
+    }
+
     // ---- Retiming.
+
+    // Slower or faster, a curve is the same curve; stopped half way, it is
+    // where it was at every frame, before and after.
+    void aCurveIsRetimedWhole() {
+        const Ease own(0.68f, -0.6f, 0.32f, 1.6f);
+        const Track was = track(Channel::Position, {key(1, 0, own), key(21, 10, Ease::Elastic), key(41, 0)});
+        QVector<QVector<Track>> all{{was}};
+        Retime how;
+        how.from = 1, how.to = 41, how.stretch = true, how.length = 100;
+        RetimeReport report;
+        RetimeProblem problem;
+        QVERIFY(retime(&all, how, &report, &problem));
+        QCOMPARE(all[0][0].keys.size(), 3);
+        QCOMPARE(all[0][0].keys[0].ease, own);
+        for (double frame = 1; frame <= 41; frame += 0.5)
+            QVERIFY(std::abs(at(all[0][0], how.moved(frame)) - at(was, frame)) < 1e-4);
+        for (int stop : {8, 30}) {
+            all = {{was}};
+            how = {};
+            how.from = stop, how.shift = 12, how.hold = true;
+            QVERIFY(retime(&all, how, &report, &problem));
+            for (int frame = 1; frame <= 41; ++frame)
+                QVERIFY2(std::abs(at(all[0][0], frame <= stop ? frame : frame + 12) - at(was, frame)) < 1e-4, qPrintable(QString::number(frame)));
+            QVERIFY(std::abs(at(all[0][0], stop + 7) - at(was, stop)) < 1e-4);
+        }
+    }
 
     // "Everything after the turn half a second later."
     void laterFromTheTurn() {
@@ -511,7 +696,7 @@ private slots:
             for (int o = 0; o < 2; ++o) {
                 Track one{Channel::Position, {}};
                 for (int frame = next(10), n = 1 + next(12); n > 0; --n, frame += 1 + next(next(2) ? 1 : 12) + next(3))
-                    one.keys << key(frame, float(next(5)), Ease(next(8)));
+                    one.keys << key(frame, float(next(5)), next(12) ? Ease(Ease::Kind(next(11))) : Ease(0.6f, -0.4f, 0.3f, 1));
                 all << QVector<Track>{one};
             }
             Retime how;
@@ -699,31 +884,12 @@ private slots:
             " {'op': 'key', 'object': 'A', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0], 'ease': 'easeIn'},"
             "  {'frame': 21, 'value': [1, 0, 0], 'ease': 'through'}, {'frame': 41, 'value': [3, 1, 0], 'ease': 'overshoot'},"
             "  {'frame': 61, 'value': [4, 0, 0], 'ease': 'bounce'}, {'frame': 81, 'value': [5, -1, 0]}]}]").ok);
-        const Glb glb(sceneGlbBytes(backend.storedObjects(), backend.timing()));
-        const QVector<QVector3D> places = glb.vectors(glb.sampler("A", "translation").value("output").toInt());
-        QCOMPARE(places.size(), 81);
-        for (int frame = 1; frame <= 81; ++frame) {
-            QVector3D want;
-            valueAt(object(backend, "A").tracks[0], frame, &want);
-            QVERIFY((places[frame - 1] - want).length() < 1e-5f);
-        }
-        // And in USD, whose samples are at the same frames.
-        QVERIFY(backend.saveAs(path("e.omablend")));
-        QCOMPARE(run({"export", "e.omablend", "e.usda"}).code, 0);
-        QFile usd(path("e.usda"));
-        QVERIFY(usd.open(QIODevice::ReadOnly));
-        const QString text = QString::fromUtf8(usd.readAll());
-        const auto sample = [&](int frame) {
-            const qsizetype from = text.indexOf("translate.timeSamples");
-            const QRegularExpression entry(QString("[{,] %1: \\(([^)]*)\\)").arg(frame));
-            const QStringList parts = entry.match(text, from).captured(1).split(',');
-            return parts.size() == 3 ? QVector3D(parts[0].toFloat(), parts[1].toFloat(), parts[2].toFloat()) : QVector3D(99, 99, 99);
-        };
-        for (int frame : {11, 30, 41, 50, 72}) {
-            QVector3D want;
-            valueAt(object(backend, "A").tracks[0], frame, &want);
-            QVERIFY2((sample(frame) - want).length() < 1e-4f, qPrintable(QString::number(frame)));
-        }
+        checkBaked(backend);
+        // And those of a key's own, with the ready ones that go too far.
+        QVERIFY(apply(backend,
+            "[{'op': 'key', 'object': 'A', 'channel': 'position', 'keys': [{'frame': 1, 'ease': [0.7, 0, 0.1, 1]}, {'frame': 21, 'ease': [0.68, -0.6, 0.32, 1.6]},"
+            " {'frame': 41, 'ease': 'elastic'}, {'frame': 61, 'ease': 'anticipateOvershoot'}]}]").ok);
+        checkBaked(backend);
     }
 
     // ---- Diff and render.

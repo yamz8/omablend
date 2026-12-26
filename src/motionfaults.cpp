@@ -544,7 +544,10 @@ private:
                     if (long1 < least || long2 < least || frames1 < 3 || frames2 < 3)
                         continue;
                     const double speed1 = long1 / frames1, speed2 = long2 / frames2, bend = double(V::dotProduct(in, out)) / (long1 * long2);
-                    const bool rests = (before.ease == Ease::Smooth || before.ease == Ease::EaseOut) && (key.ease == Ease::Smooth || key.ease == Ease::EaseIn);
+                    // A curve of the key's own may come to rest as well.
+                    const auto calm = [](const Ease &ease, double speed) { return ease.kind == Ease::Curve && !ease.passesKeys() && speed < 0.1; };
+                    const bool rests = (before.ease == Ease::Smooth || before.ease == Ease::EaseOut || calm(before.ease, before.ease.endSpeed()))
+                        && (key.ease == Ease::Smooth || key.ease == Ease::EaseIn || calm(key.ease, key.ease.startSpeed()));
                     if (rests && bend > 0.6 && std::min(speed1, speed2) > 0.25 * std::max(speed1, speed2)) {
                         stop.frames << key.frame;
                         if (const double lost = std::min(speed1, speed2); lost > stop.lost)

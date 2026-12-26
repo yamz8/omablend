@@ -23,7 +23,7 @@ QJsonArray tracksToJson(const QVector<Track> &tracks) {
         for (const Key &key : track.keys) {
             const QJsonValue value = channelSize(track.channel) == 3 ? QJsonValue(toArray(key.value))
                                                                      : QJsonValue(shortest(key.value.x()));
-            keys << QJsonObject{{"frame", key.frame}, {"value", value}, {"ease", easeName(key.ease)}};
+            keys << QJsonObject{{"frame", key.frame}, {"value", value}, {"ease", easeToJson(key.ease)}};
         }
         list << QJsonObject{{"channel", keyedName(track.of())}, {"keys", keys}};
     }
@@ -180,11 +180,14 @@ bool tracksFromJson(const QJsonValue &value, const SceneObject &object, const QS
             if (!keyValueFromJson(json.value("value"), track.channel, &key.value))
                 return badKey("value");
             if (json.contains("ease")) {
-                const QString ease = json.value("ease").toString();
-                if (!json.value("ease").isString())
-                    return badKey("ease");
-                if (!easeFromName(ease, &key.ease)) {
-                    *error = {SceneError::UnknownEase, {number, place, keyPlace, ease}};
+                const QJsonValue ease = json.value("ease");
+                if (!easeFromJson(ease, &key.ease)) {
+                    if (ease.isArray())
+                        *error = {SceneError::BadCurve, {number, place, keyPlace}};
+                    else if (ease.isString())
+                        *error = {SceneError::UnknownEase, {number, place, keyPlace, ease.toString()}};
+                    else
+                        return badKey("ease");
                     return false;
                 }
             }

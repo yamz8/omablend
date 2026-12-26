@@ -38,9 +38,21 @@ Item {
         { ease: "overshoot", tip: qsTr("Overshoot") },
         { ease: "bounce", tip: qsTr("Bounce") }
     ]
+    // One that none of the buttons gives, as only an agent does so far: a curve
+    // by its numbers, "[0.3, 0, 0.1, 1]", or a name with no button. It has a
+    // button of its own while it is chosen, which shows it and does nothing.
+    readonly property bool ownEase: hasSelectedKeys && ease !== "" && !eases.some(one => one.ease === ease)
+    readonly property var otherEases: ({
+        anticipate: qsTr("Draws back first"),
+        anticipateOvershoot: qsTr("Draws back first, then overshoots"),
+        elastic: qsTr("Swings past and back")
+    })
+    readonly property string ownTip: otherEases[ease] || qsTr("A curve of its own: %1").arg(ease.replace(/[\[\]]/g, ""))
     property string easePointed: ""
     readonly property string easeHint: {
         const shown = easePointed !== "" ? easePointed : hasSelectedKeys ? ease : ""
+        if (ownEase && shown === ease)
+            return qsTr("Between keys: %1").arg(ownTip)
         const found = eases.find(one => one.ease === shown)
         return found ? qsTr("Between keys: %1").arg(found.tip) : ""
     }
@@ -229,6 +241,33 @@ Item {
                     g.quadraticCurveTo(cx + 0.5, cy + 3, cx + 3, cy - 4)
                     g.quadraticCurveTo(cx + 4.5, cy - 1, cx + 6, cy - 4)
                     g.stroke()
+                } else if (button.glyph === "anticipate") {
+                    g.moveTo(cx - 6, cy + 2)
+                    g.bezierCurveTo(cx - 1, cy + 6, cx + 2, cy + 9, cx + 6, cy - 5)
+                    g.stroke()
+                } else if (button.glyph === "anticipateOvershoot") {
+                    g.moveTo(cx - 6, cy + 3)
+                    g.bezierCurveTo(cx, cy + 13, cx, cy - 13, cx + 6, cy - 3)
+                    g.stroke()
+                } else if (button.glyph === "elastic") {
+                    g.moveTo(cx - 6, cy + 5)
+                    g.bezierCurveTo(cx - 4, cy - 10, cx - 2.5, cy - 6, cx - 1, cy - 1)
+                    g.bezierCurveTo(cx + 0.5, cy + 2, cx + 1.5, cy - 4, cx + 3, cy - 3)
+                    g.lineTo(cx + 6, cy - 2.5)
+                    g.stroke()
+                } else if (button.glyph.startsWith("[")) {
+                    // The curve itself, made as low as it takes to be seen whole.
+                    const [x1, y1, x2, y2] = JSON.parse(button.glyph)
+                    const at = (a, b, s) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+                    const spots = []
+                    for (let i = 0; i <= 24; ++i)
+                        spots.push([at(x1, x2, i / 24), at(y1, y2, i / 24)])
+                    const low = Math.min(...spots.map(one => one[1])), high = Math.max(...spots.map(one => one[1]))
+                    spots.forEach((one, i) => {
+                        const x = cx - 6 + 12 * one[0], y = cy + 5 - 10 * (one[1] - low) / (high - low)
+                        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)
+                    })
+                    g.stroke()
                 } else if (button.glyph === "retime") {
                     // Two frames with the time between them pulled out.
                     g.moveTo(cx - 6, cy - 5); g.lineTo(cx - 6, cy + 5)
@@ -402,7 +441,9 @@ Item {
                     delegate: IconButton {
                         required property var modelData
                         objectName: "timelineEase-" + modelData.ease
-                        implicitWidth: 20
+                        // Narrower beside a ninth, so that the ruler stays where
+                        // it is as a key is pressed to be dragged.
+                        implicitWidth: timeline.ownEase ? 17 : 20
                         glyph: modelData.ease
                         tip: modelData.tip
                         enabled: timeline.hasSelectedKeys
@@ -411,6 +452,14 @@ Item {
                         onHoveredChanged: timeline.easePointed = hovered ? modelData.ease
                             : timeline.easePointed === modelData.ease ? "" : timeline.easePointed
                     }
+                }
+                IconButton {
+                    objectName: "timelineEase-own"
+                    visible: timeline.ownEase
+                    implicitWidth: 17
+                    glyph: timeline.ownEase ? timeline.ease : ""
+                    tip: timeline.ownEase ? timeline.ownTip : ""
+                    on: true
                 }
             }
         }
