@@ -247,13 +247,16 @@ Item {
     // moves, it is drawn at half the size until it rests.
     Timer {
         id: viewMoves
+        // Not its own running, which goes off and on again at every restart.
+        property bool still: true
         interval: 250
+        onTriggered: still = true
     }
     Connections {
         target: orbit
         function onChanged() {
             if (variedPicture.varying > 0)
-                viewMoves.restart()
+                viewMoves.still = false, viewMoves.restart()
         }
     }
     FrameAnimation {
@@ -261,10 +264,10 @@ Item {
         objectName: "pace"
         property bool coarse: false
         property int late: 0
-        running: viewMoves.running || (variedPicture.varying > 0 && backend.playing)
+        running: !viewMoves.still || (variedPicture.varying > 0 && backend.playing)
         onRunningChanged: coarse = false, late = 0
         onTriggered: {
-            late = frameTime > 0.04 ? late + 1 : Math.max(0, late - 1)
+            late = frameTime > 0.03 ? late + 1 : Math.max(0, late - 1)
             if (late >= 3)
                 coarse = true
         }

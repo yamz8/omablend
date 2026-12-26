@@ -258,11 +258,14 @@ private slots:
         QVERIFY(pace->setProperty("coarse", true));
         QVERIFY(view->property("explicitTextureWidth").toInt() * 2 >= view->width());
         const double half = turns(12);
+        QVERIFY(pace->property("coarse").toBool());
+        QVERIFY(view->property("explicitTextureWidth").toInt() < view->width());
         const QImage small = w.window->grabWindow();
         QTRY_VERIFY(!pace->property("running").toBool());
         QCOMPARE(view->property("explicitTextureWidth").toInt(), 0);
         const QImage large = w.window->grabWindow();
         QCOMPARE(small.size(), large.size());
+        QVERIFY(small != large);
         if (!s_out.isEmpty())
             small.save(s_out + "/varied-moving.png"), large.save(s_out + "/varied-resting.png");
         qInfo("%s: %.1f ms a picture, %.1f ms at half the size", qPrintable(size), whole, half);

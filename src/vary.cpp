@@ -375,7 +375,7 @@ QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
         painted << QVariantMap{{"name", one.name}, {"part", one.part}, {"color", one.color}};
     return {{"steps", QByteArray(reinterpret_cast<const char *>(made.steps.constData()), made.steps.size() * qsizetype(sizeof(vary::Step)))},
             {"count", int(made.steps.size())},
-            {"load", made.cost / inADraw},
+            {"load", (made.cost + besidesSteps) / inADraw},
             {"painted", painted},
             {"bumps", made.bumps},
             {"glows", made.glows},
