@@ -45,7 +45,7 @@ struct SceneCopy {
         // roots. They have the scale the object rests at in them already, so
         // the scale it has while it moves is times what undoes that.
         std::shared_ptr<const HairStrands> strands;
-        QColor tip;
+        HairColors hair;
         QVector3D unscaled{1, 1, 1};
         // What an object gives off (particles.h) is a body of its own as well,
         // in many places at once: of copies the mesh of what they are copies of,

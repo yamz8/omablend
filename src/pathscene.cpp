@@ -66,7 +66,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
             const QVector3D rest = object.hairScale.isNull() ? object.scale : object.hairScale;
             const auto undone = [](float scale) { return scale == 0 ? 0 : 1 / scale; };
             grown.unscaled = {undone(rest.x()), undone(rest.y()), undone(rest.z())};
-            grown.color = hair.color, grown.tip = hair.tip();
+            grown.color = hair.color, grown.hair = hair.colors();
             grown.material.roughness = hair.roughness;
             grown.row = int(row);
             grown.name = object.name, grown.key = object.key, grown.partName = hair.name;
@@ -87,7 +87,7 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
                    && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
-                   && a.strands == b.strands && a.tip == b.tip
+                   && a.strands == b.strands && a.hair == b.hair
                    && (a.grains == b.grains || (a.grains && b.grains && *a.grains == *b.grains));
            });
 }

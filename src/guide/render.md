@@ -54,8 +54,9 @@ the scene and glass (`transmission`) bends what is behind it. It needs no GPU
 and no display, only processor time. Check composition with `look` or a plain
 render first (indoors a plain render only evens out how much light comes in,
 and says `Indoors:`), preview with `--traced --seconds 5 --size 640x360`, and finish
-with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
-times as long where they fill the picture. Light adds up as it bounces, so a
+with `--traced --samples 256`. Add `--estimate` first for a long one: it writes
+nothing and says about how long it would take, from a few samples of up to three
+frames. While it renders, stderr says how much is left. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
 exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
 and `"shutter"` in that when the scene has motion blur; a plain render has

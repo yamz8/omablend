@@ -25,7 +25,7 @@ A lawn, on a plane 4 units across:
 ```json
 [{"op": "hair", "object": "Ground", "name": "Grass", "density": 3000, "length": 0.12, "thickness": 0.006,
   "tipThickness": 0.001, "droop": 0.25, "random": 0.7, "clump": 0.3, "clumpSize": 15,
-  "color": "#23420f", "tipColor": "#7fa83a", "roughness": 0.6}]
+  "color": "#23420f", "tipColor": "#7fa83a", "otherColor": "#6b6426", "otherTip": "#c8b45e", "otherShare": 0.15, "roughness": 0.6}]
 ```
 
 - **How much**: `strands` in all, or `density` for how many to a square unit,
@@ -47,6 +47,10 @@ A lawn, on a plane 4 units across:
 - `clump` gathers tufts, each of about `clumpSize` strands: the one thing that
   most makes fur look real. 0.2 to 0.4 for a coat, 0.8 for wet or matted.
 - `random` is how uneven it all is; 0 is a new brush.
+- **Its material is its own**, not the object's: `color` at the root, `tipColor`,
+  `roughness`; `shades` for how much strands differ in lightness (0 none, 1, up to
+  3); and `otherColor`, `otherTip` for an `otherShare` of them, as grey in a beard
+  or straw in a lawn.
 
 **Where it grows.** `part` names a material of the object's: `paint` the faces
 that are to have hair with it, in whatever colour the skin should have.

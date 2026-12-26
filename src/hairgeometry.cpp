@@ -143,16 +143,20 @@ QVariant HairRows::data(const QModelIndex &index, int role) const {
     case PositionRole: return row.position;
     case RotationRole: return row.rotation;
     case ScaleRole: return row.scale;
-    case ColorRole: return row.color;
-    case TipRole: return row.tip;
+    case ColorRole: return row.colors.root;
+    case TipRole: return row.colors.tip;
     case RoughnessRole: return row.roughness;
+    case OtherColorRole: return row.colors.otherRoot;
+    case OtherTipRole: return row.colors.otherTip;
+    case ShadesRole: return QVector3D(row.colors.otherShare, row.colors.low, row.colors.range);
     }
     return {};
 }
 
 QHash<int, QByteArray> HairRows::roleNames() const {
     return {{StrandsRole, "hairStrands"}, {PositionRole, "hairPosition"}, {RotationRole, "hairRotation"}, {ScaleRole, "hairScale"},
-            {ColorRole, "hairColor"},     {TipRole, "hairTip"},           {RoughnessRole, "hairRoughness"}};
+            {ColorRole, "hairColor"},     {TipRole, "hairTip"},           {RoughnessRole, "hairRoughness"},
+            {OtherColorRole, "hairOtherColor"}, {OtherTipRole, "hairOtherTip"}, {ShadesRole, "hairShades"}};
 }
 
 void HairRows::put(const QVector<Row> &rows) {
@@ -197,7 +201,7 @@ void ShownHair::updatePolish() {
             for (int i = 0; i < int(object.hairs.size()); ++i)
                 if (const auto strands = hairStrands(object, i)) {
                     const Hair &hair = object.hairs[i];
-                    rows << HairRows::Row{strands, object.position, object.rotation, grownBy(object), hair.color, hair.tip(), hair.roughness};
+                    rows << HairRows::Row{strands, object.position, object.rotation, grownBy(object), hair.colors(), hair.roughness};
                 }
         }
     m_rows->put(rows);

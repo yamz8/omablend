@@ -24,6 +24,7 @@
 //   hovers   it stands a little over what it should stand on
 //   bends    a joint loses its room, or skin is stretched
 //   loops    the end doesn't meet the beginning
+//   focus    what the camera looks at is out of focus (see motionlens.h)
 QStringList motionKinds();
 // And the word for all of them.
 inline const QString everyMotion = QStringLiteral("motion");

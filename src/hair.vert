@@ -4,6 +4,7 @@
 VARYING vec3 outward;
 VARYING vec3 lengthwise;
 VARYING vec2 strand; // How far along, and the strand's own shade.
+VARYING float other; // 1 for a strand of the other colour, as HairColors::isOther() has it.
 
 void MAIN()
 {
@@ -26,5 +27,6 @@ void MAIN()
     outward = NORMAL_MATRIX * NORMAL;
     lengthwise = (MODEL_MATRIX * vec4(TANGENT, 0.0)).xyz;
     strand = vec2(UV0.y, UV1.x);
+    other = fract(UV1.x * 3571.0) < shades.x ? 1.0 : 0.0;
     POSITION = PROJECTION_MATRIX * place;
 }
