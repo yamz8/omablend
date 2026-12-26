@@ -451,8 +451,8 @@ private slots:
         const auto drawn = [&](const QString &name, const QString &texture, const QString &fields, const QStringList &how = {}) {
             Backend backend;
             [&] { make(&backend, texture, {}, fields); }();
-            if (how.contains("--traced"))
-                backend.setHalo(true);
+            if (name.endsWith("dark"))
+                apply(backend, "[{'op': 'scene', 'halo': true, 'environment': {'kind': 'studio', 'strength': 0}}]");
             const QString scene = path(name + ".omablend"), image = path(name + ".png.png");
             QByteArray said;
             if (!backend.saveAs(scene) || !run(QStringList{"render", scene, image, "--size", "128x128"} + how, &said))
@@ -478,11 +478,11 @@ private slots:
             const QImage halo = drawn("q-halo", texture, "'emission': 4, 'color': '#ffffff'"), none = drawn("q-none", texture, "'emission': 0, 'color': '#ffffff'");
             const float beside = mean(halo, 0.45, 0.4, 0.48, 0.6)[1] - mean(none, 0.45, 0.4, 0.48, 0.6)[1], far = mean(halo, 0.03, 0.4, 0.06, 0.6)[1] - mean(none, 0.03, 0.4, 0.06, 0.6)[1];
             QVERIFY2(beside > 0.05 && beside > 5 * std::abs(far), qPrintable(QString("%1 %2 %3").arg(texture).arg(beside).arg(far)));
-            // And the same in a traced render that is asked for one: over black, as
-            // the two light a surface unlike, and a halo shows less on a bright one.
+            // And the same in a traced render that is asked for one: in the dark, as
+            // the two light a surface unlike.
             if (!PathTrace::available())
                 continue;
-            const QString dark = QString("'emission': 4, 'color': '%1'").arg(texture.contains("image") ? "#ffffff" : "#000000");
+            const QString dark = "'emission': 4, 'color': '#ffffff'";
             const float quick = mean(drawn("q-dark", texture, dark), 0.45, 0.4, 0.48, 0.6)[1],
                         traced = mean(drawn("t-dark", texture, dark, {"--traced", "--samples", "64"}), 0.45, 0.4, 0.48, 0.6)[1];
             QVERIFY2(quick > 0.05f && std::abs(traced - quick) < 0.3f * quick, qPrintable(QString("%1 traced %2 drawn %3").arg(texture).arg(traced).arg(quick)));
