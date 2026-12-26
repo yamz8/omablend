@@ -74,6 +74,7 @@ const char *host =
     "            onKeysMoveRequested: (d, copy) => host.record(\"move \" + d + \" \" + copy)\n"
     "            onKeysDeleteRequested: host.record(\"delete\")\n"
     "            onEaseRequested: e => host.record(\"ease \" + e)\n"
+    "            onCurveRequested: b => host.record(\"curve \" + b.objectName)\n"
     "        }\n"
     "    }\n"
     "}\n";
@@ -486,11 +487,13 @@ private slots:
         s.settle();
         const double before = s.xOf(10);
         QQuickItem *own = s.item("timelineEase-own");
-        QVERIFY(own && !own->isVisible());
+        QVERIFY(own && own->isVisible() && !own->isEnabled());
         s.set("selectedKeys", QVariantList{10});
         s.set("ease", "linear");
         s.settle();
-        QVERIFY(!own->isVisible());
+        QVERIFY(own->isEnabled());
+        QVERIFY(!own->property("on").toBool());
+        QCOMPARE(own->property("tip").toString(), QString("Shape the curve"));
         QStringList said;
         for (const char *ease : {"[0.68, -0.6, 0.32, 1.6]", "[0, 0, 0, 0]", "anticipate", "anticipateOvershoot", "elastic"}) {
             s.set("ease", ease);
@@ -506,10 +509,11 @@ private slots:
         QVERIFY2(said[0].contains("0.68, -0.6, 0.32, 1.6"), qPrintable(said[0]));
         QCOMPARE(QSet<QString>(said.cbegin(), said.cend()).size(), 5);
         s.click("timelineEase-own");
-        QVERIFY(s.log().isEmpty());
+        QCOMPARE(s.log(), QStringList{"curve timelineEase-own"});
         s.set("selectedKeys", QVariantList());
         s.settle();
-        QVERIFY(!own->isVisible());
+        QVERIFY(!own->isEnabled());
+        QVERIFY(!own->property("on").toBool());
         QVERIFY(s.clean());
     }
 

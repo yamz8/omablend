@@ -4,9 +4,11 @@
 
 #include "flow.h"
 
+#include <QAccessible>
 #include <QOpenGLContext>
 #include <QElapsedTimer>
 #include <QQuickItemGrabResult>
+#include <QSignalSpy>
 
 #include "builtinrecipes.h"
 #include "gpu.h"
@@ -32,6 +34,37 @@ bool openBoard(Flow &w) {
     QTest::qWait(50);
     return w.item("recipeBoard")->isVisible() && w.item("recipeBoardCanvas")->hasActiveFocus();
 }
+} // namespace
+
+namespace {
+// A cube on its way from 0 to 10 between the frames 1 and 13 and on to 20 at
+// 25, half way to the first, with that key selected.
+struct CurveScene {
+    Flow &w;
+    int cube;
+    explicit CurveScene(Flow &flow) : w(flow), cube(flow.backend.add("cube", {0, 0.5f, 0})) {
+        for (int i = 0; i < 3; ++i)
+            w.backend.setKeyAt(cube, "position", 1 + 12 * i, {10.0f * float(i), 0.5f, 0});
+        w.backend.select(cube);
+        w.backend.setCurrentFrame(7);
+        w.window->setProperty("keySelection", QVariantList{1});
+    }
+    float shown() const { return w.backend.objects()[0].position.x(); }
+    QObject *editor() const { return w.window->findChild<QObject *>("curveEditor"); }
+    // Whether one step back these keys had this ease. Counting every step would
+    // take back the keys too, and with them what is selected.
+    bool lastStepWas(const QList<int> &frames, const QString &ease) {
+        w.backend.undo();
+        const bool was = w.backend.keyEase(frames) == ease;
+        w.backend.redo();
+        return was;
+    }
+    bool open() {
+        w.window->setProperty("keySelection", QVariantList{1});
+        w.click(w.item("timelineEase-own"));
+        return QTest::qWaitFor([&] { return editor()->property("opened").toBool(); });
+    }
+};
 } // namespace
 
 class WindowTests : public QObject {
@@ -536,6 +569,205 @@ private slots:
         QTest::mouseMove(w.window, w.center(w.viewport()));
         QTRY_COMPARE(w.text("statusQuiet"), QString("Between keys: Linear"));
         QVERIFY(w.clean());
+    }
+
+    // The curve between two keys, pulled by its handles in the window: the scene
+    // follows, letting go is one step, and Escape puts it back and stays there.
+    void theCurveIsPulledAbout() {
+        Flow w;
+        QVERIFY(w.load());
+        CurveScene scene(w);
+        const float before = scene.shown();
+        QCOMPARE(before, 5.0f);
+        // Without keys selected there is nothing to shape.
+        w.window->setProperty("keySelection", QVariantList());
+        w.click(w.item("timelineEase-own"));
+        QVERIFY(!scene.editor()->property("active").toBool());
+
+        QVERIFY(scene.open());
+        QVERIFY(w.item("curveHandle1")->hasActiveFocus());
+        QVERIFY(!w.idle());
+        // From the ready one it was, which a curve is the same as.
+        QCOMPARE(w.text("curveName"), QString("Smooth"));
+        const QPoint from = w.center(w.item("curveHandle1"));
+        const double unit = w.item("curvePlot")->property("unit").toDouble();
+        const auto to = [&](double right, double up) { return from + QPoint(qRound(right * unit), qRound(-up * unit)); };
+        QTest::mousePress(w.window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(w.window, to(0.2, 0));
+        QTest::mouseMove(w.window, to(0.4, 0));
+        QVERIFY2(scene.shown() < before - 0.5f, qPrintable(QString::number(scene.shown())));
+        QCOMPARE(w.backend.keyEase({1}), QString("smooth"));
+        // Past the side it stays at it, and it may go under the square.
+        QTest::mouseMove(w.window, to(2, -0.25));
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, to(2, -0.25));
+        const QJsonArray made = QJsonDocument::fromJson(w.backend.keyEase({1}).toUtf8()).array();
+        QCOMPARE(made.size(), 4);
+        QCOMPARE(made[0].toDouble(), 1.0);
+        QVERIFY2(std::abs(made[1].toDouble() + 0.25) < 0.02, qPrintable(w.backend.keyEase({1})));
+        QCOMPARE(made[3].toDouble(), 1.0);
+        QVERIFY(w.item("timelineEase-own")->property("on").toBool());
+        QVERIFY(scene.lastStepWas({1}, "smooth"));
+
+        // Taken back in the middle, and the rest of that pull changes nothing.
+        const QString kept = w.backend.keyEase({1});
+        const float there = scene.shown();
+        const QPoint second = w.center(w.item("curveHandle2"));
+        QTest::mousePress(w.window, Qt::LeftButton, {}, second);
+        QTest::mouseMove(w.window, second + QPoint(-20, 60));
+        QVERIFY(scene.shown() != there);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(scene.shown(), there);
+        QTest::mouseMove(w.window, second + QPoint(-40, 80));
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, second + QPoint(-40, 80));
+        QCOMPARE(scene.shown(), there);
+        QCOMPARE(w.backend.keyEase({1}), kept);
+        QVERIFY(scene.lastStepWas({1}, "smooth"));
+        QVERIFY(scene.editor()->property("active").toBool());
+        // With nothing pulled it closes.
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!scene.editor()->property("visible").toBool());
+        QVERIFY(w.viewport()->hasActiveFocus());
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.keyEase({1}), QString("smooth"));
+        QCOMPARE(scene.shown(), before);
+        QVERIFY(w.clean());
+    }
+
+    // A key on a curve dragged along the timeline: the button shows its curve as
+    // it is pressed, the ruler stays where it is under the pointer, and the key
+    // lands where it is let go with the curve it had.
+    void aKeyOnACurveIsDraggedInTheTimeline() {
+        Flow w;
+        QVERIFY(w.load());
+        CurveScene scene(w);
+        w.window->resize(w.window->minimumSize());
+        const QString own = "[0.7, 0, 0.1, 1]";
+        QVERIFY(w.backend.setKeyEase({13}, own));
+        w.window->setProperty("keySelection", QVariantList());
+        QTest::qWait(100);
+        auto *timeline = w.item("timeline");
+        auto *button = w.item("timelineEase-own");
+        QVERIFY(button->isVisible() && !button->isEnabled() && !button->property("on").toBool());
+        const auto spot = [&](int frame) {
+            QVariant x;
+            QMetaObject::invokeMethod(timeline, "xOf", Q_RETURN_ARG(QVariant, x), Q_ARG(QVariant, frame));
+            return timeline->mapToScene({x.toDouble(), 50}).toPoint();
+        };
+        const QPoint from = spot(13), to = spot(60);
+        QTest::mousePress(w.window, Qt::LeftButton, {}, from);
+        QTest::qWait(100);
+        QVERIFY(button->property("on").toBool());
+        QCOMPARE(button->property("glyph").toString(), own);
+        QVERIFY(button->property("tip").toString().contains("0.7, 0, 0.1, 1"));
+        QCOMPARE(spot(13), from);
+        QTest::mouseMove(w.window, (from + to) / 2);
+        QTest::mouseMove(w.window, to);
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, to);
+        const QList<int> frames = w.backend.keyFrames();
+        QCOMPARE(frames.size(), 3);
+        // A pixel is more than a frame in the smallest window.
+        QVERIFY2(std::abs(frames.last() - 60) <= 2, qPrintable(QString::number(frames.last())));
+        QCOMPARE(w.backend.keyEase({frames.last()}), own);
+        QVERIFY(button->property("on").toBool());
+        w.backend.undo();
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{1, 13, 25}));
+        QCOMPARE(w.backend.keyEase({13}), own);
+        QVERIFY(w.clean());
+    }
+
+    // The same without a pointer, for every key selected, and the ready ones.
+    void theCurveIsReachedByTheKeyboard() {
+        Flow w;
+        QVERIFY(w.load());
+        CurveScene scene(w);
+        w.backend.setKeyEase({13}, "linear");
+        w.window->setProperty("keySelection", QVariantList{1, 13});
+        auto *button = w.item("timelineEase-own");
+        QTRY_VERIFY(button->isEnabled());
+        button->forceActiveFocus(Qt::TabFocusReason);
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(scene.editor()->property("opened").toBool());
+        QCOMPARE(w.text("curveName"), QString("The keys go on in different ways"));
+        QVERIFY(w.item("curveHandle1")->hasActiveFocus());
+        w.key(Qt::Key_Right);
+        w.key(Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(w.backend.keyEase({1, 13}), QString("[0.34, -0.1, 0.67, 1]"));
+        QVERIFY(scene.lastStepWas({1, 13}, "[0.34, 0, 0.67, 1]"));
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.item("curveHandle2")->hasActiveFocus());
+        // Held down it is one step, and Escape before it is let go puts it back.
+        QTest::keyPress(w.window, Qt::Key_Up);
+        QTest::keyPress(w.window, Qt::Key_Up);
+        QTest::keyRelease(w.window, Qt::Key_Up);
+        QCOMPARE(w.backend.keyEase({1, 13}), QString("[0.34, -0.1, 0.67, 1.02]"));
+        QVERIFY(scene.lastStepWas({1, 13}, "[0.34, -0.1, 0.67, 1]"));
+        QTest::keyPress(w.window, Qt::Key_Left);
+        w.key(Qt::Key_Escape);
+        QTest::keyRelease(w.window, Qt::Key_Left);
+        QCOMPARE(w.backend.keyEase({1, 13}), QString("[0.34, -0.1, 0.67, 1.02]"));
+        QVERIFY(scene.editor()->property("active").toBool());
+        // The objects stay chosen: none of these keys were the window's.
+        QCOMPARE(w.backend.selectedCount(), 1);
+        for (const char *name : {"anticipate", "anticipateOvershoot", "elastic", "bounce", "constant"}) {
+            auto *ready = w.item(QString("curveReady-%1").arg(name));
+            QVERIFY(ready);
+            ready->forceActiveFocus(Qt::TabFocusReason);
+            w.key(Qt::Key_Return);
+            QCOMPARE(w.backend.keyEase({1, 13}), QString(name));
+            QVERIFY(ready->property("on").toBool());
+        }
+        // What the screen reader is told.
+        auto *said = QAccessible::queryAccessibleInterface(w.item("curveHandle1"));
+        QVERIFY(said);
+        QCOMPARE(said->text(QAccessible::Name), QString("First handle: 0.33 of the time, 0 of the way"));
+        // The keys gone, by an agent perhaps, it has nothing to be about.
+        w.backend.deleteKeys({1, 13});
+        QTRY_VERIFY(!scene.editor()->property("visible").toBool());
+        QVERIFY(w.clean());
+    }
+
+    // Whole inside the window at its smallest and at a large one, over the
+    // timeline, also mirrored and as the window is made smaller under it.
+    void theCurveFitsTheWindow() {
+        for (const char *mode : {"dark", "light"}) {
+            Flow w(QByteArray(mode) == "light"
+                ? "mode = \"light\"\naccent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nselection = \"#ccd0da\"\n"
+                : "mode = \"dark\"\naccent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\nselection = \"#33467c\"\n");
+            QCOMPARE(w.theme.light(), QByteArray(mode) == "light");
+            QVERIFY(w.load());
+            CurveScene scene(w);
+            w.window->resize(1400, 900);
+            QVERIFY(scene.open());
+            w.backend.setKeyEase({1}, "[0.68, -0.6, 0.32, 1.6]");
+            const auto inside = [&] {
+                const QRectF whole(QPointF(), QSizeF(w.window->size()));
+                auto *content = scene.editor()->property("contentItem").value<QQuickItem *>();
+                const QRectF at = content->mapRectToScene(QRectF(0, 0, content->width(), content->height()));
+                return whole.contains(at.adjusted(-12, -12, 12, 12)) && at.bottom() < w.item("timeline")->mapToScene({0, 0}).y()
+                    && content->width() >= content->implicitWidth();
+            };
+            for (const QSize &size : {QSize(1400, 900), w.window->minimumSize()}) {
+                w.window->resize(size);
+                QTRY_VERIFY(inside());
+                QTest::qWait(300);
+                if (s_out.isEmpty())
+                    continue;
+                // Of the items, as an offscreen window's own surface never
+                // grows past the size it began with.
+                const auto grab = w.window->contentItem()->grabToImage();
+                QVERIFY(grab);
+                QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);
+                QVERIFY(ready.wait());
+                QVERIFY(grab->saveToFile(QString("%1/curve-%2-%3.png").arg(s_out, mode).arg(size.width())));
+            }
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+            QTRY_VERIFY(inside());
+            // Time still runs to the right.
+            QVERIFY(w.center(w.item("curveHandle1")).x() > w.center(w.item("curveHandle2")).x());
+            w.backend.setKeyEase({1}, "easeIn");
+            QTRY_VERIFY(w.center(w.item("curveHandle1")).x() < w.center(w.item("curveHandle2")).x());
+            QVERIFY(w.clean());
+        }
     }
 
     // Each vertex's square is told how near its nearest neighbour is, so that it
