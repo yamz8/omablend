@@ -8,7 +8,7 @@ import QtQuick3D as Q3D
 // from where the camera is even when it has no perspective, and how deep its
 // creases are as if it had some. So the eye is put at least 200 times that
 // height farther back, where all lines of sight are as good as one way, and
-// farther than it sees ahead, where depth is as good as even; and what is
+// farther than it sees ahead for a render, where depth is as good as even; and what is
 // between there and the camera isn't drawn. Nothing else tells the difference.
 //
 // With a lens it is the eye at one point of it, as in RenderScene.qml: moved
@@ -44,9 +44,12 @@ Q3D.Node {
     readonly property alias eye: eye
 
     readonly property real far: Math.max(reach, 1.01 * farthest)
+    // Whether creases are darkened. Where they aren't it is exactly 200 heights,
+    // which editfaces.vert goes by.
+    property bool creases: false
     // Any farther than a thousand heights and the numbers would be too coarse for
     // the smallest it shows.
-    readonly property real back: Math.max(200 * height, Math.min(4 * far, 1000 * height))
+    readonly property real back: !creases ? 200 * height : Math.max(200 * height, Math.min(4 * far, 1000 * height))
     readonly property vector2d slant: Qt.vector2d(shift.x / Math.max(0.001, focus), shift.y / Math.max(0.001, focus))
     // The slant as a turn, a stretch and a turn: with s how much it leans, the
     // parts of [1 s; 0 1], in the plane it leans in.
@@ -66,6 +69,7 @@ Q3D.Node {
         scale: Qt.vector3d(standing.stretch, 1, 1 / standing.stretch)
         Q3D.OrthographicCamera {
             id: eye
+            layers: Q3D.ContentLayer.LayerAll
             rotation: standing.turned(Qt.vector3d(0, 1, 0), standing.inward * 180 / Math.PI).times(standing.turned(Qt.vector3d(0, 0, 1), -standing.aside))
             horizontalMagnification: standing.pixels / standing.height / standing.unit
             verticalMagnification: horizontalMagnification

@@ -182,6 +182,10 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
         }
         if (!channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera())
             || (channel == Channel::Scale && !object.hasScale())) {
+            if (channel == Channel::Height && object.kind == "area") {
+                *error = nameOf(object) + " is an area light, whose height can't be keyed: it is the same in every frame.";
+                return false;
+            }
             *error = QString("%1 is %2, which has no %3 channel").arg(nameOf(object), kindOf(object), name);
             return false;
         }

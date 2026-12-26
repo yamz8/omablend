@@ -139,6 +139,7 @@ Q3D.View3D {
                             (1 - 2 * view.region.y - view.region.height) / 2 * view.parallelHeight)
         shift: view.lensOn ? view.lensShift : Qt.vector2d(0, 0)
         focus: view.lensFocus
+        creases: true
     }
     // The eye on the lens: placed and turned as the camera, moved across
     // its view, and its frustum's window at the near plane slid back by as

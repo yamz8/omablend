@@ -153,7 +153,7 @@ private slots:
         QTest::newRow("a light's of nothing") << "{'op': 'add', 'kind': 'area', 'height': 0}" << "0.001";
         QTest::newRow("key a view angle") << "{'op': 'key', 'object': 'Camera', 'channel': 'fov', 'frame': 1, 'value': 40}" << "no perspective";
         QTest::newRow("key nothing") << "{'op': 'key', 'object': 'Camera', 'channel': 'height', 'frame': 1, 'value': 0}" << "0.001";
-        QTest::newRow("key on a light") << "{'op': 'add', 'kind': 'area', 'name': 'Panel'}, {'op': 'key', 'object': 'Panel', 'channel': 'height', 'frame': 1, 'value': 2}" << "no height channel";
+        QTest::newRow("key on a light") << "{'op': 'add', 'kind': 'area', 'name': 'Panel'}, {'op': 'key', 'object': 'Panel', 'channel': 'height', 'frame': 1, 'value': 2}" << "height can't be keyed";
         QTest::newRow("under keys") << "{'op': 'key', 'object': 'Camera', 'channel': 'height', 'frame': 1, 'value': 2}, {'op': 'set', 'object': 'Camera', 'height': 0}" << "unkey";
         QTest::newRow("no value to key") << "{'op': 'add', 'kind': 'camera', 'name': 'Wide'}, {'op': 'key', 'object': 'Wide', 'channel': 'height', 'frame': 1}" << "give a value";
     }
@@ -347,7 +347,7 @@ private slots:
         Backend backend;
         QVERIFY(apply(backend, "[{'op': 'scene', 'width': 640, 'height': 480}]"));
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Near', 'position': [-1, 0.5, 3], 'rotation': [0, 30, 0], 'color': '#ff0000'},"
-                               "{'op': 'add', 'kind': 'cube', 'name': 'Far', 'position': [1, 0.5, -20], 'rotation': [0, 20, 0], 'color': '#00ff00'},"
+                               "{'op': 'add', 'kind': 'cube', 'name': 'Far', 'position': [-3.3, -5.2, -14.5], 'rotation': [0, 20, 0], 'color': '#00ff00'},"
                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [3, 4, 8], 'lookAt': [0, 0, 0], 'height': 9}]"));
         QVERIFY(save(backend, "agree.omablend"));
         const QImage slow = traced(backend, {640, 480});
@@ -361,6 +361,8 @@ private slots:
             for (int x = 0; x < 640; ++x)
                 if (const int row = scene.hit(view, x + 0.5, y + 0.5).row; row == 0 || row == 1)
                     seen[row] |= QRect(x, y, 1, 1);
+        for (int c : {0, 1})
+            QVERIFY2(seen[c].width() > 40 && seen[c].right() < 600, told(seen[c]));
         for (int c : {0, 1})
             QVERIFY2(nearly(boxOf(slow, c), seen[c]), told(boxOf(slow, c)) + " and " + told(seen[c]));
 
@@ -402,6 +404,7 @@ private slots:
         const QImage tracedPart = traced(backend, QImage(at("part.png")).size(), {0.5, 0, 0.5, 0.5});
         QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Camera', 'blur': 0}]"));
         const QRect expected = boxOf(traced(backend, tracedPart.size(), {0.5, 0, 0.5, 0.5}), 1);
+        QVERIFY(expected.width() > 40);
         QVERIFY2(nearly(part, expected), told(part) + " and " + told(expected));
     }
 
