@@ -70,6 +70,9 @@ struct ObjectLook {
     PolyMesh mesh;
     QString shading;
     QVariantMap texture;
+    // What varies over the surface by itself (varyMap() in vary.h), without what
+    // is each object's own. Its scale is that at rest over the one it has.
+    QVariantMap vary;
     // How the texture lies depends on these; not set without one.
     QString kind;
     QVector3D scale{1, 1, 1};
@@ -85,6 +88,7 @@ class ObjectGroup : public QObject {
     Q_PROPERTY(QVariant mesh READ mesh NOTIFY lookChanged)
     Q_PROPERTY(QString shading READ shading NOTIFY lookChanged)
     Q_PROPERTY(QVariantMap texture READ texture NOTIFY lookChanged)
+    Q_PROPERTY(QVariantMap vary READ vary NOTIFY lookChanged)
     Q_PROPERTY(QString kind READ kind NOTIFY lookChanged)
     Q_PROPERTY(QVector3D objectScale READ objectScale NOTIFY lookChanged)
     Q_PROPERTY(double metallic READ metallic NOTIFY lookChanged)
@@ -111,6 +115,9 @@ public:
         QVector3D position, rotation, scale{1, 1, 1};
         QColor color;
         bool visible = true, selected = false, active = false;
+        // How it stands at rest, where its material varies.
+        QVector3D up{0, 1, 0};
+        float number = 0;
         InstanceTable::Entry entry;
         // The ball round it in the scene.
         QVector3D middle;
@@ -125,6 +132,7 @@ public:
     QVariant mesh() const { return QVariant::fromValue(m_look.mesh); }
     QString shading() const { return m_look.shading; }
     QVariantMap texture() const { return m_look.texture; }
+    QVariantMap vary() const { return m_look.vary; }
     QString kind() const { return m_look.kind; }
     QVector3D objectScale() const { return m_look.scale; }
     double metallic() const { return m_look.metallic; }

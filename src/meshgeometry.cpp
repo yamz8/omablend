@@ -7,6 +7,7 @@
 #include "materialparts.h"
 #include "sculpttool.h"
 #include "texcoords.h"
+#include "varytexture.h"
 
 namespace {
 // How a texture as QML has it (see textureMap()) lies.
@@ -288,11 +289,11 @@ void MeshGeometry::setMesh(const QVariant &value) {
         || (own && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh))
         || (!own && !mesh.unbent.isEmpty() && mesh.unbent == m_mesh.unbent && !laidByItsOwn(m_mesh, textureFit(m_texture)));
     // A part of a surface is cut from all of it, so it is made anew.
-    const bool dragged = m_part < 0 && m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
+    const bool dragged = m_part < 0 && m_built && (m_brushes || !needsPoints()) && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
     m_built = true;
-    if (!dragged || !follow())
+    if (!dragged || (!m_brushes && needsPoints()) || !follow())
         rebuild();
     emit meshChanged();
 }
@@ -450,10 +451,63 @@ void MeshGeometry::rebuild() {
         for (const QVector<QVector2D> &face : std::as_const(laid))
             m_uvs += face;
     }
-    if (m_part >= 0)
-        draw(trianglesOfPart(triangles, partOfFaces(m_mesh, m_partCount), m_part));
+    const Mesh shown = m_part >= 0 ? trianglesOfPart(triangles, partOfFaces(m_mesh, m_partCount), m_part) : triangles;
+    if (needsPoints())
+        drawWithPoints(shown);
     else
-        draw(triangles);
+        draw(shown);
+}
+
+QQuick3DTextureData *MeshGeometry::points() const { return m_pointed ? m_points : nullptr; }
+
+void MeshGeometry::setVary(const QVariantMap &vary) {
+    if (vary == m_vary)
+        return;
+    const bool another = vary.value("painted") != m_vary.value("painted") || vary.isEmpty() != m_vary.isEmpty();
+    m_vary = vary;
+    m_painted = {};
+    for (const QVariant &one : vary.value("painted").toList()) {
+        const QVariantMap painted = one.toMap();
+        m_painted.painted << MaterialVary::Painted{painted.value("name").toString(), painted.value("part").toInt(), painted.value("color").toBool()};
+    }
+    if (m_built && another)
+        rebuild();
+    emit varyChanged();
+}
+
+bool MeshGeometry::needsPoints() const { return !m_vary.isEmpty() && VaryCorners::needed(m_mesh, m_painted); }
+
+// Each triangle with corners of its own, numbered, and what is known of each in
+// a picture of numbers.
+void MeshGeometry::drawWithPoints(const Mesh &triangles) {
+    dropBlocks();
+    clear();
+    Mesh apart;
+    const qsizetype corners = triangles.indices.size();
+    apart.positions.reserve(corners), apart.normals.reserve(corners), apart.indices.reserve(corners);
+    for (qsizetype i = 0; i < corners; ++i) {
+        const quint32 from = triangles.indices[i];
+        apart.positions << triangles.positions[from], apart.normals << triangles.normals[from], apart.indices << quint32(i);
+        if (!triangles.texcoords.isEmpty())
+            apart.texcoords << triangles.texcoords[from], apart.tangents << triangles.tangents[from], apart.binormals << triangles.binormals[from];
+    }
+    const int plain = plainFloats(apart);
+    putAll(this, apart, plain + 2, [&](float *out, qsizetype i) {
+        out = writePlain(out, apart, i);
+        *out++ = float(i), *out++ = 0;
+        return out;
+    });
+    layOutFloats(this, plain, false);
+    setStride((plain + 2) * int(sizeof(float)));
+    addAttribute(Attribute::TexCoord1Semantic, plain * int(sizeof(float)), Attribute::F32Type);
+    if (!m_points) {
+        m_points = new VaryPoints;
+        m_points->QObject::setParent(this);
+    }
+    m_points->put(VaryCorners::of(m_mesh, triangles, m_shading, m_painted));
+    if (!std::exchange(m_pointed, true))
+        emit pointsChanged();
+    update();
 }
 
 void MeshGeometry::draw(const Mesh &triangles) {
@@ -465,6 +519,8 @@ void MeshGeometry::draw(const Mesh &triangles) {
     }
     dropBlocks();
     clear();
+    if (std::exchange(m_pointed, false))
+        emit pointsChanged();
     putAll(this, triangles, floatsIn(triangles), [&](float *out, qsizetype i) { return write(out, triangles, i); });
     layOut(this, triangles);
     update();

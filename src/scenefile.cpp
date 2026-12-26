@@ -548,7 +548,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
-            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "parts"})
+            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "vary", "parts"})
                 if (entry.contains(field))
                     return bad(field);
             for (const QString &field : layerFields())

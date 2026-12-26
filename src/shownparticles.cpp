@@ -276,7 +276,7 @@ void ShownParticles::updatePolish() {
                       {"objectScale", from.scale}, {"parts", role(Backend::PartsRole)}, {"texture", role(Backend::TextureRole)},
                       {"color", from.color}, {"metallic", from.material.metallic}, {"roughness", from.material.roughness},
                       {"emission", from.material.emission}, {"transmission", from.material.transmission}, {"ior", from.material.ior},
-                      {"clearcoat", from.material.layers.clearcoat}, {"clearcoatRoughness", from.material.layers.clearcoatRoughness}};
+                      {"clearcoat", from.material.layers.clearcoat}, {"clearcoatRoughness", from.material.layers.clearcoatRoughness}, {"vary", role(Backend::VaryRole)}};
             triangles = trianglesOf(from);
         }
         group->show(cloud, object, triangles, backend->momentAhead());

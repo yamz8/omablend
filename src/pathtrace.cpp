@@ -54,6 +54,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -223,6 +224,13 @@ struct Body : Stance {
     // from 1, for the passes.
     int row = -1, material = 0;
     qsizetype from = 0; // Its place in the copy of the scene.
+    // What its material changes over the surface by itself (vary.h), and what is
+    // known of its corners where the form doesn't say it.
+    std::shared_ptr<const MaterialVary::Made> vary;
+    std::shared_ptr<const VaryCorners> corners;
+    VaryStance rest;
+    // Its glow at a corner, before the layers: what they start from.
+    float ownEmission = 0;
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there. Of its mesh's area for one that moves, as its own
     // may change on the way.
@@ -257,6 +265,10 @@ struct GlowTriangle {
     int body;
     float density = 0;
     QVector2D at, along, up; // The image at a, and how it changes along ab and ac.
+    // Of one whose glow varies: which triangle of its form it is of, where in that
+    // it begins, and how much of its sides it has.
+    unsigned own = 0;
+    float u = 0, v = 0, side = 1;
 };
 
 // A sun, or a lamp with a place.
@@ -1496,6 +1508,7 @@ private:
             body.copy = true;
             dress(object, *form, &body);
             body.emission = object.material.emission;
+            letVary(object, like, true, &body);
             body.form = std::move(form);
         } else {
             if (!(geometry = pointsOf(grains)))
@@ -1572,6 +1585,30 @@ private:
         }
     }
 
+    // Gives a body what its material changes by itself. held is whether the form
+    // has the mesh as it is in the object.
+    void letVary(const SceneCopy::Body &object, size_t like, bool held, Body *body) {
+        if (!object.material.vary.isSet())
+            return;
+        body->vary = object.material.vary.shared();
+        body->rest = object.stance;
+        body->ownEmission = object.material.emission;
+        body->glow = body->vary->glows || object.material.emission > 0 ? V3{1, 1, 1} : V3{};
+        // How much of the light it lets through is told at each place.
+        body->transmission = std::clamp(object.material.transmission, 0.0f, 1.0f);
+        if (held && !VaryCorners::needed(object.mesh, *body->vary))
+            return;
+        std::shared_ptr<const VaryCorners> &corners = m_corners[{like, body->vary.get()}];
+        if (!corners) {
+            Mesh triangles = triangulate(object.mesh, object.shading);
+            if (object.part >= 0)
+                triangles = trianglesOfPart(triangles, partOfFaces(object.mesh, object.partCount), object.part);
+            corners = std::make_shared<const VaryCorners>(VaryCorners::of(object.mesh, triangles, object.shading, *body->vary));
+        }
+        body->corners = corners;
+    }
+    std::map<std::pair<size_t, const void *>, std::shared_ptr<const VaryCorners>> m_corners;
+
     // Gives a form that is held once a tree of its own.
     bool plant(const std::shared_ptr<Form> &form, size_t like) {
         RTCGeometry triangles = trianglesOf(*form);
@@ -1617,7 +1654,10 @@ private:
         // One that moves is held once whatever its size, as it is the place
         // that has steps then and not every corner.
         const bool moves = !object.during.isEmpty();
-        const bool once = moves || ((m_live || (m_users[like] - 1) * mesh.vertices.size() >= manyCorners) && full > 0 && size > 1e-6f * full);
+        // One whose material varies as well: that goes by the mesh as it is in the
+        // object.
+        const bool varies = object.material.vary.isSet();
+        const bool once = moves || ((m_live || varies || (m_users[like] - 1) * mesh.vertices.size() >= manyCorners) && full > 0 && size > 1e-6f * full);
         std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, once ? nullptr : &place, body);
         if (!form)
             return;
@@ -1633,6 +1673,8 @@ private:
         body.row = object.row;
         body.from = at;
         dress(object, *form, &body);
+        if (varies)
+            letVary(object, like, once, &body);
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
         if (largest(body.glow) > 0) {
@@ -1640,7 +1682,7 @@ private:
                 const V3 p = form->points[form->indices[corner]];
                 return once && !moves ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
-            const bool pictured = body.pictured = body.glowVaries() && !form->texcoords.empty();
+            const bool pictured = body.pictured = body.vary || (body.glowVaries() && !form->texcoords.empty());
             if (moves)
                 body.glowSteps = 1;
             if (pictured) {
@@ -1661,10 +1703,13 @@ private:
                 // chance is per unit of its area is known for each time.
                 const float share = moves ? meanGrown(body, triangle.normal) : 1;
                 if (pictured) {
-                    triangle.at = form->texcoords[form->indices[i]];
-                    triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
-                    triangle.up = form->texcoords[form->indices[i + 2]] - triangle.at;
-                    addGlowCells(triangle, area, share, &body);
+                    if (!form->texcoords.empty()) {
+                        triangle.at = form->texcoords[form->indices[i]];
+                        triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
+                        triangle.up = form->texcoords[form->indices[i + 2]] - triangle.at;
+                    }
+                    triangle.own = unsigned(i / 3);
+                    addGlowCells(triangle, *form, area, share, &body);
                 } else {
                     if (area > 0)
                         addGlow(triangle, area, luminance(body.glow) * share);
@@ -1702,7 +1747,7 @@ private:
     // The same for each cell of a triangle that glows with an image, by how
     // bright the image is there. A cell that is black where it is looked at
     // is never picked, and what light it has is found by chance.
-    void addGlowCells(const GlowTriangle &whole, float area, float share, Body *body) {
+    void addGlowCells(const GlowTriangle &whole, const Form &form, float area, float share, Body *body) {
         const int steps = body->glowSteps;
         const float step = 1.0f / steps;
         for (int row = 0; row < steps; ++row)
@@ -1712,12 +1757,13 @@ private:
                 GlowTriangle part = whole;
                 part.a = whole.a + whole.ab * u + whole.ac * v, part.ab = whole.ab * side, part.ac = whole.ac * side;
                 part.at = whole.at + whole.along * u + whole.up * v, part.along = whole.along * side, part.up = whole.up * side;
+                part.u = u, part.v = v, part.side = side;
                 constexpr int looks = 4;
                 V3 sum;
                 for (int i = 0; i < looks; ++i)
                     for (int j = 0; j < looks - i; ++j) {
-                        const QVector2D at = part.at + part.along * ((i + 1 / 3.0f) / looks) + part.up * ((j + 1 / 3.0f) / looks);
-                        sum += body->glowShare(at);
+                        const float along = (i + 1 / 3.0f) / looks, up = (j + 1 / 3.0f) / looks;
+                        sum += glowIn(*body, form, part, along, up);
                     }
                 const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) * share : 0;
                 body->glowDensities.push_back(brightness);
@@ -1725,6 +1771,57 @@ private:
                     addGlow(part, area * step * step, brightness);
             }
     }
+    // What the body's glow is multiplied by, so far along the sides of a triangle
+    // that gives light.
+    V3 glowIn(const Body &body, const Form &form, const GlowTriangle &triangle, float along, float up) const {
+        const QVector2D at = triangle.at + triangle.along * along + triangle.up * up;
+        if (!body.vary)
+            return body.glowShare(at);
+        const bool pictured = !form.texcoords.empty();
+        vary::Look look;
+        look.emission = body.ownEmission;
+        const V3 color = pictured && body.image.isSet() ? body.color * body.image.at(at.x(), at.y()) : body.color;
+        look.color[0] = color.x, look.color[1] = color.y, look.color[2] = color.z;
+        vary::run(body.vary->steps, inputsAt(body, form, triangle.own, triangle.u + triangle.side * along, triangle.v + triangle.side * up), &look);
+        const V3 glow = pictured && body.glowing.isSet() ? body.glowing.at(at.x(), at.y()) : V3{look.color[0], look.color[1], look.color[2]};
+        return glow * look.emission * (pictured && body.opacity.isSet() ? body.opacity.at(at) : 1.0f);
+    }
+
+    // What is known of a place on a body that varies.
+    static vary::Inputs inputsAt(const Body &body, const Form &form, unsigned triangle, float u, float v) {
+        if (body.corners)
+            return varyInputs(*body.corners, triangle, u, v, body.rest);
+        float corners[3][6];
+        for (int k = 0; k < 3; ++k) {
+            const quint32 index = form.indices[3 * size_t(triangle) + size_t(k)];
+            const float *place = form.held + 3 * size_t(index);
+            const V3 &normal = form.normals[index];
+            corners[k][0] = place[0], corners[k][1] = place[1], corners[k][2] = place[2];
+            corners[k][3] = normal.x, corners[k][4] = normal.y, corners[k][5] = normal.z;
+        }
+        return varyInputs(corners[0], corners[1], corners[2], 0, u, v, body.rest);
+    }
+
+    // What a material that varies makes of the hit, over its pictures.
+    void varied(const Body &body, const Form &form, const Stance &stance, V3 glowing, float emission, Hit *hit) const {
+        const vary::Inputs inputs = inputsAt(body, form, hit->triangle, hit->u, hit->v);
+        vary::Look look;
+        look.color[0] = hit->color.x, look.color[1] = hit->color.y, look.color[2] = hit->color.z;
+        look.roughness = hit->roughness, look.metallic = hit->metallic, look.emission = emission;
+        vary::run(body.vary->steps, inputs, &look);
+        hit->color = {look.color[0], look.color[1], look.color[2]};
+        hit->roughness = look.roughness, hit->metallic = look.metallic;
+        hit->transmission = body.transmission * (1 - look.metallic);
+        hit->glow = (body.glowing.isSet() ? glowing : hit->color) * look.emission;
+        if (!body.vary->bumps)
+            return;
+        const quint32 *corner = &form.indices[3 * size_t(hit->triangle)];
+        const auto point = [&](int k) { const float *p = form.held + 3 * size_t(corner[k]); return V3{p[0], p[1], p[2]}; };
+        const V3 a = point(0), across = stance.directed(point(1) - a), along = stance.directed(point(2) - a);
+        const auto vector = [](V3 v) { return QVector3D(v.x, v.y, v.z); };
+        hit->normal = from(bumped(vector(hit->normal), vector(across), vector(along), look.height));
+    }
+
     // Where a place in the picture is on the window a step ahead of the eye.
     float across(const Sight &eye, float x) const { return (2 * (float(m_part.x()) + x / m_settings.size.width() * float(m_part.width())) - 1) * eye.halfWidth; }
     float upwards(const Sight &eye, float y) const { return (1 - 2 * (float(m_part.y()) + y / m_settings.size.height() * float(m_part.height()))) * eye.halfHeight; }
@@ -1927,6 +2024,7 @@ private:
         hit.metallic = body.metallic, hit.roughness = body.roughness;
         hit.transmission = body.transmission, hit.ior = body.ior;
         hit.inside = behind;
+        V3 glowing{1, 1, 1};
         if (!form.texcoords.empty()) {
             const QVector2D at = form.texcoords[corner[0]] * w + form.texcoords[corner[1]] * u + form.texcoords[corner[2]] * v;
             if (body.image.isSet()) {
@@ -1936,7 +2034,7 @@ private:
                     hit.glow *= image;
             }
             if (body.glowing.isSet())
-                hit.glow *= body.glowing.at(at.x(), at.y());
+                hit.glow *= glowing = body.glowing.at(at.x(), at.y());
             if (body.metal.isSet()) {
                 hit.metallic *= body.metal.at(at.x(), at.y()).x;
                 hit.transmission *= 1 - hit.metallic;
@@ -1951,6 +2049,8 @@ private:
                     hit.normal = unit(unit(t) * bump.x + unit(b) * bump.y + hit.normal * std::max(0.05f, bump.z));
             }
         }
+        if (body.vary)
+            varied(body, form, stance, glowing, body.ownEmission + (body.grains ? body.grains->all[hit.grain].glow : 0), &hit);
         if (behind)
             hit.normal = -hit.normal, hit.smooth = -hit.smooth;
         // A smoothed or bumped normal may lean away from the eye; it is eased
@@ -2364,8 +2464,7 @@ private:
                     const V3 sent = surface.value(v, frame.in(way), &sentOn);
                     V3 glow = body.glow;
                     if (body.pictured) {
-                        const QVector2D there = triangle.at + triangle.along * (s * (1 - at.y)) + triangle.up * (s * at.y);
-                        glow *= body.glowShare(there);
+                        glow *= glowIn(body, *body.form, triangle, s * (1 - at.y), s * at.y);
                     }
                     const V3 light = sent * glow * (trust(chance, sentOn) / chance);
                     if (largest(light) > 0)

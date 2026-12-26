@@ -218,6 +218,57 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // A wall that varies by itself fills the window while the view goes round it:
+    // where the graphics card is late the picture is drawn smaller, and the full
+    // one is there again as soon as the view rests.
+    void variedWallWhileTheViewMoves() {
+        Flow w;
+        QVERIFY(w.load());
+        const QString size = qEnvironmentVariable("OMABLEND_TEST_WINDOW", "960x540");
+        w.window->resize(size.section('x', 0, 0).toInt(), size.section('x', 1).toInt());
+        const QString scene = qEnvironmentVariable("OMABLEND_TEST_SCENE");
+        if (scene.isEmpty()) {
+            const QJsonObject wall{{"name", "Wall"}, {"kind", "cube"}, {"position", QJsonArray{0, 0, 0}}, {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{40, 40, 40}}, {"color", "#b08050"},
+                                   {"vary", QJsonArray{QJsonObject{{"where", "smooth(0, 0.3, noise(x, y, z) + 0.5 * noise(x*2, y*2, z*2))"}, {"color", "#304050"}}}}};
+            QVERIFY(write(w.path("wall.omablend"), QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", QJsonArray{wall}}}).toJson()));
+        }
+        QVERIFY(w.backend.open(scene.isEmpty() ? w.path("wall.omablend") : scene));
+        w.key(Qt::Key_Home);
+        QVERIFY(w.viewport()->setProperty("viewMode", "material"));
+        auto *view = w.item("sceneView");
+        OrbitCamera *orbit = w.orbit();
+        QObject *pace = w.viewport()->findChild<QObject *>("pace");
+        QVERIFY(view && orbit && pace);
+        const auto turns = [&](int count) {
+            for (int i = 0; i < 4; ++i)
+                orbit->orbit(3, 0), w.window->grabWindow();
+            QElapsedTimer time;
+            time.start();
+            for (int i = 0; i < count; ++i)
+                orbit->orbit(3, 0), w.window->grabWindow();
+            return double(time.nsecsElapsed()) / 1e6 / count;
+        };
+        // Close enough that there is nothing but the wall.
+        orbit->zoom(12);
+        const double whole = turns(12);
+        QTRY_VERIFY(!pace->property("running").toBool());
+        QVERIFY(!pace->property("coarse").toBool());
+        orbit->orbit(3, 0);
+        QVERIFY(pace->property("running").toBool());
+        QVERIFY(pace->setProperty("coarse", true));
+        QVERIFY(view->property("explicitTextureWidth").toInt() * 2 >= view->width());
+        const double half = turns(12);
+        const QImage small = w.window->grabWindow();
+        QTRY_VERIFY(!pace->property("running").toBool());
+        QCOMPARE(view->property("explicitTextureWidth").toInt(), 0);
+        const QImage large = w.window->grabWindow();
+        QCOMPARE(small.size(), large.size());
+        if (!s_out.isEmpty())
+            small.save(s_out + "/varied-moving.png"), large.save(s_out + "/varied-resting.png");
+        qInfo("%s: %.1f ms a picture, %.1f ms at half the size", qPrintable(size), whole, half);
+        QVERIFY(w.clean());
+    }
+
     void thousandsOfObjectsStayQuick() {
         const int count = 5000;
         Flow w;

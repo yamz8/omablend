@@ -13,6 +13,8 @@ Q3D.Node {
     property string viewMode: "material"
     // Draws what glows in its plain colour.
     property bool glowOff: false
+    // As VariedSurface has it.
+    property var picture: null
 
     component Grain: Q3D.CustomMaterial {
         property int kind: 0
@@ -84,10 +86,27 @@ Q3D.Node {
                         texture: piece.modelData.texture ?? ({})
                         kind: piece.of.kind ?? ""
                         objectScale: piece.of.objectScale ?? Qt.vector3d(1, 1, 1)
+                        mesh: piece.varies ? undefined : piece.of.mesh
+                    }
+                    readonly property bool varies: modelData.vary?.steps !== undefined
+                    VariedSurface {
+                        look: copyMaterial
+                        vary: piece.modelData.vary ?? ({})
+                        part: piece.modelData.part ?? -1
+                        partCount: piece.modelData.count ?? 0
+                        shading: piece.of.shading ?? "auto"
+                        texture: piece.modelData.texture ?? ({})
+                        kind: piece.of.kind ?? ""
+                        objectScale: piece.of.objectScale ?? Qt.vector3d(1, 1, 1)
                         mesh: piece.of.mesh
+                        instancing: cloud.modelData.table
+                        glowOff: clouds.glowOff
+                        layers: copyMaterial.transmission > 0 || piece.modelData.texture?.alpha === "soft" ? Math.max(1, Math.min(32, cloud.modelData.table.count)) : 1
+                        picture: clouds.picture
                     }
                     instancing: cloud.modelData.table
                     materials: ObjectMaterial {
+                        id: copyMaterial
                         viewMode: clouds.viewMode
                         color: cloud.modelData.tinted ? "white" : piece.modelData.color ?? "white"
                         metallic: piece.modelData.metallic ?? 0

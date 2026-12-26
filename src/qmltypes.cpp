@@ -18,6 +18,7 @@
 #include "sculpttool.h"
 #include "transformtool.h"
 #include "variantboard.h"
+#include "varytexture.h"
 #include "viewportgeometry.h"
 #include "windowmemory.h"
 
@@ -48,6 +49,7 @@ void registerQmlTypes() {
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
     qmlRegisterType<VariantBoard>("Omablend", 1, 0, "VariantBoard");
     qmlRegisterType<PanoramaTexture>("Omablend", 1, 0, "PanoramaTexture");
+    qmlRegisterType<VarySteps>("Omablend", 1, 0, "VarySteps");
     qmlRegisterType<WindowMemory>("Omablend", 1, 0, "WindowMemory");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
     qmlRegisterType<SharedImage>("Omablend", 1, 0, "SharedImage");

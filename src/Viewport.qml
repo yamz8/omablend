@@ -78,6 +78,13 @@ Item {
 
     id: viewport
 
+    // What a surface that varies has to know of the picture (VariedSurface.qml).
+    VariedPicture {
+        id: variedPicture
+        pixels: Qt.size(viewport.width * Screen.devicePixelRatio, viewport.height * Screen.devicePixelRatio)
+        larger: view.unit
+    }
+
     // The scene's units a pixel covers, for each unit from the eye; without
     // perspective the shaders have all as far off as the view is high.
     readonly property real perPixel: (orbit.parallelHeight > 0 ? 1 : 2 * Math.tan(orbit.fieldOfView * Math.PI / 360)) / Math.max(1, orbit.viewHeight)
@@ -232,6 +239,34 @@ Item {
         if (!keysEnabled) {
             tool.cancel()
             sculpt.cancel()
+        }
+    }
+
+    // What varies by formulas is worked out for each pixel, which takes a small
+    // graphics card long for a large window. Where the view can't keep up while it
+    // moves, it is drawn at half the size until it rests.
+    Timer {
+        id: viewMoves
+        interval: 250
+    }
+    Connections {
+        target: orbit
+        function onChanged() {
+            if (variedPicture.varying > 0)
+                viewMoves.restart()
+        }
+    }
+    FrameAnimation {
+        id: pace
+        objectName: "pace"
+        property bool coarse: false
+        property int late: 0
+        running: viewMoves.running || (variedPicture.varying > 0 && backend.playing)
+        onRunningChanged: coarse = false, late = 0
+        onTriggered: {
+            late = frameTime > 0.04 ? late + 1 : Math.max(0, late - 1)
+            if (late >= 3)
+                coarse = true
         }
     }
 
@@ -437,6 +472,8 @@ Item {
         objectName: "sceneView"
         anchors.fill: parent
         camera: orbit.parallelHeight > 0 ? parallelCamera.eye : sceneCamera
+        explicitTextureWidth: pace.coarse ? Math.ceil(variedPicture.pixels.width / 2) : 0
+        explicitTextureHeight: pace.coarse ? Math.ceil(variedPicture.pixels.height / 2) : 0
         // Drawn at the scale that suits the scene's shadows, as a render is
         // (see shadowfit.h). Picking and transforms never see it.
         readonly property var fit: backend.shadowFit
@@ -582,6 +619,7 @@ Item {
                 required property string itemShading
                 required property var itemTexture
                 required property var itemParts
+                required property var itemVary
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera" && itemKind !== "bone"
@@ -596,7 +634,7 @@ Item {
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
-                    mesh: itemParts.length ? undefined : itemMesh
+                    mesh: itemParts.length || itemVary.steps ? undefined : itemMesh
                     shading: itemShading
                     texture: itemTexture
                     kind: itemKind
@@ -627,6 +665,20 @@ Item {
                     viewMode: objectMaterial.viewMode
                     castsShadows: !itemOutlined
                     instead: traced.shown && !inLines ? cutout : null
+                    picture: variedPicture
+                }
+                VariedSurface {
+                    look: objectMaterial
+                    vary: itemParts.length ? {} : itemVary
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: itemTexture
+                    kind: itemKind
+                    objectScale: itemScale
+                    brushes: sculpted ? sculpt : null
+                    castsShadows: !itemOutlined
+                    instead: traced.shown && !inLines ? cutout : null
+                    picture: variedPicture
                 }
                 ObjectMaterial {
                     id: objectMaterial
@@ -676,6 +728,7 @@ Item {
             groups: viewport.objectGroups
             viewMode: viewport.drawMode
             instead: traced.shown ? cutout : null
+            picture: variedPicture
         }
         // Fewer strands while something moves, as each step makes them anew.
         // The brushes and edit mode work on the skin, which they would hide.
@@ -689,6 +742,7 @@ Item {
             visible: !traced.shown && viewport.viewMode !== "wireframe" && !backend.sculpting && !backend.editing
             from: shownParticles
             viewMode: viewport.drawMode
+            picture: variedPicture
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

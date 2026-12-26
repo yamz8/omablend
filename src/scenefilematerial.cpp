@@ -36,6 +36,8 @@ QJsonObject materialToJson(const QColor &color, const SurfaceMaterial &material)
         json.insert("shading", shadingName(material.shading));
     if (material.texture.isSet())
         json.insert("texture", textureToJson(material.texture));
+    if (material.vary.isSet())
+        json.insert("vary", material.vary.json());
     return json;
 }
 
@@ -79,6 +81,9 @@ bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *
         if (!textureFromJson(entry.value("texture"), &material->texture, &key))
             return bad(key.isEmpty() ? QStringLiteral("texture") : "texture." + key);
     }
+    if (entry.contains("vary"))
+        if (QString why; !entry.value("vary").isArray() || !MaterialVary::read(entry.value("vary"), &material->vary, &why))
+            return bad(why.isEmpty() ? QStringLiteral("vary") : why);
     return true;
 }
 

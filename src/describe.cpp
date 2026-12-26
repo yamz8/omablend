@@ -575,6 +575,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             const QJsonObject layers = layersToJson(object.material.layers);
             for (auto it = layers.begin(); it != layers.end(); ++it)
                 material.insert(it.key(), it.value());
+            if (object.material.vary.isSet())
+                material.insert("vary", object.material.vary.json());
             entry.insert("material", material);
             if (const QJsonArray several = materialsReport(object, QFileInfo(file).absolutePath()); !several.isEmpty())
                 entry.insert("materials", several);
@@ -907,6 +909,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     QVector<float> sorted = largest;
     std::sort(sorted.begin(), sorted.end());
     const float median = sorted.isEmpty() ? 0 : sorted[sorted.size() / 2];
+    // Fewer places of each are looked at where a thousand things vary.
+    const auto varying = std::count_if(shown.cbegin(), shown.cend(), [](const SceneObject &object) {
+        return object.material.vary.isSet() || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.vary.isSet(); });
+    });
+    const int varyLooks = int(std::clamp<qsizetype>(131072 / std::max<qsizetype>(1, varying), 128, 2048));
     for (int row = 0; row < count; ++row) {
         const Shape &shape = shapes[row];
         if (!shape.mesh)
@@ -989,6 +996,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         for (int i = 0; i < stored[row].particles.size(); ++i)
             for (const QString &wrong : particleTroubles(stored, row, i, timing))
                 warnings << warning("particles", QString("%1's %2: %3.").arg(refPlain(stored, row), stored[row].particles[i].name, wrong), QJsonArray{ref(stored, row)});
+        for (const QString &wrong : varyFaults(shown[row], varyLooks))
+            warnings << warning("vary", QString("%1's %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
         const QStringList hairs = hairTroubles(shown[row]);
         for (qsizetype i = 0; i < hairs.size(); ++i)
             if (!hairs[i].isEmpty())

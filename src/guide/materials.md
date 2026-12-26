@@ -33,6 +33,9 @@ there: `describe` says `joinedFrom`. Once baked they are the object's, to
 `paint`. Together they can have 64. A texture that isn't laid by a `uv` is laid
 anew over the whole.
 
+What changes over a surface by itself, with no picture, as stains or snow on
+what faces up, is `"vary"`: `omablend guide vary`.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json

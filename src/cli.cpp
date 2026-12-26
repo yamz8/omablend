@@ -310,6 +310,8 @@ int check(const QStringList &arguments) {
                 entry.insert("shading", shadingName(object.material.shading));
                 if (object.material.texture.isSet())
                     entry.insert("texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath()));
+                if (object.material.vary.isSet())
+                    entry.insert("vary", object.material.vary.json());
             } else if (object.isLight()) {
                 QJsonObject light{{"strength", object.strength}, {"shadows", object.castsShadow}};
                 if (object.kind == "spot")
@@ -479,6 +481,8 @@ int check(const QStringList &arguments) {
                 line += "  " + layers;
             if (material.texture.isSet())
                 line += "  " + textureText(textureReport(material.texture, QFileInfo(backend.filePath()).absolutePath()));
+            if (material.vary.isSet())
+                line += "  " + varyText(material.vary);
         }
         if (!object.visible)
             line += "  hidden";

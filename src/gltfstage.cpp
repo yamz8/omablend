@@ -104,7 +104,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, hairy, giving, inner, attributes, switched, thinned, unshaped;
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, hairy, giving, inner, attributes, switched, thinned, unshaped, varied;
     const QVector<bool> animated = animatedRows(objects);
     const bool moving = isAnimated(objects);
     for (int row = 0; row < objects.size(); ++row) {
@@ -149,6 +149,8 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             if (!object.mesh.shapes.isEmpty() && !shapesThrough(object, object.modifiers.size(), &plain, &shapes, &why))
                 unshaped << object.name;
             const QVector<WornMaterial> worn = wornMaterials(object).list;
+            if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+                varied << object.name;
             if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.layers.subsurface > 0; }))
                 inner << object.name;
             // Which face wears which material is in the file, as pieces.
@@ -191,6 +193,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
     say(giving, QStringLiteral("glTF has no particles, so what these give off is left out: %1."));
     say(hairy, QStringLiteral("glTF has no hair, so what grows on these is left out: %1."));
+    say(varied, QStringLiteral("What varies by formulas on these is left out, and they have the plain material (omablend bake puts it in pictures): %1."));
     say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
     say(unshaped, QStringLiteral("Shapes are left out where the modifiers make other points with one than without, as a cut does: %1."));
     say(attributes, QStringLiteral("Attributes other than uv are left out: %1."));

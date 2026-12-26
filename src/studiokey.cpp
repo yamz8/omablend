@@ -90,6 +90,11 @@ double glowingLight(const QVector<SceneObject> &shown) {
         if (object.visible && object.hasMesh()) {
             const WornMaterials worn = wornMaterials(object);
             for (const WornMaterial &one : worn.list) {
+                if (one.material.vary.isSet() && (one.material.emission > 0 || one.material.vary.made().glows)) {
+                    const PolyMesh mesh = evaluatedMesh(object);
+                    sent += variedGlow(object, worn, one) * areaOf(mesh, object.scale, worn.ofFaces, one.part);
+                    continue;
+                }
                 if (!(one.material.emission > 0))
                     continue;
                 const QColor c = one.color;

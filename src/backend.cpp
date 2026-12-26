@@ -500,6 +500,11 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
         if (object.id == sculptId() && !laidByItsOwn(m_objects[index.row()].mesh, object.material.texture.fit))
             return QVariantMap();
         return textureMap(object.material.texture);
+    case VaryRole:
+        // Under the brush it is measured by the shape they work on.
+        if (!object.material.vary.isSet())
+            return QVariantMap();
+        return varyMap(object.material.vary, object.id == sculptId() ? VaryStance::of(object, sculptMesh()) : VaryStance::of(madeAt(index.row())));
     case PartsRole: return object.id == sculptId() ? QVariantList() : wornMap(object);
     case ParentNameRole: {
         const int row = rowOf(object.parent);
@@ -521,7 +526,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ParallelHeightRole, "itemParallelHeight"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
-            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
+            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {VaryRole, "itemVary"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
 
@@ -804,6 +809,8 @@ void Backend::addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) c
     for (const LayerColor &color : layerColors())
         map->insert(color.name, material.layers.*color.value);
     map->insert("texture", textureStatus(material.texture));
+    if (material.vary.isSet())
+        map->insert("vary", varyText(material.vary));
 }
 
 QList<int> Backend::selectedIds() const {

@@ -1973,7 +1973,7 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps, glass, hairy, giving;
+    QStringList sheens, subsurfaces, lamps, glass, hairy, giving, varied;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
@@ -1988,6 +1988,8 @@ QStringList Writer::leftOut() const {
         };
         if (std::any_of(m_nodes[row].worn.list.cbegin(), m_nodes[row].worn.list.cend(), [](const WornMaterial &one) { return one.material.transmission > 0; }))
             glass << object.name;
+        if (std::any_of(m_nodes[row].worn.list.cbegin(), m_nodes[row].worn.list.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+            varied << object.name;
         if (wears(&MaterialLayers::sheen))
             sheens << object.name;
         if (wears(&MaterialLayers::subsurface))
@@ -2025,6 +2027,7 @@ QStringList Writer::leftOut() const {
     unread.sort();
     say(unread, QStringLiteral("Images that can't be read are left out: %1."));
     say(glass, QStringLiteral("USD's surface has no glass, only see-through, so what is behind these isn't bent or blurred: %1."));
+    say(varied, QStringLiteral("What varies by formulas on these is left out, and they have the plain material (omablend bake puts it in pictures): %1."));
     say(sheens, QStringLiteral("USD's surface has no sheen; kept as custom properties, which other programs don't draw: %1."));
     say(subsurfaces, QStringLiteral("USD's surface has no subsurface; kept as custom properties, which other programs don't draw: %1."));
     say(m_edgeAttributes, QStringLiteral("USD has no place for values on edges but creases; attributes left out: %1."));

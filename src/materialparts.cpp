@@ -104,7 +104,8 @@ QVariantList wornMap(const SceneObject &object) {
         const SurfaceMaterial &m = one.material;
         list << QVariantMap{{"part", one.part}, {"count", count}, {"color", one.color}, {"metallic", m.metallic}, {"roughness", m.roughness},
                             {"emission", m.emission}, {"transmission", m.transmission}, {"ior", m.ior}, {"clearcoat", m.layers.clearcoat},
-                            {"clearcoatRoughness", m.layers.clearcoatRoughness}, {"texture", textureMap(m.texture)}};
+                            {"clearcoatRoughness", m.layers.clearcoatRoughness}, {"texture", textureMap(m.texture)},
+                            {"vary", m.vary.isSet() ? varyMap(m.vary, VaryStance::of(object)) : QVariantMap()}};
     }
     return list;
 }

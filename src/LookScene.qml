@@ -20,6 +20,13 @@ import Omablend
 Item {
     id: look
 
+    // What a surface that varies has to know of the picture (VariedSurface.qml).
+    VariedPicture {
+        id: variedPicture
+        pixels: Qt.size(look.width * Screen.devicePixelRatio, look.height * Screen.devicePixelRatio)
+        larger: 1
+    }
+
     // The Backend.
     property var objects
     // "orthographic", "perspective", or "camera" for the render's view.
@@ -109,9 +116,9 @@ Item {
                 }
             }
         }
-        GroupedObjects { groups: objectGroups }
+        GroupedObjects { groups: objectGroups; picture: variedPicture }
         HairStrands { from: shownHair; pixels: look.height * Screen.devicePixelRatio }
-        ParticleClouds { from: shownParticles; viewMode: "solid" }
+        ParticleClouds { from: shownParticles; viewMode: "solid"; picture: variedPicture }
         Q3D.Repeater3D {
             model: objectGroups.singles
             delegate: Q3D.Model {
@@ -129,13 +136,14 @@ Item {
                 required property string itemShading
                 required property var itemTexture
                 required property var itemParts
+                required property var itemVary
                 // The plain views show no image, but the holes one cuts.
                 readonly property var holed: itemTexture.alpha ? itemTexture : ({})
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera" && itemKind !== "bone"
                 geometry: MeshGeometry { 
-                    mesh: itemParts.length ? undefined : itemMesh
+                    mesh: itemParts.length || itemVary.steps ? undefined : itemMesh
                     shading: itemShading
                     texture: holed
                     kind: itemKind
@@ -149,11 +157,23 @@ Item {
                     kind: itemKind
                     objectScale: itemScale
                     glassClear: true
+                    picture: variedPicture
+                }
+                VariedSurface {
+                    look: plainMaterial
+                    vary: itemParts.length ? {} : itemVary
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: holed
+                    kind: itemKind
+                    objectScale: itemScale
+                    picture: variedPicture
                 }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
                 materials: ObjectMaterial {
+                    id: plainMaterial
                     viewMode: "solid"
                     color: itemColor
                     roughness: itemRoughness
