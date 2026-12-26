@@ -30,10 +30,11 @@ struct LiveView {
     // it. It may be clear, for the picture to be laid over something.
     QColor background{"#404040"};
     PictureView picture; // How the light is made into it.
+    bool halo = false;   // Whether what glows has its halo (see halo.h).
 
     bool operator==(const LiveView &other) const {
         return position == other.position && rotation == other.rotation && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && blur == other.blur
-            && focus == other.focus && size == other.size && background == other.background && picture == other.picture;
+            && focus == other.focus && size == other.size && background == other.background && picture == other.picture && halo == other.halo;
     }
     bool operator!=(const LiveView &other) const { return !(*this == other); }
 };

@@ -351,6 +351,12 @@ void Backend::setShutter(double share) {
     setRenderSettings(next);
 }
 
+void Backend::setHalo(bool halo) {
+    RenderSettings next = m_render;
+    next.halo = halo;
+    setRenderSettings(next);
+}
+
 QVariantMap Backend::environmentMap() const {
     const Environment &e = m_render.environment;
     return {{"kind", e.kind},          {"image", e.image},         {"strength", e.strength},

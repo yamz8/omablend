@@ -85,6 +85,10 @@ Helpers.ExtendedSceneEnvironment {
     // emissive object from a brightly lit one (see EmissionGlow.qml).
     property Q3D.Effect glow
     property Q3D.Effect behind: null
+    // Adds up the moments of a picture with motion blur (see lensrender.h),
+    // while the owner has it on.
+    property bool shutterOn: false
+    property Q3D.Effect shutter: null
     property Q3D.Effect develop: DevelopEffect {
         picture: environment.picture
         offset: environment.exposureOffset
@@ -92,7 +96,7 @@ Helpers.ExtendedSceneEnvironment {
         backed: environment.laidUnder
     }
     effects: (backdropLaid ? [behind] : [])
-             .concat(preview && glow ? [glow] : []).concat(developed ? [develop] : [])
+             .concat(preview && glow ? [glow] : []).concat(shutterOn && shutter ? [shutter] : []).concat(developed ? [develop] : [])
 
     // The studio, baked once and shipped already prefiltered: Qt Quick 3D
     // would otherwise spend over a second of every render's start making a

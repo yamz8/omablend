@@ -1,5 +1,6 @@
 #include "backendparts.h"
 
+#include <QQmlEngine>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include "cuts.h"
 #include "depthoffield.h"
 #include "meshes.h"
+#include "particlescene.h"
 #include "sceneimage.h"
 #include "shownscene.h"
 
@@ -185,6 +187,57 @@ void Backend::showFrame(int frame) {
     updateStudioKey();
     emit currentFrameChanged();
     updateKeys();
+}
+
+void Backend::showMoment(const QVector<SceneObject> &shown, double ahead) {
+    if (!m_inMoment) {
+        finishDrag();
+        m_shownAtFrame = objects();
+        m_inMoment = true;
+    }
+    m_momentAhead = ahead;
+    m_shown = shown;
+    m_shownValid = true;
+    m_shownIsStored = false;
+    m_announcedAll = false;
+    syncShown();
+    emit momentChanged();
+}
+
+QObject *Backend::renderScene() {
+    if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects)))
+        return this;
+    m_renderCopies.push_back(std::make_unique<Backend>());
+    Backend *copy = m_renderCopies.back().get();
+    copy->startFrom(*this);
+    copy->setCurrentFrame(m_frame);
+    copy->lookFrom(m_lookFrom);
+    QQmlEngine::setObjectOwnership(copy, QQmlEngine::CppOwnership);
+    return copy;
+}
+
+void Backend::endRenderScene(QObject *scene) {
+    // Whoever still shows it lets go of it first.
+    for (auto it = m_renderCopies.begin(); it != m_renderCopies.end(); ++it)
+        if (it->get() == scene) {
+            it->release()->deleteLater();
+            m_renderCopies.erase(it);
+            return;
+        }
+}
+
+void Backend::endMoments() {
+    if (!m_inMoment)
+        return;
+    // Made already, and what a recipe makes takes a while.
+    m_shown = std::exchange(m_shownAtFrame, {});
+    m_shownValid = true;
+    m_announcedAll = false;
+    syncShown();
+    m_inMoment = false;
+    // Where nothing is animated it is the stored list again.
+    m_shownValid = false;
+    emit momentChanged();
 }
 
 void Backend::setTiming(const Timing &timing) {

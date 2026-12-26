@@ -625,6 +625,8 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
     setting("view", viewName(before.render.view.filmic), viewName(after.render.view.filmic));
     setting("whiteBalance", before.render.view.whiteBalance, after.render.view.whiteBalance);
     setting("shutter", before.render.shutter, after.render.shutter);
+    const auto haloOf = [](const RenderSettings &render) { return render.halo ? QJsonValue(*render.halo) : QJsonValue(); };
+    setting("halo", haloOf(before.render), haloOf(after.render));
     if (!(before.render.environment == after.render.environment))
         scene.insert("environment", QJsonObject{{"from", before.render.environment.kind}, {"to", after.render.environment.kind}});
     setting("first", before.timing.first, after.timing.first);

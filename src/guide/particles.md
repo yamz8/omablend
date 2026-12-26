@@ -67,7 +67,7 @@ below the floor are seen there, before any picture is.
 
 **Seeing it.** `look`, `render` and the window draw them, at most 200,000 of each
 set. `render --traced` draws all, lights the scene by those that glow, lets light
-into smoke, and with a `shutter` blurs them along their way. In the plain render
+into smoke. With a `shutter` both renders blur them along their way. In the plain one
 glowing ones light nothing, and smoke casts no shadow.
 
 What hits something is worked out from the start, so the first look at a late frame

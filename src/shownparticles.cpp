@@ -135,8 +135,8 @@ QString ShownParticles::notAllDrawn(const Backend &backend) {
     return fewer.isEmpty() ? QString() : "Particles: only " + fewer.join(" and ") + " are drawn here. --traced has them all.";
 }
 
-void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles) {
-    const bool same = cloud.state == m_cloud.state && cloud.time == m_cloud.time && cloud.ahead == m_cloud.ahead && cloud.seed == m_cloud.seed
+void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles, double ahead) {
+    const bool same = ahead == m_ahead && cloud.state == m_cloud.state && cloud.time == m_cloud.time && cloud.ahead == m_cloud.ahead && cloud.seed == m_cloud.seed
         && cloud.look == m_cloud.look && cloud.middle == m_cloud.middle && cloud.scale == m_cloud.scale;
     if (same && object == m_object)
         return;
@@ -161,7 +161,7 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
             entry.instanceData = {look.glow, look.opacity, 0, 0};
             if (copies && !cloud.look.tints())
                 entry.color = {1, 1, 1, 1};
-            QVector3D place = look.place, scale(look.size, look.size, look.size);
+            QVector3D place = look.place + look.speed * float(ahead), scale(look.size, look.size, look.size);
             QMatrix3x3 turn;
             if (streaks) {
                 const float speed = look.speed.length();
@@ -169,7 +169,10 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
                 turn = QQuaternion::fromDirection(way, std::abs(way.y()) > 0.99f ? QVector3D(1, 0, 0) : QVector3D(0, 1, 0)).toRotationMatrix();
                 scale.setZ(std::max(streakOf(cloud, grains[i], look), 1e-6f));
             } else if (cloud.look.look != Particles::Look::Ball && cloud.look.look != Particles::Look::Puff) {
-                turn = turnOf(cloud, grains[i]).toRotationMatrix();
+                QQuaternion turned = turnOf(cloud, grains[i]);
+                if (const QVector3D spin = ahead == 0 ? QVector3D() : spinOf(cloud, grains[i]) * float(ahead); !spin.isNull())
+                    turned = QQuaternion::fromAxisAndAngle(spin.normalized(), qRadiansToDegrees(spin.length())) * turned;
+                turn = turned.toRotationMatrix();
                 if (copies) {
                     scale *= cloud.scale;
                     // Its middle where the particle is.
@@ -193,6 +196,7 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
     entries.resize(count);
     m_shape = shapeOf(cloud.look.look);
     m_cloud = cloud;
+    m_ahead = ahead;
     m_rough = count > 20000;
     m_glow = count ? glow / float(count) : 0;
     // Smoke is seen through, so what is behind must be drawn first.
@@ -216,6 +220,7 @@ void ShownParticles::setScene(QAbstractItemModel *scene) {
         connect(backend, &Backend::sceneTouched, this, lookAgain);
         connect(backend, &Backend::currentFrameChanged, this, lookAgain);
         connect(backend, &Backend::timingChanged, this, lookAgain);
+        connect(backend, &Backend::momentChanged, this, lookAgain);
         connect(backend, &QAbstractItemModel::modelReset, this, lookAgain);
         connect(backend, &QAbstractItemModel::dataChanged, this, lookAgain);
     }
@@ -226,7 +231,9 @@ void ShownParticles::setScene(QAbstractItemModel *scene) {
 void ShownParticles::updatePolish() {
     const auto *backend = qobject_cast<Backend *>(m_scene.data());
     std::vector<ParticleCloud> clouds;
-    if (backend && hasParticles(backend->storedObjects())) {
+    if (backend && backend->inMoment()) {
+        clouds = m_clouds;
+    } else if (backend && hasParticles(backend->storedObjects())) {
         QElapsedTimer since;
         since.start();
         const auto enough = [&] { return m_patient && since.elapsed() > slice; };
@@ -253,6 +260,7 @@ void ShownParticles::updatePolish() {
         m_working = false;
         emit workingChanged();
     }
+    m_clouds = clouds;
     QVector<GrainGroup *> groups, old = m_groups;
     for (const ParticleCloud &cloud : clouds) {
         const auto found = std::find_if(old.cbegin(), old.cend(), [&](const GrainGroup *group) { return group->isFor(cloud); });
@@ -271,7 +279,7 @@ void ShownParticles::updatePolish() {
                       {"clearcoat", from.material.layers.clearcoat}, {"clearcoatRoughness", from.material.layers.clearcoatRoughness}};
             triangles = trianglesOf(from);
         }
-        group->show(cloud, object, triangles);
+        group->show(cloud, object, triangles, backend->momentAhead());
         groups << group;
     }
     if (groups == m_groups)

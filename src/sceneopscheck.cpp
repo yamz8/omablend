@@ -451,7 +451,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         // What an operation sets but no key holds: a guess at a channel's name
         // would only mislead.
         static const QHash<QString, QString> still{
-            {"exposure", "the scene's exposure"}, {"whiteBalance", "the scene's white balance"}, {"view", "the scene's view"}, {"shutter", "the scene's shutter"},
+            {"exposure", "the scene's exposure"}, {"whiteBalance", "the scene's white balance"}, {"view", "the scene's view"}, {"shutter", "the scene's shutter"}, {"halo", "the scene's halo"},
             {"width", "an area light's width"}, {"shape", "an area light's shape"}};
         if (const QString what = still.value(value.toString()); !what.isEmpty()) {
             *why = QString("%1 can't be keyed: it is the same in every frame. A channel is one of %2.")
@@ -1036,7 +1036,7 @@ bool checkShape(QJsonObject *op, QString *why) {
         return false;
     if (name == "scene") {
         if (op->size() == 1) {
-            *why = "scene changes nothing: give width, height, background, transparent, exposure, view, whiteBalance, shutter, "
+            *why = "scene changes nothing: give width, height, background, transparent, exposure, view, whiteBalance, shutter, halo, "
                    "camera, first, last, fps or environment";
             return false;
         }
