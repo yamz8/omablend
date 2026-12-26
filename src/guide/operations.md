@@ -186,6 +186,8 @@ positions in scene units, Y up; angles in degrees):
   removes one.
 - `reach`: has a limb of bones bring its end to an object: see `omablend guide characters`.
 - `follow`: puts objects on a curve: see `omablend guide follow`.
+- `aim`: has a camera, a lamp, a head or an eye go on facing another object,
+  wherever either goes: in the same guide. `lookAt` turns one once.
 - `retime`: moves keys in time, all channels alike: see `omablend guide animation`.
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
   all of them, keeping one frame's pose.

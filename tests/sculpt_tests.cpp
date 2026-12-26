@@ -542,6 +542,18 @@ private slots:
         // A finely cut cube needs twelve triangles, and its corners stay.
         const Remeshed cube = simplified(subdivideFaces(subdivideFaces(makePrimitive("cube"), {0, 1, 2, 3, 4, 5}), {0, 1, 2, 3, 4, 5, 6, 7}), 12);
         QVERIFY(std::abs(volume(cube.mesh) - 1) < 1e-4);
+        // One with a frame round every side, set in, doesn't shrink with its grooves.
+        PolyMesh crate = makePrimitive("cube");
+        for (int side = 0; side < 6; ++side) {
+            crate = extrudeFaces(insetFaces(crate, {side}, 0.08f).mesh, {side}).mesh;
+            const Face panel = crate.faces.at(side);
+            const QVector3D in = -faceNormal(crate, side) * 0.01f;
+            for (const int point : QList<int>(panel.begin(), panel.end()))
+                crate.vertices[point] += in;
+        }
+        const Remeshed few = simplified(crate, 12);
+        QVERIFY(few.ok() && badEdges(few.mesh) == 0);
+        QVERIFY2(std::abs(volume(few.mesh) / volume(crate) - 1) < 0.01, qPrintable(QString("%1 of %2").arg(volume(few.mesh)).arg(volume(crate))));
         // And a sheet its border.
         const Remeshed flat = simplified(sheet(30), 20);
         float area = 0;

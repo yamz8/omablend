@@ -29,7 +29,7 @@ inline const QStringList rootFields{"format", "version", "objects", "meshes", "m
 inline const QStringList objectFields = QStringList{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
-                               "texture",   "parts",    "modifiers", "hair", "particles", "parent",  "collection", "tracks", "numbers", "shapes", "drives", "within", "follow", "reach", "along",   "light",   "camera", "length"} + layerFields();
+                               "texture",   "parts",    "modifiers", "hair", "particles", "parent",  "collection", "tracks", "numbers", "shapes", "drives", "within", "follow", "reach", "aim", "along",   "light",   "camera", "length"} + layerFields();
 
 inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "parts"} + layerFields();
 

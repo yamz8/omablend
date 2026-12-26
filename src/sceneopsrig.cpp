@@ -128,6 +128,8 @@ QString keyRefused(const SceneObject &object, const Keyed &keyed) {
 QString setRefused(const SceneObject &object, Channel channel) {
     if (isPlace(channel, object.rig))
         return QString("%1 follows a path, which says its %2: change along, offset or turn with the follow operation").arg(nameOf(object), channelName(channel));
+    if (channel == Channel::Rotation && aimSettles(object))
+        return QString("%1 aims at another object, which says its rotation: change that with the aim operation, whose target null stops it").arg(nameOf(object));
     const QStringList drives = drivesOf(object, channel);
     if (drives.isEmpty() || (channel != Channel::Rotation && drives.size() < channelSize(channel)))
         return {};
@@ -398,6 +400,107 @@ bool applyShapeOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
     return true;
 }
 
+bool applyAimOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    outcome->ids = ids;
+    if (op.value("target").isNull() && op.contains("target")) {
+        if (op.size() > 3) {
+            *error = "target: null has it aim at nothing, so the rest says nothing";
+            return false;
+        }
+        backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [](SceneObject &one) {
+            const bool did = one.rig.aim.isSet();
+            one.rig.aim = {};
+            return did;
+        });
+        return true;
+    }
+    int target = -1;
+    if (op.contains("target") && (target = run.resolve(op.value("target"), "target", error)) < 0)
+        return false;
+    RigNumber share{1};
+    if (const QJsonValue given = op.value("share"); given.isString()) {
+        if (const QString why = readFormula(given.toString(), &share); !why.isEmpty()) {
+            *error = "share: " + why;
+            return false;
+        }
+    } else {
+        share.value = given.toDouble(1);
+        if (share.value < 0 || share.value > 1) {
+            *error = "share: 0 for none of the turn to 1 for all of it";
+            return false;
+        }
+    }
+    RigSide side = RigSide::Z;
+    if (op.contains("side") && !rigSideFromName(op.value("side").toString(), &side)) {
+        *error = "side: x, -x, y, -y, z or -z, the side of it that faces the target";
+        return false;
+    }
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        if (target < 0 && !object.rig.aim.isSet()) {
+            *error = QString("%1 aims at nothing yet: give target").arg(nameOf(object));
+            return false;
+        }
+        const bool first = !object.rig.aim.isSet();
+        RigAim aim = object.rig.aim;
+        if (first) {
+            aim.side = object.hasScale() ? RigSide::Z : RigSide::MinusZ;
+            aim.level = !object.isBone();
+        }
+        if (target > 0) {
+            const SceneObject &at = run.object(target);
+            aim.target = at.key;
+            // Its middle, unless told otherwise, along its own axes so that it goes and turns with it.
+            aim.offset = QQuaternion::fromEulerAngles(at.rotation).conjugated().rotatedVector(centreOf(at) - at.position);
+            for (int axis = 0; axis < 3; ++axis)
+                aim.offset[axis] = float(std::round(double(aim.offset[axis]) * 1e4) / 1e4);
+        }
+        if (op.contains("offset"))
+            aim.offset = vec(op.value("offset"));
+        if (op.contains("side"))
+            aim.side = side;
+        aim.level = op.value("level").toBool(aim.level);
+        if (op.contains("share"))
+            aim.share = share;
+        aim.most = op.value("most").toDouble(aim.most);
+        if (!aim.share.text.isEmpty())
+            if (QString why; !namesFit(nodesOf(run), run.rowOf(id), aim.share.formula, &why)) {
+                *error = "share: " + why;
+                return false;
+            }
+
+        // Tried on a copy, since whether it leads back to itself hangs on all the others.
+        QVector<SceneObject> tried = run.stored();
+        const int row = run.rowOf(id);
+        tried[row].rig.aim = aim;
+        const QVector<RigNode> asked = rigNodes(tried);
+        QVector<RigNode> nodes = asked;
+        rigOrder(&nodes);
+        for (qsizetype one = 0; one < nodes.size(); ++one)
+            if (nodes[one].aimed != asked[one].aimed || nodes[one].parent != asked[one].parent || nodes[one].path != asked[one].path
+                || nodes[one].behind != asked[one].behind || nodes[one].target != asked[one].target || nodes[one].pole != asked[one].pole
+                || nodes[one].after != asked[one].after) {
+                *error = QString("target: %1 goes where %2 goes, or aims at it in turn, so it would lead back to itself")
+                             .arg(nameOf(run.object(backend.withKey(aim.target))), nameOf(object));
+                return false;
+            }
+        for (const RigNode &one : asked)
+            if (one.limb.contains(row)) {
+                *error = QString("%1 is bent by the reach of %2, which says how it is turned: aim the bone above or below that limb")
+                             .arg(nameOf(object), nameOf(tried[&one - asked.constData()]));
+                return false;
+            }
+        backend.editRigs({id}, [&](SceneObject &one) {
+            const bool changes = !(one.rig.aim == aim);
+            one.rig.aim = aim;
+            return changes;
+        });
+    }
+    reportTroubles(run, ids, outcome);
+    return true;
+}
+
 bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     outcome->ids = ids;
@@ -458,6 +561,12 @@ bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
                 : QString("bones: %1 has only %2 above it to bend, not %3").arg(nameOf(object)).arg(node.limb.size()).arg(reach.bones);
             return false;
         }
+        for (int bone : node.limb)
+            if (tried[bone].rig.aim.isSet()) {
+                *error = QString("%1 aims at another, and the reach would say how it is turned: stop its aim with target: null, or give fewer bones")
+                             .arg(nameOf(tried[bone]));
+                return false;
+            }
         for (const auto &[field, row, key] : {std::tuple("target", node.target, reach.target), std::tuple("pole", node.pole, reach.pole)})
             if (row < 0 && !key.isEmpty()) {
                 *error = QString("%1: %2 goes where %3 and its limb go, so it would lead back to itself; one with no parent, or the figure's own, will do")
@@ -466,7 +575,7 @@ bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
             }
         for (qsizetype one = 0; one < nodes.size(); ++one)
             if (nodes[one].target != asked[one].target || nodes[one].pole != asked[one].pole || nodes[one].parent != asked[one].parent
-                || nodes[one].after != asked[one].after) {
+                || nodes[one].after != asked[one].after || nodes[one].aimed != asked[one].aimed) {
                 *error = QString("target: %1 and %2 would wait for each other").arg(nameOf(object), nameOf(tried[one]));
                 return false;
             }

@@ -74,7 +74,7 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         QString field;
         if (!op.value("environment").isNull())
             EnvironmentFile::fromJson(op.value("environment"), &environment, &field);
-        const QString folder = backend.filePath().isEmpty() ? QString() : QFileInfo(backend.filePath()).absolutePath();
+        const QString folder = backend.imageFolder();
         // Whether the key light shines isn't put back by leaving it out: a new
         // scene that is given a sky and then the studio again is still new.
         if (environment.key.isEmpty())

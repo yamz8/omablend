@@ -246,7 +246,9 @@ A number has a ◆ too: animate a curtain's `open`, and the whole curtain draws.
 
 With a curve selected along with an object, "Follow the curve" puts the object
 on it. "Along it" says how far, and has a ◆ to animate it. With more objects
-selected, the rest follow behind, as wagons do.
+selected, the rest follow behind, as wagons do. With any two objects selected,
+"Aim at the other object" has the active one go on facing the other, wherever
+either goes: a camera that keeps a runner in the picture.
 
 ## Animation
 

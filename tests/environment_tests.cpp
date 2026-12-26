@@ -603,6 +603,18 @@ private slots:
         QVERIFY(opsReference({"scene"}, &none).contains("environment"));
     }
 
+    // A scene that isn't saved yet has the folder it will go to.
+    void aNewSceneFindsItsImageBesideIt() {
+        QTemporaryDir dir;
+        QImage(8, 4, QImage::Format_RGB888).save(dir.filePath("sky.png"));
+        Backend backend;
+        backend.newScene();
+        backend.setImageFolder(dir.path());
+        QString error;
+        QVERIFY2(edit(backend, "[{\"op\": \"scene\", \"environment\": {\"kind\": \"image\", \"image\": \"sky.png\"}}]", &error), qPrintable(error));
+        QCOMPARE(backend.environment().image, dir.filePath("sky.png"));
+    }
+
     // The window's way: each change a step, undone and redone.
     void windowSetsAndUndoes() {
         Backend backend;

@@ -13,6 +13,7 @@
 //   "within": [0, 90, 0],
 //   "follow": {"path": "<id>", "behind": "<id>", "gap": 2, "offset": [0, 0.1, 0],
 //              "face": false, "turn": [0, 90, 0]},
+//   "aim": {"target": "<id>", "offset": [0, 1.6, 0], "side": "-z", "level": false, "share": "look", "most": 60},
 //   "reach": {"target": "<id>", "pole": "<id>", "bones": 3, "stretch": true, "turn": true},
 //   "along": 3.5
 //
@@ -52,6 +53,20 @@ void rigToJson(const Rig &rig, QJsonObject *entry) {
         if (rig.reach.turn)
             reach.insert("turn", true);
         entry->insert("reach", reach);
+    }
+    if (rig.aim.isSet()) {
+        QJsonObject aim{{"target", rig.aim.target}, {"side", rigSideName(rig.aim.side)}};
+        if (!rig.aim.offset.isNull())
+            aim.insert("offset", toArray(rig.aim.offset));
+        if (!rig.aim.level)
+            aim.insert("level", false);
+        if (!rig.aim.share.text.isEmpty())
+            aim.insert("share", rig.aim.share.text);
+        else if (rig.aim.share.value != 1)
+            aim.insert("share", rig.aim.share.value);
+        if (rig.aim.most != 180)
+            aim.insert("most", rig.aim.most);
+        entry->insert("aim", aim);
     }
     if (!rig.follow.isSet())
         return;
@@ -131,6 +146,28 @@ bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field) {
         for (const char *name : {"stretch", "turn"})
             if (reach.contains(name) && !reach.value(name).isBool())
                 return bad(QString("reach.") + name);
+    }
+    if (entry.contains("aim")) {
+        const QJsonObject aim = entry.value("aim").toObject();
+        rig->aim.target = aim.value("target").toString();
+        if (rig->aim.target.isEmpty())
+            return bad("aim.target");
+        if (!rigSideFromName(aim.value("side").toString(), &rig->aim.side))
+            return bad("aim.side");
+        if (aim.contains("offset") && !fromArray(aim.value("offset"), &rig->aim.offset))
+            return bad("aim.offset");
+        if (aim.contains("level") && !aim.value("level").isBool())
+            return bad("aim.level");
+        rig->aim.level = aim.value("level").toBool(true);
+        const QJsonValue share = aim.value("share");
+        rig->aim.share.value = share.toDouble(1);
+        rig->aim.share.text = share.toString();
+        if (aim.contains("share") && !(share.isDouble() && rig->aim.share.value >= 0 && rig->aim.share.value <= 1)
+            && !(share.isString() && Formula::read(rig->aim.share.text, &rig->aim.share.formula, &why)))
+            return bad("aim.share");
+        rig->aim.most = aim.value("most").toDouble(180);
+        if (aim.contains("most") && (!aim.value("most").isDouble() || rig->aim.most < 0 || rig->aim.most > 180))
+            return bad("aim.most");
     }
     if (!entry.contains("follow"))
         return true;

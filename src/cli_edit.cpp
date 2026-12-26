@@ -235,6 +235,8 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  " + said);
             for (const QJsonValue &sentence : one.value("said").toArray())
                 print(stdout, "  " + sentence.toString());
+            for (const QJsonValue &note : one.value("notes").toArray())
+                print(stdout, "  " + note.toString());
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }

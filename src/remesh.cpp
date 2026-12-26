@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <queue>
@@ -579,6 +580,88 @@ struct Quadric {
         return std::isfinite(p->x()) && std::isfinite(p->y()) && std::isfinite(p->z());
     }
 };
+
+double volumeOf(const std::array<int, 3> &t, const std::vector<V> &at) {
+    return double(dot(at[size_t(t[0])], cross(at[size_t(t[1])], at[size_t(t[2])]))) / 6;
+}
+
+// With few faces left, what is small and stands across the surface, as the sides of a
+// groove do, has drawn the corners inward: a crate comes out smaller than it was. So
+// every closed part that lost or gained much is moved out or in all over, square to its
+// faces, until it holds as much as before.
+void fillAgain(const std::vector<std::array<int, 3>> &triangles, const std::vector<char> &gone, const std::vector<std::array<int, 3>> &first,
+               const PolyMesh &mesh, const V &middle, float longest, std::vector<V> *at) {
+    std::vector<V> was(at->size());
+    for (size_t v = 0; v < was.size(); ++v)
+        was[v] = (mesh.vertices.at(qsizetype(v)) - middle) / longest;
+    // Points that became one are the same part, and parts never join otherwise.
+    std::vector<int> root(at->size());
+    std::iota(root.begin(), root.end(), 0);
+    const auto rootOf = [&](int v) {
+        while (root[size_t(v)] != v)
+            v = root[size_t(v)] = root[size_t(root[size_t(v)])];
+        return v;
+    };
+    for (const auto &t : first)
+        root[size_t(rootOf(t[1]))] = rootOf(t[0]), root[size_t(rootOf(t[2]))] = rootOf(t[0]);
+    struct Part {
+        double before = 0, now = 0, area = 0;
+        bool open = false;
+    };
+    std::map<int, Part> parts;
+    for (const auto &t : first)
+        parts[rootOf(t[0])].before += volumeOf(t, was);
+    std::vector<std::pair<int, int>> edges;
+    for (size_t t = 0; t < triangles.size(); ++t)
+        for (size_t k = 0; k < 3 && !gone[t]; ++k)
+            edges.push_back(std::minmax(triangles[t][k], triangles[t][(k + 1) % 3]));
+    std::sort(edges.begin(), edges.end());
+    for (size_t from = 0, to = 0; from < edges.size(); from = to) {
+        while (to < edges.size() && edges[to] == edges[from])
+            ++to;
+        if (to - from != 2)
+            parts[rootOf(edges[from].first)].open = true;
+    }
+    // Moved by one, each face of a point is moved by as much, or as near to that as can be.
+    for (int pass = 0; pass < 3; ++pass) {
+        for (auto &part : parts)
+            part.second.now = part.second.area = 0;
+        std::vector<Quadric> faces(at->size());
+        for (size_t t = 0; t < triangles.size(); ++t) {
+            if (gone[t])
+                continue;
+            const auto &corners = triangles[t];
+            const V way = cross((*at)[size_t(corners[1])] - (*at)[size_t(corners[0])], (*at)[size_t(corners[2])] - (*at)[size_t(corners[0])]), n = unitVector(way);
+            Part &part = parts[rootOf(corners[0])];
+            part.now += volumeOf(corners, *at), part.area += double(way.length()) / 2;
+            for (int v : corners) {
+                Quadric &still = faces[size_t(v)];
+                still.add(n, n, double(way.length()));
+                // Held a little where it is, so that a point in the flat goes straight out.
+                const double hold = 0.01 * double(way.length());
+                still.xx += hold, still.yy += hold, still.zz += hold;
+            }
+        }
+        bool more = false;
+        for (size_t v = 0; v < at->size(); ++v) {
+            const auto found = parts.find(rootOf(int(v)));
+            if (found == parts.end() || found->second.open || !(found->second.area > 0))
+                continue;
+            const Part &part = found->second;
+            const double lack = part.before - part.now;
+            // Little is as it should be, and very much was no solid to begin with.
+            if (!(part.before > 0) || std::abs(lack) < 0.005 * part.before || std::abs(lack) > 0.5 * part.before)
+                continue;
+            if (V out; faces[v].least(&out)) {
+                const float length = out.length();
+                (*at)[v] += out * float(lack / part.area) * std::min(1.0f, 2 / std::max(length, 1e-6f));
+                more = true;
+            }
+        }
+        if (!more)
+            break;
+    }
+}
 } // namespace
 
 Remeshed simplified(const PolyMesh &mesh, int faces) {
@@ -833,6 +916,8 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
         for (int other : ringA)
             queue.push(wish(next.a, other));
     }
+
+    fillAgain(triangles, gone, cut.triangles, mesh, middle, longest, &at);
 
     PolyMesh made;
     for (const V &p : at)
