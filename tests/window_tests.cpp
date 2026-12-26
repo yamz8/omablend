@@ -7,6 +7,7 @@
 #include <QAccessible>
 #include <QOpenGLContext>
 #include <QElapsedTimer>
+#include <QPainter>
 #include <QQuickItemGrabResult>
 #include <QSignalSpy>
 
@@ -753,12 +754,15 @@ private slots:
                 if (s_out.isEmpty())
                     continue;
                 // Of the items, as an offscreen window's own surface never
-                // grows past the size it began with.
+                // grows past the size it began with; its ground is no item.
                 const auto grab = w.window->contentItem()->grabToImage();
                 QVERIFY(grab);
                 QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);
                 QVERIFY(ready.wait());
-                QVERIFY(grab->saveToFile(QString("%1/curve-%2-%3.png").arg(s_out, mode).arg(size.width())));
+                QImage whole(grab->image().size(), QImage::Format_RGB32);
+                whole.fill(w.window->color());
+                QPainter(&whole).drawImage(0, 0, grab->image());
+                QVERIFY(whole.save(QString("%1/curve-%2-%3.png").arg(s_out, mode).arg(size.width())));
             }
             QGuiApplication::setLayoutDirection(Qt::RightToLeft);
             QTRY_VERIFY(inside());
