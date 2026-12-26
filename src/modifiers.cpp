@@ -303,6 +303,12 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
             if (piece.key == it.value())
                 given.objects.insert(it.key(), RecipeObject{piece.mesh, piece.into});
     const RecipeMade made = makeRecipe(*modifier.recipe, given, modifier.shows);
+    // Numbers that others drive may well come to nothing for a while. Any
+    // other recipe that makes nothing is a slip, and the mesh stays to be seen.
+    if (made.nothing && !modifier.formulas.isEmpty()) {
+        *mesh = {};
+        return ModifierTrouble::None;
+    }
     *said = made.trouble;
     if (!made.ok())
         return ModifierTrouble::Unmade;
@@ -392,7 +398,8 @@ void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype fir
     PolyMesh &mesh = made->mesh;
     for (qsizetype i = first; i < last; ++i) {
         const Modifier &modifier = modifiers[i];
-        if (!modifier.enabled)
+        // Of nothing only a recipe makes anything.
+        if (!modifier.enabled || (mesh.isEmpty() && modifier.type != Modifier::Recipe))
             continue;
         ModifierTrouble &came = made->troubles[i];
         bool stopped = false;

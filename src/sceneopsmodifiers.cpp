@@ -83,6 +83,15 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
         outcome->extra.insert("trouble", list);
 }
 
+void reportLostAims(const Run &run, Outcome *outcome) {
+    QVector<int> aiming;
+    for (const SceneObject &object : run.stored())
+        if (object.rig.aim.isSet())
+            aiming << object.id;
+    if (!aiming.isEmpty())
+        reportTroubles(run, aiming, outcome);
+}
+
 } // namespace sceneops
 
 namespace {
@@ -354,6 +363,8 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
                         *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
+                if (evaluatedMesh(before).isEmpty())
+                    *error += ": it makes nothing with its numbers as they are now";
                 PolyMesh made;
                 QVector<ShapeKey> shapes;
                 QString why;

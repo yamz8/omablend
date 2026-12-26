@@ -88,6 +88,7 @@ positions in scene units, Y up; angles in degrees):
   numbers: never build letters by hand. It faces +Z, its first line standing on
   y = 0. A `font` that isn't installed where the scene is opened is drawn as
   Omablend's own, with a warning; that is the default, the same everywhere.
+  Its letters can move one by one: `omablend guide recipes`.
 - `editText`: change any of `text`'s fields. What changes its
   faces or corners makes it a plain mesh, told in `noLongerText`.
 - `blend`: balls, limbs and boxes that flow into one another with a `soft`

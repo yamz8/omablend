@@ -1,0 +1,61 @@
+{
+  "name": "Letters",
+  "about": "The letters of a text, or the pieces of any shape, arriving one after another: key arrive from 0 to 1.",
+  "inputs": {
+    "arrive": {
+      "value": 1,
+      "least": 0,
+      "most": 1,
+      "about": "how far they have come: 0 for none, 1 for all in place"
+    },
+    "stagger": {
+      "value": 0.7,
+      "least": 0,
+      "most": 0.95,
+      "about": "0 for all at once, near 1 for one at a time"
+    },
+    "rise": {
+      "value": 0.5,
+      "least": -1000,
+      "most": 1000,
+      "about": "how far above its place each starts, below 0 for under it"
+    },
+    "behind": {
+      "value": 0,
+      "least": -1000,
+      "most": 1000,
+      "about": "how far behind its place each starts"
+    },
+    "turn": {
+      "value": 0,
+      "least": -3600,
+      "most": 3600,
+      "about": "how far each is turned about its own X as it starts"
+    },
+    "grow": {
+      "value": 1,
+      "least": 0,
+      "most": 1,
+      "about": "1 for growing from nothing, 0 for its full size from the start"
+    }
+  },
+  "nodes": {
+    "out": {
+      "node": "parts",
+      "of": "base",
+      "by": "letters",
+      "move": [
+        0,
+        "(1 - smooth(t * stagger, t * stagger + 1 - stagger, arrive)) * rise",
+        "(1 - smooth(t * stagger, t * stagger + 1 - stagger, arrive)) * -behind"
+      ],
+      "turn": [
+        "(1 - smooth(t * stagger, t * stagger + 1 - stagger, arrive)) * turn",
+        0,
+        0
+      ],
+      "size": "if(arrive <= t * stagger, 0, 1 - grow * (1 - smooth(t * stagger, t * stagger + 1 - stagger, arrive)))"
+    }
+  },
+  "result": "out"
+}

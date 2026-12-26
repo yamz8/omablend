@@ -518,7 +518,9 @@ private slots:
             most[which] = used.ru_maxrss / 1024;
         }
         qInfo("6 frames took %ld MB, 40 took %ld", most[0], most[1]);
-        QVERIFY2(most[1] - most[0] < 80, qPrintable(QString("%1 MB, then %2").arg(most[0]).arg(most[1])));
+        // Drawn without a graphics card the two differ by up to 90 MB from run to
+        // run. Frames that aren't let go of take some 13 MB each, 440 in all.
+        QVERIFY2(most[1] - most[0] < 160, qPrintable(QString("%1 MB, then %2").arg(most[0]).arg(most[1])));
     }
 
     // Not a promise of speed, which depends on what else runs, but told.

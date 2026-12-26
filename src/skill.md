@@ -84,6 +84,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - Rows, stairs, fences, books, scattered things, whole furniture: a `recipe`,
   a shape made from numbers. `omablend recipe` lists those there are,
   and `omablend recipe stairs sofa` what those take.
+- A title whose letters come in one by one: a `text` with the recipe
+  `builtin:letters` as a modifier (guide `recipes`).
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
 - Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
 - Two colours on one thing: `paint` gives some faces a material of their own.

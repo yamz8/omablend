@@ -798,7 +798,8 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts, flo
 }
 
 QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timing, GltfCounts *counts, float aspect, QStringList *leftOut) {
-    Gltf gltf = gltfOf(gltfObjects(objects), aspect);
+    const QVector<SceneObject> still = aimedAtRest(objects, timing.first);
+    Gltf gltf = gltfOf(gltfObjects(still), aspect);
     if (leftOut)
         *leftOut = gltfLeftOut(objects);
     QVector<int> nodeIndex;
@@ -809,14 +810,17 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
     // that isn't in the file moves; only those that are, in list order, get
     // channels.
     if (isAnimated(objects)) {
-        gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
+        QVector<Pose> written;
+        for (const SceneObject &object : still)
+            written << restPose(object);
+        gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing, written);
         gltf.counts.animated += appendShapes(&gltf, objects, nodeIndex, timing);
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }
     nameMaterials(&gltf.json);
-    evenOutBumps(&gltf.json, &gltf.bin, objects, nodeIndex);
-    const QVector<int> rehung = nestNodes(&gltf.json, &gltf.bin, objects, nodeIndex);
+    evenOutBumps(&gltf.json, &gltf.bin, still, nodeIndex);
+    const QVector<int> rehung = nestNodes(&gltf.json, &gltf.bin, still, nodeIndex);
     if (leftOut)
         *leftOut += gltfRehung(objects, rehung, nodeIndex);
     if (counts)
