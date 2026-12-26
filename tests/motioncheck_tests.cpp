@@ -135,6 +135,11 @@ private slots:
         QTest::newRow("rides along") << cube("Belt", "0, 0.1, 0", ", 'scale': [4, 0.2, 1]") + cube("Box", "0, 0.7, 0")
                 + keys("Belt", "position", key(1, "0, 0.1, 0") + "," + key(48, "3, 0.1, 0")) + keys("Box", "position", key(1, "0, 0.7, 0") + "," + key(48, "3, 0.7, 0"));
         QTest::newRow("comes out of the ground") << cube("Post", "0, 0.5, 0") + keys("Post", "position", key(1, "0, -0.6, 0") + "," + key(40, "0, 0.5, 0"));
+        // A puff begins as next to nothing over the chimney of an engine that goes on.
+        QTest::newRow("smoke") << cube("Chimney", "0, 0.5, 0", ", 'scale': [0.3, 1, 0.3]") + ", {'op': 'add', 'kind': 'sphere', 'name': 'Puff', 'position': [0.2, 1.03, 0], 'scale': 0.02}"
+                + keys("Chimney", "position", key(1, "0, 0.5, 0", "linear") + "," + key(48, "1, 0.5, 0"))
+                + keys("Puff", "position", key(1, "0.2, 1.03, 0", "linear") + "," + key(48, "0.8, 3, 0"))
+                + keys("Puff", "scale", key(1, "0.02, 0.02, 0.02", "linear") + "," + key(5, "0.7, 0.7, 0.7", "linear") + "," + key(48, "1, 1, 1"));
         QTest::newRow("a wheel on its cart") << cube("Cart", "0, 0.7, 0", ", 'scale': [1, 0.4, 2]")
                 + ", {'op': 'add', 'kind': 'cylinder', 'name': 'Wheel', 'position': [0, 0.5, 0.6], 'rotation': [0, 0, 90], 'scale': [1, 1.4, 1], 'parent': 'Cart'}"
                 + keys("Cart", "position", key(1, "0, 0.7, 0", "linear") + "," + key(48, "0, 0.7, 3"))

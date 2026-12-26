@@ -938,6 +938,16 @@ private:
         return most > 1.3f * least;
     }
 
+    // How large a body gets: a puff begins as next to nothing.
+    float largest(int body) const {
+        float most = 0;
+        if (m_mover[body] >= 0)
+            for (const FrameSeen &frame : m_seen.frames)
+                if (const BodyAt &at = frame.bodies[m_mover[body]]; at.visible && at.box.valid())
+                    most = std::max({most, at.box.size().x(), at.box.size().y(), at.box.size().z()});
+        return most;
+    }
+
     void into() {
         struct Pair {
             Spans spans;
@@ -971,7 +981,7 @@ private:
             if (softA && softB)
                 base = std::numeric_limits<float>::max();
             else if (softA || softB)
-                base += 0.3f * small;
+                base += 0.3f * std::max(small, largest(softA ? pair.first : pair.second));
             else if (kin && base > 0 && (hangsFrom(m_parents, rowA, rowB) || hangsFrom(m_parents, rowB, rowA)))
                 base = std::max(base * 1.5f, base + 0.15f * small);
             else if (base > 0)
