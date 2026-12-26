@@ -3,8 +3,10 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 
+#include "clothmeet.h"
 #include "parallel.h"
 #include "physics.h"
 #include "physicsparts.h"
@@ -64,7 +66,8 @@ struct Edge {
     }
 };
 
-// Where two lines come nearest, as parts of each.
+} // namespace
+
 void nearestParts(const Vec &p, const Vec &q, const Vec &a, const Vec &b, double *s, double *t) {
     const Vec d = q - p, e = b - a, r = p - a;
     const double dd = dot(d, d), ee = dot(e, e), f = dot(e, r), c = dot(d, r), de = dot(d, e), across = dd * ee - de * de;
@@ -85,11 +88,42 @@ bool goesThrough(const Vec &p, const Vec &q, const Vec &a, const Vec &b, const V
     return dot(cross(b - a, at - a), n) > 0 && dot(cross(c - b, at - b), n) > 0 && dot(cross(a - c, at - c), n) > 0;
 }
 
+namespace {
+
 class Draping {
 public:
     Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow *flow = nullptr);
-    Settled settle(double seconds);
-    Flowed flow();
+    Sheet sheet();
+    // A step in parts, between which cloths that meet are held apart: the cloth's own way, what it
+    // lies on, and the speeds that come of it. What it lies on is seen to before as well where it
+    // touches another cloth: one that sank and slid as fast as what is on it would not hold that back. freed are the points its own thickness doesn't
+    // hold for now, or none.
+    void begin(double h, const std::vector<char> &freed);
+    void lie(double h);
+    void finish(double h, bool pushed);
+    void tame();
+
+    // Cloth that is watched: what goes before the first frame, and from one frame to the next.
+    double startFlow(); // Gives how long a step is.
+    int stepsToAFrame() const { return steps; }
+    void openFrame(int frame);
+    void pull(int step, double h); // Where what holds it goes in that step of the frame.
+    void tick(double h) { clock += h; }
+    // Whether to go on. crossed says how often it goes through itself.
+    bool closeFrame(int frame, int *crossed);
+    bool isLost() const { return lost; }
+    const std::vector<Vec> &points() const { return x; }
+    int throughItself() const;
+    // Has points that are deep in something drawn out of it, until none are.
+    bool drawOut(); // Whether there are any, and they weren't being drawn out already.
+    Flowed done;
+
+    // Cloth that only has to come to rest.
+    void startSettling();
+    double speed() const; // Of its points, as a mean.
+    bool isSlow(double fastest) const { return fastest < 0.05 * std::sqrt(length(m_gravity) * spacing); }
+    void stop() { before = x, std::fill(v.begin(), v.end(), Vec{}); }
+    Settled settled(double seconds, bool rests, double fastest) const;
 
 private:
     void tie();
@@ -99,7 +133,6 @@ private:
     // Beside that, how much nearer a triangle may come by itself.
     double comes(int triangle) const { return facePace.empty() ? 0 : 2 * facePace[size_t(triangle)] * lasts; }
     bool usedUp(double most, double seconds) const;
-    void step(double h);
     void setRate(double rate);
     void sortSurfaces(bool moved = false); // Or, where they only moved a little since, sees to that alone.
     void moveSurfaces(double part, double h);
@@ -110,12 +143,14 @@ private:
     void keepOut(const Close &close);
     bool insideFold(const Close &close, const Vec &d, const double *parts) const;
     int throughSurfaces() const;
-    int throughItself() const;
+    void findDeep();
+    bool isInside(const Vec &p, int *in) const;
 
     const Cloth &m_cloth;
     Vec m_gravity;
     std::vector<Vec> x, before, v;
     std::vector<double> light; // One over the mass; 0 for a pinned point.
+    std::vector<Vec> backed;   // For cloths that meet: which way each point was pushed by what it lies on.
     std::vector<Thread> threads;
     std::vector<Fold> folds;
     std::vector<std::array<int, 2>> own; // Every edge of its triangles, once.
@@ -134,6 +169,7 @@ private:
         std::vector<int> around;      // and all that do.
     };
     std::vector<Tip> tips;
+    Box whole; // All of the surfaces, when points in them are looked for.
 
     std::vector<Close> close;
     std::vector<Both> both;
@@ -146,9 +182,19 @@ private:
     Vec drift;
     double lasts = 0;
     std::atomic<long> kept{0};
+    bool tamed = false; // Pushed by other cloth, or tangled (see tame()).
     bool lost = false; // Thrown so far or so fast that it can't be followed.
     std::vector<Tether> tethers;
     bool looked = false;
+
+    // Points deeper in something than what it lies on is felt from, and the triangle each is nearest to.
+    struct Deep {
+        int point, triangle;
+    };
+    std::vector<Deep> deep;
+    bool sunk = false; // Whether such are looked for, how many steps ago that was last done,
+    int sinceDeep = 0, noBetter = 0; // for how many steps they have got no nearer to its surface,
+    double leastDeep = 0;            // and how deep all are together.
 
     // What moves. Without it, all of this is empty.
     const Flow *how = nullptr;
@@ -598,15 +644,18 @@ void Draping::lookAround(double atLeast, double h) {
 // Moves a place between points, and holds it back from sliding as far as it is
 // pressed.
 void Draping::push(const int *points, const double *parts, int count, const Vec &way, double by, const Vec &carried) {
-    double whole = 0;
+    double whole = 0, lightest = 0;
     Vec slid = -carried;
     for (int i = 0; i < count; ++i) {
         const size_t p = size_t(points[i]);
-        whole += parts[i] * parts[i] * light[p];
+        whole += parts[i] * parts[i] * light[p], lightest = std::max(lightest, light[p]);
         slid += (x[p] - before[p]) * parts[i];
     }
     if (whole <= 0)
         return;
+    // Beside a pinned point the free end of a thread would be thrown far.
+    if (tamed)
+        whole = std::max(whole, 0.2 * lightest);
     const double came = std::max(0.0, -dot(slid, way));
     slid -= way * dot(slid, way);
     const double far = length(slid), most = m_cloth.friction * by;
@@ -617,6 +666,8 @@ void Draping::push(const int *points, const double *parts, int count, const Vec 
         const double part = parts[i] * light[size_t(points[i])] / whole;
         x[size_t(points[i])] += move * part;
         before[size_t(points[i])] += still * part;
+        if (parts[i] > 0.2)
+            backed[size_t(points[i])] = way;
     }
 }
 
@@ -719,7 +770,12 @@ void Draping::keepOut(const Close &one) {
     }
 }
 
-void Draping::step(double h) {
+Sheet Draping::sheet() {
+    backed.resize(x.size());
+    return {&x, &before, &m_cloth.points, &backed, &light, &m_cloth.triangles, &own, m_cloth.thickness, spacing, m_cloth.friction};
+}
+
+void Draping::begin(double h, const std::vector<char> &freed) {
     if (!looked || (how ? used > lasts || usedUp(1, used) : used > room))
         lookAround();
     looked = true;
@@ -772,6 +828,8 @@ void Draping::step(double h) {
             x[size_t(fold.point[k])] -= by * (fold.part[k] * light[size_t(fold.point[k])]);
     }
     for (const Both &two : both) {
+        if (!freed.empty() && (freed[size_t(two.a)] || freed[size_t(two.b)]))
+            continue;
         Vec &a = x[size_t(two.a)], &b = x[size_t(two.b)];
         const Vec d = b - a;
         const double dd = dot(d, d);
@@ -803,12 +861,129 @@ void Draping::step(double h) {
         if (lost)
             return;
     }
+}
+
+// Whether a point is in something closed, by how often the way out of it goes through its surface.
+bool Draping::isInside(const Vec &p, int *in) const {
+    // Aslant, so that it meets no edge of what is square to the axes.
+    const Vec far{0.0137, 1, 0.0071};
+    Box box;
+    box.add(p);
+    const double up = std::max(0.0, whole.high.y - p.y) + 1e-6;
+    box.add(p + far * up);
+    std::map<int, int> times;
+    faceTree.near(box, [&](int t) {
+        const Triangle &one = surface[size_t(t)];
+        if (shut[size_t(t)] && goesThrough(p, p + far * up, one.corner[0], one.corner[1], one.corner[2]))
+            ++times[surfaceOfTriangle[size_t(t)]];
+    });
+    for (const auto &[which, often] : times)
+        if (often % 2) {
+            *in = which;
+            return true;
+        }
+    return false;
+}
+
+void Draping::findDeep() {
+    deep.clear();
+    double all = 0;
+    sinceDeep = 0;
+    whole = {};
+    for (const Triangle &t : surface)
+        for (const Vec &c : t.corner)
+            whole.add(c);
+    // The tree is as it was when last looked, which the room around its boxes makes up for
+    // only while cloth is near: where something moves it is made anew.
+    if (surfaceSpeed > 0)
+        sortSurfaces(true);
+    for (size_t i = 0; i < x.size(); ++i) {
+        Box box;
+        box.add(x[i]);
+        int in = -1;
+        if (light[i] <= 0 || !whole.meets(box) || !isInside(x[i], &in))
+            continue;
+        const double most = 2 * length(whole.high - whole.low);
+        int nearest = -1;
+        double least = 1e300;
+        for (double far = spacing; nearest < 0 && far < 2 * most; far *= 2) {
+            box = {};
+            box.add(x[i]);
+            box.grow(far);
+            faceTree.near(box, [&](int t) {
+                if (surfaceOfTriangle[size_t(t)] != in)
+                    return;
+                const Triangle &one = surface[size_t(t)];
+                double w[3];
+                const double l = length(x[i] - nearestOn(x[i], one.corner[0], one.corner[1], one.corner[2], w));
+                if (l <= far && (l < least || (l == least && t < nearest)))
+                    least = l, nearest = t;
+            });
+        }
+        if (nearest >= 0 && least > 0.5 * spacing)
+            deep.push_back({int(i), nearest}), all += least;
+    }
+    if (!(leastDeep > 0) || all < 0.95 * leastDeep)
+        leastDeep = all, noBetter = 0;
+}
+
+bool Draping::drawOut() {
+    if (sunk || surface.empty())
+        return false;
+    findDeep();
+    return sunk = !deep.empty();
+}
+
+void Draping::lie(double h) {
+    if (lost)
+        return;
+    std::fill(backed.begin(), backed.end(), Vec{});
+    if (sunk) {
+        if (++sinceDeep >= 10)
+            findDeep();
+        sunk = !deep.empty();
+        // What holds it there, as pins do, is stronger: pulling on would only shake it.
+        if (++noBetter < 480)
+            for (const Deep &one : deep) {
+                const Triangle &t = surface[size_t(one.triangle)];
+                const size_t p = size_t(one.point);
+                double w[3];
+                const Vec d = nearestOn(x[p], t.corner[0], t.corner[1], t.corner[2], w) - x[p];
+                // Its speed is what it was, so that it isn't thrown out.
+                const Vec by = unit(d, t.normal) * std::min(length(d) + reach, 20 * spacing * h);
+                x[p] += by, before[p] += by;
+            }
+    }
     // Only now, so that which side of it the cloth is on was seen with both where they were.
     if (how && surfaceSpeed > 0)
         moveSurfaces(m_part, h);
     for (const Close &one : close)
         keepOut(one);
-    most = 0;
+}
+
+// Where cloth is pinched between others, or drawn out of a tangle, what pushes it apart and what
+// holds it together can throw the same points to and fro, a little faster every time. Nothing
+// goes faster than what drives it by much: that bounds it, and leaves all that is right alone.
+void Draping::tame() {
+    Vec mean;
+    double driven = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        mean += v[i] * (1 / double(v.size()));
+        if (light[i] <= 0)
+            driven = std::max(driven, length(v[i]));
+    }
+    if (how)
+        driven = std::max({driven, surfaceSpeed, length(how->wind)});
+    const double most = 2 + 3 * std::max(driven, length(mean));
+    for (size_t i = 0; i < v.size(); ++i)
+        if (const Vec own = v[i] - mean; light[i] > 0 && dot(own, own) > most * most)
+            v[i] = mean + own * (most / length(own));
+}
+
+void Draping::finish(double h, bool pushed) {
+    if (lost)
+        return;
+    double most = 0;
     for (size_t i = 0; i < x.size(); ++i) {
         const Vec moved = x[i] - before[i];
         v[i] = moved * (1 / h);
@@ -816,6 +991,9 @@ void Draping::step(double h) {
         lost = lost || !std::isfinite(dot(moved, moved));
     }
     used += how ? h : std::sqrt(most);
+    tamed = pushed || sunk;
+    if (tamed && !lost)
+        tame();
 }
 
 int Draping::throughSurfaces() const {
@@ -998,7 +1176,7 @@ void Draping::blow(double h) {
     }
 }
 
-Flowed Draping::flow() {
+double Draping::startFlow() {
     // As many steps to a frame as make 480 or more a second.
     steps = std::max(1, int(std::ceil(480 * how->frameSeconds - 1e-6)));
     const double h = how->frameSeconds / steps;
@@ -1007,96 +1185,292 @@ Flowed Draping::flow() {
     went.resize(surface.size());
     for (int p : m_cloth.pinned)
         pinnedNow.push_back(m_cloth.points[size_t(p)]);
-    Flowed done;
-    for (int i = 0; i < int(how->before / h) && !lost; ++i, clock += h)
-        step(h);
-    if (done.lost = lost; lost || !how->done(0, x))
-        return done;
-    for (int frame = 1; frame <= how->frames; ++frame) {
-        std::vector<std::vector<Vec>> next;
-        pinnedNext.clear();
-        how->at(frame, &next, &pinnedNext);
-        cornersNext.clear();
-        for (const std::vector<Vec> &one : next)
-            cornersNext.insert(cornersNext.end(), one.begin(), one.end());
-        double fastest = 0;
-        for (size_t i = 0; i < surface.size(); ++i) {
-            const size_t first = size_t(cornersFrom[size_t(surfaceOfTriangle[i])] + 3 * surface[i].from);
-            double far = 0;
-            for (size_t c = 0; c < 3; ++c)
-                far = std::max(far, length(cornersNext[first + c] - cornersNow[first + c]));
-            moves[i] = far > 0;
-            fastest = std::max(fastest, far);
-        }
-        // What was found near was found for the speeds of the frame before.
-        looked = looked && !(fastest > 0 || surfaceSpeed > 0);
-        surfaceSpeed = fastest / how->frameSeconds;
-        for (int i = 1; i <= steps && !lost; ++i, clock += h) {
-            m_part = double(i) / steps;
-            for (size_t p = 0; p < pinnedNow.size(); ++p) {
-                const Vec at = pinnedNow[p] + (pinnedNext[p] - pinnedNow[p]) * m_part;
-                v[size_t(m_cloth.pinned[p])] = (at - x[size_t(m_cloth.pinned[p])]) * (1 / h);
-            }
-            step(h);
-        }
-        if (lost) {
-            done.lost = true, done.lostAt = frame;
-            return done;
-        }
-        cornersNow = cornersNext, pinnedNow = pinnedNext;
-        sortSurfaces();
-        done.stretched = std::max(done.stretched, stretched());
-        if (const int through = throughSurfaces(); through > done.through)
-            done.through = through, done.throughAt = frame;
-        if (const int crossed = throughItself(); crossed > done.crossed)
-            done.crossed = crossed, done.crossedAt = frame;
-        if (!how->done(frame, x))
-            break;
+    return h;
+}
+
+void Draping::openFrame(int frame) {
+    std::vector<std::vector<Vec>> next;
+    pinnedNext.clear();
+    how->at(frame, &next, &pinnedNext);
+    cornersNext.clear();
+    for (const std::vector<Vec> &one : next)
+        cornersNext.insert(cornersNext.end(), one.begin(), one.end());
+    double fastest = 0;
+    for (size_t i = 0; i < surface.size(); ++i) {
+        const size_t first = size_t(cornersFrom[size_t(surfaceOfTriangle[i])] + 3 * surface[i].from);
+        double far = 0;
+        for (size_t c = 0; c < 3; ++c)
+            far = std::max(far, length(cornersNext[first + c] - cornersNow[first + c]));
+        moves[i] = far > 0;
+        fastest = std::max(fastest, far);
     }
+    // What was found near was found for the speeds of the frame before.
+    looked = looked && !(fastest > 0 || surfaceSpeed > 0);
+    surfaceSpeed = fastest / how->frameSeconds;
+}
+
+void Draping::pull(int step, double h) {
+    m_part = double(step) / steps;
+    for (size_t p = 0; p < pinnedNow.size(); ++p) {
+        const Vec at = pinnedNow[p] + (pinnedNext[p] - pinnedNow[p]) * m_part;
+        v[size_t(m_cloth.pinned[p])] = (at - x[size_t(m_cloth.pinned[p])]) * (1 / h);
+    }
+}
+
+bool Draping::closeFrame(int frame, int *crossed) {
+    cornersNow = cornersNext, pinnedNow = pinnedNext;
+    sortSurfaces();
+    done.stretched = std::max(done.stretched, stretched());
+    done.throughAtEnd = throughSurfaces();
+    if (done.throughAtEnd > done.through)
+        done.through = done.throughAtEnd, done.throughAt = frame;
+    if (done.throughAtEnd) {
+        drawOut();
+        if (done.throughFrom < 0)
+            done.throughFrom = frame;
+    }
+    *crossed = done.crossedAtEnd = throughItself();
+    if (*crossed && !done.crossed && done.crossedFrom < 0)
+        done.crossedFrom = frame;
+    if (*crossed > done.crossed)
+        done.crossed = *crossed, done.crossedAt = frame;
+    return how->done(frame, x);
+}
+
+double Draping::speed() const {
     double sum = 0;
     for (const Vec &one : v)
         sum += dot(one, one);
-    done.fastest = std::sqrt(sum / double(std::max<size_t>(v.size(), 1)));
-    return done;
+    return std::sqrt(sum / double(std::max<size_t>(v.size(), 1)));
 }
 
-Settled Draping::settle(double seconds) {
-    constexpr double rate = 480;
-    setRate(rate);
-    Settled done;
-    const double slow = 0.05 * std::sqrt(length(m_gravity) * spacing);
-    double calm = 0;
-    for (int i = 0; i < int(seconds * rate) && !done.rests; ++i) {
-        step(1 / rate);
-        if (done.lost = lost; lost)
-            return done;
-        done.seconds = (i + 1) / rate;
-        double sum = 0;
-        for (const Vec &one : v)
-            sum += dot(one, one);
-        done.fastest = std::sqrt(sum / double(std::max<size_t>(v.size(), 1)));
-        calm = done.fastest < slow ? calm + 1 / rate : 0;
-        done.rests = calm >= 0.3;
-    }
-    done.stretched = stretched();
-    done.through = throughSurfaces();
-    done.crossed = throughItself();
-    done.points = x;
-    return done;
+constexpr double settlingRate = 480;
+
+void Draping::startSettling() { setRate(settlingRate); }
+
+Settled Draping::settled(double seconds, bool rests, double fastest) const {
+    Settled is;
+    if (is.lost = lost; lost)
+        return is;
+    is.seconds = seconds, is.rests = rests, is.fastest = fastest;
+    is.stretched = stretched();
+    is.through = throughSurfaces();
+    is.crossed = throughItself();
+    is.points = x;
+    return is;
+}
+
+std::vector<std::unique_ptr<Draping>> drapingsOf(const std::vector<Falling> &all, const Vec &gravity) {
+    std::vector<std::unique_ptr<Draping>> made;
+    for (const Falling &one : all)
+        made.push_back(std::make_unique<Draping>(*one.cloth, *one.surfaces, gravity, one.how));
+    return made;
+}
+
+Meeting meetingOf(const std::vector<std::unique_ptr<Draping>> &all) {
+    std::vector<Sheet> sheets;
+    for (const auto &one : all)
+        sheets.push_back(one->sheet());
+    return Meeting(sheets);
+}
+
+// Does for every cloth what needs only that one, at the same time where they are worth a thread.
+template <typename Work>
+void each(const std::vector<std::unique_ptr<Draping>> &cloths, const Work &work) {
+    size_t points = 0;
+    for (const auto &one : cloths)
+        points += one->points().size();
+    inRuns(qsizetype(cloths.size()), points < 1500 * cloths.size() ? qsizetype(cloths.size()) : 1, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype i = begin; i < end; ++i)
+            work(size_t(i));
+    });
+}
+
+std::vector<Met> pairsOf(size_t count) {
+    std::vector<Met> pairs;
+    for (int a = 0; a < int(count); ++a)
+        for (int b = a + 1; b < int(count); ++b)
+            pairs.push_back({a, b});
+    return pairs;
 }
 
 } // namespace
 
+std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met) {
+    std::vector<std::unique_ptr<Draping>> cloths = drapingsOf(all, gravity);
+    const size_t count = cloths.size();
+    Meeting meeting = meetingOf(cloths);
+    // One that lies still waits there, as it was, until another that moves comes to it.
+    std::vector<double> calm(count), fastest(count), took(count);
+    std::vector<char> still(count);
+    for (size_t i = 0; i < count; ++i) {
+        cloths[i]->startSettling();
+        cloths[i]->drawOut();
+        if (cloths[i]->throughItself())
+            meeting.untangle(int(i));
+    }
+    // Looking for tangles costs as much as some steps, so it is done when all else is, and once
+    // on the way there for cloth that takes all the time it is given.
+    const auto tangled = [&] {
+        bool any = false;
+        for (size_t i = 0; i < count; ++i) {
+            const bool crossed = cloths[i]->throughItself() > 0 && meeting.untangle(int(i));
+            const bool in = cloths[i]->drawOut();
+            if (crossed || in)
+                any = true, still[i] = 0, calm[i] = 0;
+        }
+        return any;
+    };
+    constexpr double h = 1 / settlingRate;
+    for (int step = 0; step < int(seconds * settlingRate); ++step) {
+        each(cloths, [&](size_t i) {
+            if (still[i])
+                return;
+            cloths[i]->begin(h, meeting.freed(int(i)));
+            if (meeting.touches(int(i)))
+                cloths[i]->lie(h);
+        });
+        meeting.keepApart(h);
+        for (size_t i = 0; i < count; ++i) {
+            for (size_t j = 0; j < count && still[i]; ++j)
+                if (!still[j] && meeting.near(int(i), int(j)))
+                    still[i] = 0, calm[i] = 0;
+        }
+        each(cloths, [&](size_t i) {
+            if (!still[i])
+                cloths[i]->lie(h);
+        });
+        meeting.check(h);
+        for (size_t i = 0; i < count; ++i) {
+            if (still[i])
+                continue;
+            cloths[i]->finish(h, meeting.pushes(int(i)));
+            if (cloths[i]->isLost() || meeting.tooMany()) {
+                std::vector<Settled> lost(count);
+                for (size_t j = 0; j < count; ++j)
+                    lost[j].lost = cloths[j]->isLost(), lost[j].crowded = meeting.tooMany() && int(j) == meeting.busiest(), lost[j].seconds = (step + 1) / settlingRate;
+                return lost;
+            }
+            fastest[i] = cloths[i]->speed();
+            took[i] = (step + 1) / settlingRate;
+            calm[i] = cloths[i]->isSlow(fastest[i]) ? calm[i] + 1 / settlingRate : 0;
+        }
+        if (step == int(seconds * settlingRate / 2))
+            tangled();
+        bool all = true;
+        for (size_t i = 0; i < count; ++i) {
+            if (!still[i] && calm[i] >= 0.3) {
+                bool rests = true;
+                for (size_t j = 0; j < count; ++j)
+                    rests = rests && (still[j] || calm[j] >= 0.3 || !meeting.near(int(i), int(j)));
+                if (rests && count > 1)
+                    cloths[i]->stop();
+                still[i] = rests;
+            }
+            all = all && still[i];
+        }
+        if (all && !tangled())
+            break;
+    }
+    std::vector<Settled> done;
+    for (size_t i = 0; i < count; ++i)
+        done.push_back(cloths[i]->settled(took[i], still[i], fastest[i]));
+    if (met) {
+        *met = pairsOf(count);
+        for (Met &one : *met)
+            one.crossed = one.crossedAtEnd = meeting.crossings(one.a, one.b);
+    }
+    return done;
+}
+
+std::vector<Flowed> flow(const std::vector<Falling> &all, const Vec &gravity, std::vector<Met> *met) {
+    std::vector<std::unique_ptr<Draping>> cloths = drapingsOf(all, gravity);
+    const size_t count = cloths.size();
+    Meeting meeting = meetingOf(cloths);
+    const Flow &how = *all.front().how;
+    std::vector<Met> pairs = pairsOf(count);
+    double h = 0;
+    for (const auto &one : cloths)
+        h = one->startFlow();
+    const auto lost = [&] { return meeting.tooMany() || std::any_of(cloths.begin(), cloths.end(), [](const auto &one) { return one->isLost(); }); };
+    const auto step = [&] {
+        each(cloths, [&](size_t i) { cloths[i]->begin(h, meeting.freed(int(i))); });
+        each(cloths, [&](size_t i) {
+            if (meeting.touches(int(i)))
+                cloths[i]->lie(h);
+        });
+        meeting.keepApart(h);
+        each(cloths, [&](size_t i) { cloths[i]->lie(h); });
+        meeting.check(h);
+        for (size_t i = 0; i < count; ++i)
+            cloths[i]->finish(h, meeting.pushes(int(i))), cloths[i]->tick(h);
+    };
+    const auto ended = [&](int frame) {
+        std::vector<Flowed> done;
+        for (const auto &one : cloths) {
+            one->done.crowded = meeting.tooMany() && one == cloths[size_t(meeting.busiest())];
+            if (one->isLost() || one->done.crowded)
+                one->done.lost = one->isLost(), one->done.lostAt = frame;
+            one->done.fastest = one->speed();
+            done.push_back(one->done);
+        }
+        if (met)
+            *met = pairs;
+        return done;
+    };
+    const auto cross = [&](int frame) {
+        for (Met &one : pairs) {
+            one.crossedAtEnd = meeting.crossings(one.a, one.b);
+            if (one.crossedAtEnd && one.crossedFrom < 0)
+                one.crossedFrom = frame;
+            if (one.crossedAtEnd > one.crossed)
+                one.crossed = one.crossedAtEnd, one.crossedAt = frame;
+        }
+    };
+    for (const auto &one : cloths)
+        one->drawOut();
+    for (size_t i = 0; i < count; ++i)
+        if (cloths[i]->throughItself())
+            meeting.untangle(int(i)), cloths[i]->done.crossedFrom = 0;
+    cross(0);
+    for (int i = 0; i < int(how.before / h) && !lost(); ++i)
+        step();
+    if (lost())
+        return ended(0);
+    bool more = true;
+    for (size_t i = 0; i < count; ++i)
+        more = all[i].how->done(0, cloths[i]->points()) && more;
+    for (int frame = 1; frame <= how.frames && more; ++frame) {
+        for (const auto &one : cloths)
+            one->openFrame(frame);
+        for (int i = 1; i <= cloths.front()->stepsToAFrame() && !lost(); ++i) {
+            for (const auto &one : cloths)
+                one->pull(i, h);
+            step();
+        }
+        if (lost())
+            return ended(frame);
+        for (size_t i = 0; i < count; ++i) {
+            int crossed = 0;
+            more = cloths[i]->closeFrame(frame, &crossed) && more;
+            if (crossed)
+                meeting.untangle(int(i));
+        }
+        cross(frame);
+    }
+    return ended(how.frames);
+}
+
 Settled settle(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, double seconds) {
     if (cloth.points.empty())
         return {};
-    return Draping(cloth, surfaces, gravity).settle(seconds);
+    return settle({{&cloth, &surfaces, nullptr}}, gravity, seconds, nullptr).front();
 }
 
 Flowed flow(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow &how) {
     if (cloth.points.empty())
         return {};
-    return Draping(cloth, surfaces, gravity, &how).flow();
+    return flow({{&cloth, &surfaces, &how}}, gravity, nullptr).front();
 }
 
 } // namespace physics

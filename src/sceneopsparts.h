@@ -77,6 +77,8 @@ enum class Type {
     Points,       // A list of vertex numbers.
     Made,         // What things are made of: a name, or one by object.
     Speeds,       // {"Ball": [5, 0, 0]}.
+    Fabric,       // "silk", or {"Cape": "wool"}.
+    Holder,       // An object, or {"Cape": "Chest"}.
     Pins,         // Vertex numbers or places.
     Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
     MirrorAxes,   // "x", or several of x, y and z.
@@ -341,6 +343,8 @@ bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
 QString madeProblem(const QJsonValue &made);
 QString speedProblem(const QJsonValue &speeds);
 QString pinsProblem(const QJsonValue &pins);
+QString fabricProblem(const QJsonValue &made);
+QString holderProblem(const QJsonValue &pinnedTo);
 bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);

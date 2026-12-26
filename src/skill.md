@@ -157,8 +157,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `shapes`: smiles, blinks, joints that keep their form
 - `blend`: animals, hands, handles, roots: parts that flow into one another
 - `sculpt`: rocks, faces, anything soft
-- `physics`: things that fall and stack, cloth laid over things,
-  and cloth that moves: flags, capes, curtains
+- `physics`: things that fall and stack, cloth laid over things or other
+  cloth, and cloth that moves: flags, capes, curtains
 - `render`: sequences, videos, ray tracing, what is at a pixel
 - `describe`: every line it prints, large scenes, faults in an animation, accepting what is meant
 - `look`: its views and labels

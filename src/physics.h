@@ -71,7 +71,10 @@ struct Box {
     void add(const Vec &p);
     void add(const Box &b);
     void grow(double by);
-    bool meets(const Box &b) const;
+    // Here, as looking for what is near does little else.
+    bool meets(const Box &b) const {
+        return low.x <= b.high.x && b.low.x <= high.x && low.y <= b.high.y && b.low.y <= high.y && low.z <= b.high.z && b.low.z <= high.z;
+    }
 };
 
 // Boxes sorted into boxes, to find those near something without trying all.
@@ -240,6 +243,7 @@ struct Settled {
     int through = 0;      // How many of its threads go through what it lies on,
     int crossed = 0;      // and through the cloth itself.
     bool lost = false;    // It was thrown too far or too fast to be followed, and has no points.
+    bool crowded = false; // It lies on others in more places than can be followed, and has none either.
 };
 // Lets it fall on the surfaces, three corners a triangle, until it lies still.
 Settled settle(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, double seconds);
@@ -263,10 +267,27 @@ struct Flowed {
     double stretched = 0; // The most at any frame, as Settled has it.
     int through = 0, throughAt = 0; // The most threads in something at one frame, and which.
     int crossed = 0, crossedAt = 0;
+    int throughFrom = -1, crossedFrom = -1; // The first frame at which it was so, or -1,
+    int throughAtEnd = 0, crossedAtEnd = 0; // and how it is at the last.
     double fastest = 0; // How fast its points move at the end, as a mean.
-    bool lost = false;  // As Settled has it, and on the way to which frame.
+    bool lost = false, crowded = false; // As Settled has it, and on the way to which frame.
     int lostAt = 0;
 };
 Flowed flow(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow &how);
+
+// Several cloths that meet each other. Each is as it would be by itself, to the last bit, until
+// it touches another. Those that flow have the same frames and the same time before them.
+struct Falling {
+    const Cloth *cloth = nullptr; // With points.
+    const std::vector<std::vector<Vec>> *surfaces = nullptr;
+    const Flow *how = nullptr; // Only for flow().
+};
+// How it went between two of them: threads of either through the other, as Flowed has it.
+struct Met {
+    int a = 0, b = 0;
+    int crossed = 0, crossedAt = 0, crossedFrom = -1, crossedAtEnd = 0;
+};
+std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met);
+std::vector<Flowed> flow(const std::vector<Falling> &all, const Vec &gravity, std::vector<Met> *met);
 
 } // namespace physics
