@@ -156,6 +156,46 @@ Place placeOf(const QMatrix4x4 &matrix) {
     return place;
 }
 
+Place turnedBy(double w, double x, double y, double z) {
+    const double length = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!(length > 0) || !std::isfinite(length))
+        return {};
+    w /= length, x /= length, y /= length, z /= length;
+    return {{{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
+             {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},
+             {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}},
+            {0, 0, 0}};
+}
+double volumeOf(const Place &p) {
+    return p.m[0][0] * (p.m[1][1] * p.m[2][2] - p.m[1][2] * p.m[2][1]) - p.m[0][1] * (p.m[1][0] * p.m[2][2] - p.m[1][2] * p.m[2][0])
+        + p.m[0][2] * (p.m[1][0] * p.m[2][1] - p.m[1][1] * p.m[2][0]);
+}
+bool inverse(const Place &p, Place *out) {
+    const double volume = volumeOf(p);
+    if (!(std::abs(volume) > 1e-30) || !std::isfinite(volume))
+        return false;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) {
+            const int a = (c + 1) % 3, b = (c + 2) % 3, d = (r + 1) % 3, e = (r + 2) % 3;
+            out->m[r][c] = (p.m[a][d] * p.m[b][e] - p.m[a][e] * p.m[b][d]) / volume;
+        }
+    for (int r = 0; r < 3; ++r)
+        out->at[r] = -(out->m[r][0] * p.at[0] + out->m[r][1] * p.at[1] + out->m[r][2] * p.at[2]);
+    return true;
+}
+
+void blendTurns(const double *a, const double *b, double share, double *out) {
+    double dot = 0, sizeA = 0, sizeB = 0;
+    for (int i = 0; i < 4; ++i)
+        dot += a[i] * b[i], sizeA += a[i] * a[i], sizeB += b[i] * b[i];
+    const double side = dot < 0 ? -1 : 1;
+    const double angle = std::acos(std::min(1.0, std::abs(dot) / std::max(1e-30, std::sqrt(sizeA * sizeB))));
+    const double whole = std::sin(angle), near = whole > 1e-6 ? std::sin((1 - share) * angle) / whole : 1 - share,
+                 far = whole > 1e-6 ? std::sin(share * angle) / whole : share;
+    for (int i = 0; i < 4; ++i)
+        out[i] = near * a[i] + side * far * b[i];
+}
+
 void standBones(QVector<ImportedBone> *bones) {
     QVector<QVector<int>> below(bones->size());
     for (qsizetype i = 0; i < bones->size(); ++i)

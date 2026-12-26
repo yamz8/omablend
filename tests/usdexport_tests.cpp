@@ -291,13 +291,17 @@ QStringList problemsOf(const Stage &stage) {
         for (auto field = fields.cbegin(); field != fields.cend(); ++field) {
             if (field.key() != "normals" && !field.key().startsWith("primvars:"))
                 continue;
+            if (field.key() == "primvars:skel:geomBindTransform" || field.key() == "primvars:skel:skinningMethod")
+                continue;
             const QString on = field->metadata.isEmpty() ? QString() : field->metadata.last();
             const qsizetype wanted = on == "interpolation = \"vertex\"" ? points.size() / 3
                 : on == "interpolation = \"uniform\""                   ? counts.size()
                 : on == "interpolation = \"faceVarying\""               ? corners.size()
                                                                         : -1;
             const QVector<double> values = numbers(field->value);
-            if (values.size() != wanted * width(field->type))
+            static const QRegularExpression size("^elementSize = (\\d+)$");
+            const qsizetype each = field->metadata.size() > 1 && size.match(field->metadata.first()).hasMatch() ? size.match(field->metadata.first()).captured(1).toInt() : 1;
+            if (values.size() != wanted * each * width(field->type))
                 wrong(field.key() + " hasn't a value for each");
             if (std::any_of(values.cbegin(), values.cend(), [](double value) { return !std::isfinite(value); }))
                 wrong(field.key() + " has what isn't a number");
@@ -313,6 +317,86 @@ QStringList problemsOf(const Stage &stage) {
                 wrong("a crease past the points");
     }
     return problems;
+}
+
+// Where the points of a mesh are at a frame by its shapes and its bones, in the
+// space of its skeleton, worked out from the file as UsdSkel says it is.
+// Nothing when what it names isn't there or doesn't fit.
+QVector<QVector3D> pointsBySkeleton(const Stage &stage, const Prim &mesh, int frame) {
+    const QVector<double> points = numbers(mesh.fields.value("points").value);
+    QVector<QVector3D> bent;
+    for (qsizetype i = 0; i + 2 < points.size(); i += 3)
+        bent << QVector3D(float(points[i]), float(points[i + 1]), float(points[i + 2]));
+    const Prim *skeleton = stage.at(target(mesh.fields.value("skel:skeleton").value));
+    if (!skeleton || skeleton->type != "Skeleton" || !mesh.metadata.join(' ').contains("SkelBindingAPI"))
+        return {};
+    const Prim *motion = stage.at(target(skeleton->fields.value("skel:animationSource").value));
+    const auto wordsOf = [](const Prim *prim, const char *field) {
+        QStringList words = prim ? prim->fields.value(field).value.mid(1).chopped(1).split(", ", Qt::SkipEmptyParts) : QStringList();
+        return words.replaceInStrings(QRegularExpression("[\"<>]"), QString());
+    };
+    const auto listOf = [&](const char *field) {
+        return motion ? listAt(listsOf(*motion, field), numbers(motion->fields.value(field).value), frame) : QVector<double>();
+    };
+    const QStringList shapes = wordsOf(&mesh, "skel:blendShapes"), targets = wordsOf(&mesh, "skel:blendShapeTargets"), weighed = wordsOf(motion, "blendShapes");
+    const QVector<double> weights = listOf("blendShapeWeights");
+    if (weights.size() != weighed.size() || shapes.size() != targets.size())
+        return {};
+    for (qsizetype s = 0; s < shapes.size(); ++s) {
+        const Prim *shape = stage.at(targets[s]);
+        const qsizetype at = weighed.indexOf(shapes[s]);
+        if (!shape || shape->type != "BlendShape" || at < 0)
+            return {};
+        const QVector<double> offsets = numbers(shape->fields.value("offsets").value), which = numbers(shape->fields.value("pointIndices").value);
+        if (offsets.size() != which.size() * 3)
+            return {};
+        for (qsizetype i = 0; i < which.size(); ++i)
+            bent[qsizetype(which[i])] += QVector3D(float(offsets[3 * i]), float(offsets[3 * i + 1]), float(offsets[3 * i + 2])) * float(weights[at]);
+    }
+    if (!mesh.fields.contains("primvars:skel:jointIndices"))
+        return bent;
+    // A row after another, for points that are rows themselves.
+    const auto matrix = [](const QVector<double> &all, qsizetype at) {
+        QMatrix4x4 out;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c)
+                out(r, c) = float(all[16 * at + 4 * c + r]);
+        return out;
+    };
+    const QStringList joints = wordsOf(skeleton, "joints");
+    const QVector<double> bound = numbers(skeleton->fields.value("bindTransforms").value), rest = numbers(skeleton->fields.value("restTransforms").value);
+    const QVector<double> moves = listOf("translations"), turns = listOf("rotations"), sizes = listOf("scales");
+    if (bound.size() != 16 * joints.size() || rest.size() != bound.size() || (motion && (wordsOf(motion, "joints") != joints || moves.size() != 3 * joints.size() || turns.size() != 4 * joints.size() || sizes.size() != moves.size())))
+        return {};
+    QVector<QMatrix4x4> stand, ways;
+    const QMatrix4x4 placed = matrix(numbers(mesh.fields.value("primvars:skel:geomBindTransform").value), 0);
+    for (qsizetype j = 0; j < joints.size(); ++j) {
+        QMatrix4x4 own;
+        if (motion) {
+            own.translate(float(moves[3 * j]), float(moves[3 * j + 1]), float(moves[3 * j + 2]));
+            own.rotate(QQuaternion(float(turns[4 * j]), float(turns[4 * j + 1]), float(turns[4 * j + 2]), float(turns[4 * j + 3])));
+            own.scale(float(sizes[3 * j]), float(sizes[3 * j + 1]), float(sizes[3 * j + 2]));
+        } else {
+            own = matrix(rest, j);
+        }
+        const qsizetype above = joints.indexOf(joints[j].section('/', 0, -2));
+        if (above >= j)
+            return {};
+        stand << (above < 0 ? own : stand[above] * own);
+        ways << stand.last() * matrix(bound, j).inverted();
+    }
+    const QVector<double> which = numbers(mesh.fields.value("primvars:skel:jointIndices").value), much = numbers(mesh.fields.value("primvars:skel:jointWeights").value);
+    const qsizetype each = which.size() / bent.size();
+    SkinWeights held;
+    for (qsizetype p = 0; p < bent.size(); ++p) {
+        held.bones << std::array<quint16, mostInfluences>{};
+        held.weights << std::array<float, mostInfluences>{};
+        for (qsizetype k = 0; k < each; ++k)
+            held.bones.last()[size_t(k)] = quint16(which[p * each + k]), held.weights.last()[size_t(k)] = float(much[p * each + k]);
+        bent[p] = placed.map(bent[p]);
+    }
+    const bool volume = mesh.fields.value("primvars:skel:skinningMethod").value == "\"dualQuaternion\"";
+    return skinned(bent, held, ways, volume ? SkinMethod::DualQuaternion : SkinMethod::Linear);
 }
 
 // A field's numbers at a time: between its samples if it has them, where a word
@@ -1571,20 +1655,8 @@ private slots:
         QStringList leftOut;
         const auto stage = written(objects, &leftOut);
         QVERIFY(stage);
-        QCOMPARE(leftOut, QStringList("Bones are left out: \"Upper\" and \"Lower\"."));
-        // The two that stand still share theirs, and the one that bends hasn't got it.
-        const auto refers = [&](const char *name) {
-            for (const SceneObject &object : objects)
-                if (object.name == name)
-                    for (const QString &said : primOf(*stage, object, "Mesh")->metadata)
-                        if (said.startsWith("prepend references = "))
-                            return target(said);
-            return QString();
-        };
-        QVERIFY(!refers("Mask").isEmpty());
-        QCOMPARE(refers("Mask"), refers("Twin"));
-        QCOMPARE(refers("Face"), QString());
-        QStringList bent;
+        QCOMPARE(leftOut, QStringList("Points for every frame, as cloth has another shape in each: \"Flag\"."));
+        QStringList bent, followed;
         for (int row = 0; row < objects.size(); ++row) {
             if (!objects[row].hasMesh())
                 continue;
@@ -1597,6 +1669,9 @@ private slots:
                 bent << objects[row].name;
             const QVector<double> pointsRest = numbers(fields.value("points").value), normalsRest = numbers(fields.value("normals").value);
             const QString on = fields.value("normals").metadata.value(0);
+            const bool follows = leaf->fields.contains("skel:skeleton");
+            if (follows)
+                followed << objects[row].name;
             // At rest it is as it is stored, whatever it does later.
             const PolyMesh rest = evaluatedMesh(objects[row]);
             QCOMPARE(pointsRest.size(), rest.vertices.size() * 3);
@@ -1608,6 +1683,16 @@ private slots:
                 const QMatrix4x4 theirs = worldOf(leaf, frame), ours = objectTransform(shown);
                 const QVector<double> at = listAt(points, pointsRest, frame), ways = listAt(normals, normalsRest, frame);
                 float most = 0;
+                if (follows) {
+                    // Only what bones move is where they are, whatever its prim says.
+                    const QVector<QVector3D> there = pointsBySkeleton(*stage, *leaf, frame);
+                    const QMatrix4x4 space = leaf->fields.contains("primvars:skel:jointIndices") ? QMatrix4x4() : theirs;
+                    QCOMPARE(there.size(), mesh.vertices.size());
+                    for (qsizetype i = 0; i < there.size(); ++i)
+                        most = std::max(most, (space.map(there[i]) - ours.map(mesh.vertices[i])).length());
+                    QVERIFY2(most < 2e-5f, qPrintable(QString("%1 at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
+                    continue;
+                }
                 for (qsizetype i = 0; i < mesh.vertices.size(); ++i)
                     most = std::max(most, (theirs.map(QVector3D(float(at[3 * i]), float(at[3 * i + 1]), float(at[3 * i + 2]))) - ours.map(mesh.vertices[i])).length());
                 QVERIFY2(most < 2e-5f, qPrintable(QString("%1 at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
@@ -1622,10 +1707,13 @@ private slots:
                 QVERIFY2(most < 1e-5f, qPrintable(QString("%1's normals at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
             }
         }
-        QCOMPARE(bent, QStringList({"Arm", "Face", "Flag"}));
+        QCOMPARE(bent, QStringList({"Flag"}));
+        QCOMPARE(followed, QStringList({"Arm", "Face", "Mask", "Twin"}));
         // Nothing is said twice of a while in which it stands still.
         const Prim *face = primOf(*stage, objects[int(std::find_if(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return one.name == "Face"; }) - objects.cbegin())], "Mesh");
-        QCOMPARE(listsOf(*face, "points").keys(), QList<int>({3, 6, 7, 8, 9, 10, 11, 12, 20}));
+        const Prim *motion = stage->at(face->parent->path + "/Skeleton/Motion");
+        QVERIFY(motion);
+        QCOMPARE(listsOf(*motion, "blendShapeWeights").keys(), QList<int>({3, 6, 7, 8, 9, 10, 11, 12, 20}));
 
         // With room for none of the frames it writes the very same.
         QByteArray once, again;
@@ -1642,9 +1730,9 @@ private slots:
         SceneObject wing = objectOf("Wing", "mesh");
         wing.mesh.vertices = {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {-1, 0, 0}, {-1, 0, 1}, {2, 0, 0}, {2, 0, 1}};
         wing.mesh.faces = {{0, 3, 2, 1}, {4, 5, 3, 0}, {1, 2, 7, 6}};
-        wing.mesh.shapes << ShapeKey{"fold", {4, 5, 6, 7}, {{0.8f, 1, 0}, {0.8f, 1, 0}, {0, 0.1f, 0}, {0, 0.1f, 0}}};
+        wing.mesh.shapes << ShapeKey{"cloth 5", {4, 5, 6, 7}, {{0.8f, 1, 0}, {0.8f, 1, 0}, {0, 0.1f, 0}, {0, 0.1f, 0}}};
         Track fold{Channel::Shape, {{1, {0, 0, 0}, Ease::Linear}, {5, {1, 0, 0}, Ease::Linear}}};
-        fold.number = "fold";
+        fold.number = "cloth 5";
         wing.tracks << fold;
         m_stage.timing = {1, 5, 24};
         const QVector<SceneObject> objects = numbered({wing});
@@ -1656,14 +1744,110 @@ private slots:
         QCOMPARE(numbers(mesh->fields.value("normals").value).size(), 36);
     }
 
+    // Two meshes on one skeleton: one that keeps its volume and has shapes too,
+    // and one with points that no bone holds, which moves by itself. A bone in
+    // the middle is stretched one way, and an eye hangs from the last.
+    QVector<SceneObject> character() {
+        QByteArray ops = R"([{'op': 'scene', 'first': 1, 'last': 16, 'fps': 24},
+            {'op': 'add', 'kind': 'cylinder', 'name': 'Body', 'position': [0, 1.5, 0], 'scale': [0.4, 3, 0.6], 'modifiers': [{'type': 'subdivision', 'levels': 1}]},
+            {'op': 'add', 'kind': 'cylinder', 'name': 'Sleeve', 'position': [0, 2, 0], 'scale': [0.8, 2, 0.8], 'parent': 'Body'},
+            {'op': 'skeleton', 'bones': [{'name': 'Hip.L', 'head': [0, 0, 0], 'tail': [0, 1, 0]},
+             {'name': 'Mid', 'parent': 'Hip.L', 'tail': [0, 2, 0]}, {'name': 'Top', 'parent': 'Mid', 'tail': [0, 3, 0]}]},
+            {'op': 'skin', 'object': 'Body', 'root': 'Hip.L', 'method': 'volume'}, {'op': 'skin', 'object': 'Sleeve', 'root': 'Mid'},
+            {'op': 'sculpt', 'object': 'Body', 'shape': 'big belly', 'strokes': [{'brush': 'grab', 'at': ['front', 0, 0], 'radius': 0.6, 'move': [0, 0, 0.4]}]},
+            {'op': 'key', 'object': 'Body', 'channel': 'shape.big belly', 'keys': [{'frame': 1, 'value': 0.25}, {'frame': 9, 'value': 1}]},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Eye', 'position': [0, 2.8, 0.4], 'scale': 0.2, 'parent': 'Top'},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Badge', 'position': [0.5, 1, 0.4], 'scale': 0.1, 'parent': 'Body'},
+            {'op': 'pose', 'frame': 1, 'bones': {'Hip.L': {'turn': [0, 0, 0]}, 'Mid': {'turn': [0, 0, 0]}, 'Top': {'turn': [0, 0, 0]}}},
+            {'op': 'pose', 'frame': 8, 'bones': {'Hip.L': {'turn': [10, 30, 0]}, 'Mid': {'turn': [30, 80, 0]}, 'Top': {'turn': [40, 60, 20]}}},
+            {'op': 'key', 'object': 'Hip.L', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 16, 'value': [1, 0.5, 2]}]},
+            {'op': 'key', 'object': 'Sleeve', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 2, 0]}, {'frame': 16, 'value': [2, 2, 0]}]}])";
+        Backend backend;
+        QJsonArray results;
+        QString why;
+        int failedAt = 0;
+        if (!applyOps(backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &why, &failedAt))
+            qFatal("%d: %s", failedAt, qPrintable(why));
+        QVector<SceneObject> objects = backend.storedObjects();
+        for (SceneObject &object : objects) {
+            if (object.name == "Mid")
+                object.tracks << Track{Channel::Scale, {{4, {1, 1, 1}, Ease::Linear}, {12, {1.5f, 1, 0.8f}, Ease::Linear}}};
+            if (object.name == "Sleeve")
+                for (Attribute &one : object.mesh.attributes)
+                    if (one.name.startsWith(weightPrefix))
+                        for (qsizetype p = 0; p < one.values.size(); p += 3)
+                            one.values[p] = 0;
+        }
+        m_stage.timing = backend.timing();
+        return objects;
+    }
+
+    void bonesGoAlong() {
+        const QVector<SceneObject> objects = character();
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut.size(), 1);
+        QVERIFY2(leftOut[0].startsWith("These keep their volume where they bend") && leftOut[0].endsWith(": \"Body\"."), qPrintable(leftOut[0]));
+        const auto skeletons = stage->all("Skeleton"), roots = stage->all("SkelRoot");
+        QCOMPARE(skeletons.size(), 1);
+        QCOMPARE(roots.size(), 1);
+        // What hangs from a bone stretched one way would be sheared in USD, so it
+        // hangs from none there; the bone it had is told beside it.
+        QCOMPARE(skeletons[0]->fields.value("joints").value, QString("[\"Hip_L\", \"Hip_L/Mid\", \"Top\", \"Sleeve\"]"));
+        QCOMPARE(skeletons[0]->fields.value("userProperties:omablend:names").value, QString("[\"Hip.L\", \"Mid\", \"Top\", \"Sleeve\"]"));
+        QVERIFY(skeletons[0]->fields.contains("userProperties:omablend:parents"));
+        for (int row = 0; row < objects.size(); ++row) {
+            if (!objects[row].hasMesh())
+                continue;
+            const Prim *leaf = primOf(*stage, objects[row], "Mesh");
+            QVERIFY(leaf);
+            const bool follows = objects[row].hasSkin();
+            QCOMPARE(leaf->path.startsWith(roots[0]->path + '/'), follows);
+            QCOMPARE(leaf->fields.contains("skel:skeleton"), follows);
+            for (int frame = 1; frame <= 16; ++frame) {
+                const SceneObject shown = shownScene(objects, frame)[row];
+                const PolyMesh mesh = evaluatedMesh(shown);
+                QVector<QVector3D> there = follows ? pointsBySkeleton(*stage, *leaf, frame) : mesh.vertices;
+                QCOMPARE(there.size(), mesh.vertices.size());
+                float most = 0;
+                for (qsizetype i = 0; i < there.size(); ++i)
+                    most = std::max(most, ((follows ? there[i] : worldOf(leaf, frame).map(there[i])) - objectTransform(shown).map(mesh.vertices[i])).length());
+                QVERIFY2(most < 2e-5f, qPrintable(QString("%1 at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
+            }
+        }
+        // It moves once, by its bones, and not by its prim as well.
+        for (const Prim *prim : stage->prims)
+            if (prim->type == "Xform" && prim->path.startsWith(roots[0]->path))
+                for (auto field = prim->fields.cbegin(); field != prim->fields.cend(); ++field)
+                    QVERIFY2(!field.key().endsWith(".timeSamples"), qPrintable(prim->path));
+    }
+
+    // What makes points out of the bent mesh makes others than bending those it
+    // makes of the straight one; a little is told, and more goes by points.
+    void whatBonesCantTellGoesByPoints() {
+        QVector<SceneObject> objects = character();
+        SceneObject &sleeve = *std::find_if(objects.begin(), objects.end(), [](const SceneObject &one) { return one.name == "Sleeve"; });
+        Modifier thick;
+        thick.type = Modifier::Mirror;
+        sleeve.modifiers << thick;
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QVERIFY2(leftOut.contains("Points for every frame and neither bones nor shapes, as the modifiers after those would come out visibly different: \"Sleeve\"."), qPrintable(leftOut.join('\n')));
+        const Prim *leaf = primOf(*stage, sleeve, "Mesh");
+        QVERIFY(leaf->fields.contains("points.timeSamples") && !leaf->fields.contains("skel:skeleton"));
+        QCOMPARE(stage->all("Skeleton").size(), 1);
+    }
+
     // A cut that goes through what bends makes other faces of it as it goes.
     void whatIsMadeAnewStaysAtRest() {
         QVector<SceneObject> objects{objectOf("Dough", "cube"), objectOf("Knife", "cube", {0.9f, 0.2f, 0.1f}), objectOf("Plain", "cube", {4, 0, 0})};
         objects = numbered(objects);
         for (int row : {0, 2}) {
-            objects[row].mesh.shapes << ShapeKey{"swell", {0}, {{-0.2f, -0.2f, -0.2f}}};
+            objects[row].mesh.shapes << ShapeKey{"cloth 10", {0}, {{-0.2f, -0.2f, -0.2f}}};
             Track swell{Channel::Shape, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
-            swell.number = "swell";
+            swell.number = "cloth 10";
             objects[row].tracks << swell;
         }
         Modifier cut;
@@ -1676,21 +1860,33 @@ private slots:
         QStringList leftOut;
         const auto stage = written(objects, &leftOut);
         QVERIFY(stage);
-        QCOMPARE(leftOut, QStringList("Meshes that bend and don't have the same faces at every frame stay as they are at rest: \"Dough\"."));
+        QCOMPARE(leftOut, QStringList({"Points for every frame, as cloth has another shape in each: \"Plain\".",
+                                       "Meshes that bend and don't have the same faces at every frame keep those they have at rest, and only bones and shapes bend them: \"Dough\"."}));
         const Prim *dough = primOf(*stage, objects[0], "Mesh"), *plain = primOf(*stage, objects[2], "Mesh");
         QVERIFY(!dough->fields.contains("points.timeSamples") && !dough->fields.contains("extent.timeSamples") && !dough->fields.contains("normals.timeSamples"));
         QCOMPARE(numbers(dough->fields.value("points").value).size(), evaluatedMesh(objects[0]).vertices.size() * 3);
         QVERIFY(plain->fields.contains("points.timeSamples"));
     }
 
+    void blenderBendsIt_data() {
+        QTest::addColumn<bool>("both");
+        QTest::newRow("in every way") << false;
+        QTest::newRow("a character") << true;
+    }
     void blenderBendsIt() {
+        QFETCH(bool, both);
         if (QStandardPaths::findExecutable("blender").isEmpty())
             QSKIP("Blender isn't installed");
-        const QVector<SceneObject> objects = bending();
+        QVector<SceneObject> objects = both ? character() : bending();
+        // Its import knows no other skins than linear ones.
+        for (SceneObject &object : objects)
+            for (Modifier &one : object.modifiers)
+                one.method = SkinMethod::Linear;
         QVERIFY(written(objects));
-        const QJsonObject frames = blenderSays().value("frames").toObject();
-        QCOMPARE(frames.size(), 18);
-        for (int frame = 3; frame <= 20; ++frame) {
+        const QJsonObject said = blenderSays(), frames = said.value("frames").toObject();
+        QCOMPARE(frames.size(), m_stage.timing.last - m_stage.timing.first + 1);
+        QCOMPARE(said.value("bones").toArray(), both ? QJsonArray({"Hip_L", "Mid", "Sleeve", "Top"}) : QJsonArray({"Lower", "Still", "Still", "Still", "Upper"}));
+        for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
             const QJsonObject things = frames.value(QString::number(frame)).toObject();
             const QVector<SceneObject> shown = shownScene(objects, frame);
             for (const SceneObject &object : shown) {

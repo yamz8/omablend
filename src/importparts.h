@@ -62,6 +62,13 @@ QVector3D positionOf(const Place &place);
 // The same place as Qt has it, which is less exact, and back.
 QMatrix4x4 matrixOf(const Place &place);
 Place placeOf(const QMatrix4x4 &matrix);
+// One that turns by a quaternion, the real part first, of any length.
+Place turnedBy(double w, double x, double y, double z);
+// A share of the way from one such turn to another, the shorter one.
+void blendTurns(const double *a, const double *b, double share, double *out);
+double volumeOf(const Place &place);
+// The way back from a place, or false for one that squashes something flat.
+bool inverse(const Place &place, Place *out);
 
 // A joint of a file, and the bone it becomes.
 struct ImportedBone {

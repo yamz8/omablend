@@ -2,7 +2,6 @@
 
 #include <QJsonObject>
 #include <QQuaternion>
-#include <QRegularExpression>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -987,13 +986,6 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
     return true;
 }
 
-// The shapes cloth leaves, one a frame.
-const QString flowName("cloth %1");
-bool isFlowName(const QString &name) {
-    static const QRegularExpression made("^cloth \\d+$");
-    return made.match(name).hasMatch();
-}
-
 bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const Timing timing = backend.timing();
@@ -1011,10 +1003,10 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         // What it did before goes, so that doing it again begins where it began.
         backend.editRigs({id}, [](SceneObject &one) {
             for (const QString &name : one.rig.shapes.keys())
-                if (isFlowName(name))
+                if (isFrameShape(name))
                     one.rig.shapes.remove(name);
-            one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Shape && isFlowName(track.number); });
-            one.mesh.shapes.removeIf([](const ShapeKey &shape) { return isFlowName(shape.name); });
+            one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Shape && isFrameShape(track.number); });
+            one.mesh.shapes.removeIf([](const ShapeKey &shape) { return isFrameShape(shape.name); });
             return true;
         });
         const QVector<SceneObject> stored = run.stored(), shown = shownScene(stored, from);
@@ -1089,7 +1081,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             }
             if (frame > 0 || flow.before > 0) {
                 const int at = from + frame;
-                const QString name = flowName.arg(at);
+                const QString name = frameShapeName(at);
                 mesh.shapes << shapeKeyOf(name, moves);
                 Track track;
                 track.channel = Channel::Shape, track.number = name;

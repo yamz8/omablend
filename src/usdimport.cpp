@@ -14,14 +14,19 @@
 #include "depthoffield.h"
 #include "gltfimport.h"
 #include "importimages.h"
+#include "importmotion.h"
 #include "importparts.h"
 #include "leftout.h"
 #include "lights.h"
 #include "materiallayers.h"
 #include "meshedit.h"
+#include "picking.h"
+#include "shapekeys.h"
 #include "shownscene.h"
+#include "skin.h"
 #include "texcoords.h"
 #include "usdscene.h"
+#include "usdskel.h"
 
 namespace {
 // Corners and vertices gone through in all.
@@ -33,6 +38,12 @@ constexpr qint64 maxMoves = 20 * 1000 * 1000;
 // Transforms kept, of all prims, which is a third of a kilobyte each.
 constexpr qint64 maxOps = 1000 * 1000;
 constexpr int mostAttributes = 64;
+// The weights bones have for points, and the moves of points in shapes, held in all.
+constexpr qint64 maxHeld = 64ll * 1024 * 1024;
+// And of those, in the shapes of meshes that have their points for each frame.
+constexpr qint64 maxFlowing = 16 * 1000 * 1000;
+// Places of bones, and of what goes with them, for all frames.
+constexpr qint64 maxSeen = 4 * 1000 * 1000;
 // As much of a name as is kept.
 constexpr int longestName = 1000;
 
@@ -59,41 +70,12 @@ Place turnedAbout(int axis, double degrees) {
     out.m[a][a] = c, out.m[a][b] = -s, out.m[b][a] = s, out.m[b][b] = c;
     return out;
 }
-// The real part first.
-Place turnedBy(double w, double x, double y, double z) {
-    const double length = std::sqrt(w * w + x * x + y * y + z * z);
-    if (!(length > 0) || !std::isfinite(length))
-        return {};
-    w /= length, x /= length, y /= length, z /= length;
-    return {{{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
-             {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},
-             {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}},
-            {0, 0, 0}};
-}
 // The same place with its shape that many times larger.
 Place enlarged(Place place, double times) {
     for (auto &row : place.m)
         for (double &part : row)
             part *= times;
     return place;
-}
-double volumeOf(const Place &p) {
-    return p.m[0][0] * (p.m[1][1] * p.m[2][2] - p.m[1][2] * p.m[2][1]) - p.m[0][1] * (p.m[1][0] * p.m[2][2] - p.m[1][2] * p.m[2][0])
-        + p.m[0][2] * (p.m[1][0] * p.m[2][1] - p.m[1][1] * p.m[2][0]);
-}
-// The way back from a place, or false for one that squashes something flat.
-bool inverse(const Place &p, Place *out) {
-    const double volume = volumeOf(p);
-    if (!(std::abs(volume) > 1e-30) || !std::isfinite(volume))
-        return false;
-    for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 3; ++c) {
-            const int a = (c + 1) % 3, b = (c + 2) % 3, d = (r + 1) % 3, e = (r + 2) % 3;
-            out->m[r][c] = (p.m[a][d] * p.m[b][e] - p.m[a][e] * p.m[b][d]) / volume;
-        }
-    for (int r = 0; r < 3; ++r)
-        out->at[r] = -(out->m[r][0] * p.at[0] + out->m[r][1] * p.at[1] + out->m[r][2] * p.at[2]);
-    return true;
 }
 double lengthOf(const Place &place, int axis) {
     return std::sqrt(place.m[0][axis] * place.m[0][axis] + place.m[1][axis] * place.m[1][axis] + place.m[2][axis] * place.m[2][axis]);
@@ -167,12 +149,7 @@ struct Op {
         const double share = (time - times[before]) / (*after - times[before]);
         std::array<double, 16> mixed{};
         if (kind == Orient) {
-            double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], side = dot < 0 ? -1 : 1;
-            const double angle = std::acos(std::min(1.0, std::abs(dot) / std::max(1e-30, std::sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2] + b[3] * b[3])))));
-            const double whole = std::sin(angle), near = whole > 1e-6 ? std::sin((1 - share) * angle) / whole : 1 - share,
-                         far = whole > 1e-6 ? std::sin(share * angle) / whole : share;
-            for (int i = 0; i < 4; ++i)
-                mixed[size_t(i)] = near * a[i] + side * far * b[i];
+            blendTurns(a, b, share, mixed.data());
         } else {
             for (int i = 0; i < width; ++i)
                 mixed[size_t(i)] = a[i] + (b[i] - a[i]) * share;
@@ -199,6 +176,9 @@ struct Item {
     bool hidden = false;
     QString name;
     int material = -1; // The prim of what it is made of, but for its parts.
+    int binding = 0; // Which of m_bindings has its skin.
+    int rig = -1;    // The bones it follows, if any.
+    QByteArray id, over; // Of one Omablend wrote: its lasting id, and that of its parent where the file has it elsewhere.
 };
 
 // How an image is laid by one of a mesh's texture coordinates.
@@ -225,6 +205,28 @@ struct Surface {
 struct Model {
     SceneObject object;
     bool crowded = false;
+    // The joints that hold each point, by the mesh's own list, the one with the
+    // most first and -1 for none.
+    QVector<std::array<int, mostInfluences>> joints;
+    QVector<std::array<float, mostInfluences>> weights;
+    QVector<QByteArray> tokens; // What an animation calls each of its shapes.
+    // For one with its points at each frame, when it has each shape, the first
+    // of them being at the first time, and -1 for the mesh as it is at rest.
+    QVector<QPair<double, int>> flow;
+};
+
+// A skeleton where the scene shows it, and the bones made of it.
+struct Rig {
+    int prim = 0, link = 0, animation = -1, root = 0;
+    UsdSkeleton skeleton;
+    UsdSkelMotion motion;
+    QVector<ImportedBone> bones; // For each joint, though some are none.
+    QVector<int> rows;           // Where in the list each is, or -1.
+    QVector<int> mapped;         // Where the animation has each joint, or -1.
+    QVector<int> itself;         // Or the mesh that is there for points that follow no bone.
+    std::vector<Place> after;    // What takes a joint's place now to its bone's,
+    std::vector<bool> goes;      // for those it can be said of.
+    bool holds = false, shapes = false; // Whether a mesh follows it, and whether one has its shapes by it.
 };
 
 class Reader {
@@ -267,11 +269,14 @@ private:
         int prim, link, above;
         bool hidden, skipped;
         int material;
+        int binding = 0;
     };
     bool walk();
     bool visit(Visit next, std::vector<Visit> *waiting);
     bool linkOf(int prim, int above, int *out);
     bool readOp(int prim, QByteArray name, Op *out, bool *known);
+    bool goInto(Visit *at);
+    std::vector<bool> goWithBones() const;
     bool instances(const Visit &by, std::vector<Visit> *waiting);
     bool bindingOf(int prim, int *material);
     bool add(const Visit &at, int nameFrom, int *item);
@@ -279,9 +284,24 @@ private:
     void noteMotion(int prim);
     void settleUnit(double unit);
 
+    // Bones.
+    bool skeletonAt(Visit at);
+    bool bindSkins();
+    bool standRigs();
+    bool relate();
+    bool takeInfluences(const UsdBinding &binding, qint64 points, const QVector<int> &pointAt, const QString &where, Model *model);
+    bool takeShapes(int prim, qint64 points, const QVector<int> &pointAt, const QString &where, Model *model);
+    bool takeFlow(int prim, const UsdValue &rest, const QVector<int> &pointAt, const QString &where, Model *model);
+    bool holdBy(const Item &item, const Model &model, SceneObject *object);
+    UsdSkelMotion *motionOf(const Item &item);
+    bool wrong(const QString &why) { return m_scene.error.isEmpty() ? refuse(why) : failed(); }
+    bool placeRig(Rig *rig, double time, std::vector<Place> *places);
+    bool seeRigs(double speed, double shift);
+    void takeFlows(double speed, double shift);
+
     // Making the objects.
     bool addMesh(const Item &item, int row);
-    bool readMesh(int prim, int material, const Model **out);
+    bool readMesh(int prim, int material, const UsdBinding &binding, const Model **out);
     bool subsetsOf(int prim, int material, qsizetype faces, QVector<int> *materials, QVector<int> *ofFaces, QByteArray *key);
     bool readUvs(int prim, const QByteArray &set, const PolyMesh &shape, const QVector<int> &cornerAt, const QVector<int> &faceAt, qint64 corners,
                  qint64 faces, qint64 points, const QVector<int> &pointAt, QVector<double> *out, bool *found);
@@ -326,6 +346,12 @@ private:
     std::vector<Item> m_items; // One for each object.
     std::vector<Place> m_shapeOf; // What was baked into the shape of each,
     std::vector<bool> m_isBaked;  // if anything was.
+    std::vector<UsdBinding> m_bindings{1};
+    std::vector<Rig> m_rigs;
+    std::map<int, UsdSkelMotion> m_motions; // Of those that only move shapes, by prim.
+    std::vector<const Model *> m_modelOf;   // For each object, if it is a mesh.
+    int m_roots = 0;
+    qint64 m_held = 0, m_flowing = 0;
     qint64 m_visits = 0, m_elements = 0, m_facesRead = 0, m_facesPlaced = 0, m_moves = 0, m_ops = 0;
     double m_inShapes = 1; // How much of the unit goes into the shapes.
     double m_unit = 1;
@@ -335,9 +361,9 @@ private:
     QVector<QPair<int, double>> m_intensities;
 
     struct {
-        QStringList textures, maps, crowded, primvars;
+        QStringList textures, maps, crowded, primvars, unbound, flows;
         QSet<QString> kinds, solids, lights, materials;
-        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, skins = false, morphs = false,
+        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
              motion = false, splines = false, subdivision = false, orthographic = false, purposes = false, groups = false, collections = false,
              specular = false, instancers = false, budget = false, ops = false, tinted = false;
     } m_left;
@@ -365,12 +391,17 @@ bool Reader::read(const QString &path) {
     m_unit = root.metersPerUnit > 0 && std::isfinite(root.metersPerUnit) ? within(root.metersPerUnit, 1e-9, 1e9, 1) : 0.01;
     if (!walk())
         return false;
+    if (!bindSkins())
+        return false;
     settleUnit(m_unit);
+    if (!standRigs())
+        return false;
     for (size_t i = 0; i < m_items.size(); ++i) {
         const Item &item = m_items[i];
         const QByteArray &type = m_scene.prim(item.prim).type;
         m_shapeOf.emplace_back();
         m_isBaked.push_back(false);
+        m_modelOf.push_back(nullptr);
         if (type == "Mesh") {
             if (!addMesh(item, int(i)))
                 return false;
@@ -388,19 +419,35 @@ bool Reader::read(const QString &path) {
         error = {SceneError::ImportNoFaces, {}};
         return false;
     }
+    for (const Rig &rig : m_rigs)
+        for (int joint = 0; joint < rig.rows.size(); ++joint)
+            if (rig.rows[joint] >= 0) {
+                objects << boneOf(rig.bones[joint]);
+                const int above = rig.skeleton.joints[joint].parent;
+                objects.last().parent = above >= 0 ? rig.rows[above] + 1 : 0;
+            }
+    if (!relate())
+        return false;
     takeMotion();
     if (error.kind != SceneError::None)
         return false;
     balanceLights(&objects, m_intensities);
     // The items that made nothing, with no faces or of a light that isn't one,
-    // have been kept until here so that rows and items go together.
+    // have been kept until here so that rows and items go together. A parent
+    // goes before what is under it.
     QVector<int> rows(objects.size() + 1, 0);
     QVector<SceneObject> kept;
-    for (int i = 0; i < objects.size(); ++i)
-        if (!objects[i].kind.isEmpty()) {
-            kept << objects[i];
-            rows[i + 1] = int(kept.size());
-        }
+    std::vector<bool> met(size_t(objects.size()), false);
+    for (int i = 0; i < objects.size(); ++i) {
+        QVector<int> chain;
+        for (int at = i; at >= 0 && !met[size_t(at)]; at = objects[at].parent - 1)
+            met[size_t(at)] = true, chain << at;
+        for (auto at = chain.crbegin(); at != chain.crend(); ++at)
+            if (!objects[*at].kind.isEmpty()) {
+                kept << objects[*at];
+                rows[*at + 1] = int(kept.size());
+            }
+    }
     for (SceneObject &object : kept) {
         int above = object.parent;
         while (above > 0 && rows[above] == 0)
@@ -497,7 +544,9 @@ void Reader::noteMotion(int prim) {
         return;
     for (const QByteArray &name : m_scene.propertiesOf(prim)) {
         m_left.splines = m_left.splines || m_scene.isSpline(prim, name);
-        if (m_left.motion || name.startsWith("xformOp:") || name.startsWith("userProperties:"))
+        // How a mesh bends is seen to where it is read.
+        static const QSet<QByteArray> bending{"points", "normals", "extent", "velocities", "accelerations", "primvars:normals", "faceVertexCounts", "faceVertexIndices"};
+        if (m_left.motion || name.startsWith("xformOp:") || name.startsWith("userProperties:") || bending.contains(name))
             continue;
         UsdScene::Samples samples;
         if (!m_scene.samples(prim, name, &samples)) {
@@ -517,6 +566,9 @@ bool Reader::add(const Visit &at, int nameFrom, int *item) {
     made.above = at.above;
     made.hidden = at.hidden;
     made.material = at.material;
+    made.binding = at.binding;
+    made.id = word(nameFrom, "userProperties:omablend:id");
+    made.over = word(nameFrom, "userProperties:omablend:parent");
     made.name = nameOf(nameFrom);
     if (nameFrom == at.prim && nameOf(nameFrom).isEmpty())
         made.name = m_info.completeBaseName();
@@ -534,27 +586,27 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
     if (!prim.isActive || !prim.isDefined || prim.isClass)
         return true;
     // Materials and the like are found by what names them.
-    static const QSet<QByteArray> inert{"Material", "Shader", "NodeGraph", "GeomSubset", "SkelAnimation", "RenderSettings", "RenderProduct",
+    static const QSet<QByteArray> inert{"Material", "Shader", "NodeGraph", "GeomSubset", "SkelAnimation", "BlendShape", "RenderSettings", "RenderProduct",
                                         "RenderVar", "PhysicsScene", "Backdrop"};
     if (inert.contains(prim.type) || prim.type.startsWith("Physics"))
         return true;
-    if (prim.type == "Skeleton" || prim.type == "SkelRoot")
-        m_left.skins = true;
+    // It is one whether it is there to be seen or as a guide.
     if (prim.type == "Skeleton")
-        return true;
-    if (prim.type == "BlendShape") {
-        m_left.morphs = true;
-        return true;
-    }
+        return skeletonAt(next);
     if (const QByteArray purpose = word(next.prim, "purpose"); purpose == "guide" || purpose == "proxy") {
         m_left.purposes = true;
         return true;
     }
     if (error.kind != SceneError::None)
         return false;
-    next.hidden = next.hidden || word(next.prim, "visibility") == "invisible";
-    if (!linkOf(next.prim, next.link, &next.link) || !bindingOf(next.prim, &next.material))
+    if (!goInto(&next))
         return false;
+    if (prim.type == "SkelRoot") {
+        // One of its own for each time it is shown.
+        m_bindings.push_back(m_bindings[size_t(next.binding)]);
+        next.binding = int(m_bindings.size()) - 1;
+        m_bindings.back().root = ++m_roots;
+    }
     if (prim.type == "PointInstancer")
         return instances(next, waiting);
     const QVector<int> *found = m_scene.childrenOf(next.prim);
@@ -564,7 +616,7 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
 
     int above = next.above;
     bool skipped = next.skipped;
-    int merged = -1;
+    int merged = -1, through = -1;
     if (isDrawn(prim.type)) {
         if (!add(next, next.prim, &above))
             return false;
@@ -590,17 +642,41 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
         }
         if (merged < 0 && said && drawn == 1)
             merged = alone;
+        // Omablend has one with shapes and no bones in a SkelRoot of its name.
+        for (const int child : children) {
+            const UsdScene::Prim one = m_scene.prim(child);
+            if (merged >= 0 || !said || !one.isActive || !one.isDefined || one.type != "SkelRoot" || one.name != prim.name)
+                continue;
+            const QVector<int> *inside = m_scene.childrenOf(child);
+            if (!inside)
+                return failed();
+            for (const int mesh : *inside)
+                if (const UsdScene::Prim &its = m_scene.prim(mesh); its.isActive && its.isDefined && its.type == "Mesh" && its.name == prim.name)
+                    merged = mesh, through = child;
+        }
         if (merged >= 0) {
             Visit shape = next;
+            if (through >= 0) {
+                shape.prim = through;
+                if (!goInto(&shape))
+                    return false;
+                m_bindings[size_t(shape.binding)].root = ++m_roots;
+                const QVector<int> *beside = m_scene.childrenOf(through);
+                if (!beside)
+                    return failed();
+                const QVector<int> others = *beside;
+                for (const int other : others)
+                    if (other != merged)
+                        waiting->push_back({other, shape.link, above, shape.hidden, false, shape.material, shape.binding});
+            }
             shape.prim = merged;
             if (++m_visits > maxVisits)
                 return refuse("its references and instances show more prims than Omablend imports.");
             const QByteArray purpose = word(merged, "purpose");
-            shape.hidden = shape.hidden || word(merged, "visibility") == "invisible";
             if (purpose == "guide" || purpose == "proxy") {
                 m_left.purposes = true;
             } else {
-                if (!linkOf(merged, next.link, &shape.link) || !bindingOf(merged, &shape.material) || !add(shape, next.prim, &above))
+                if (!goInto(&shape) || !add(shape, next.prim, &above))
                     return false;
                 skipped = false;
                 const QVector<int> *inside = m_scene.childrenOf(merged);
@@ -608,7 +684,7 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
                     return failed();
                 const QVector<int> under = *inside;
                 for (auto child = under.crbegin(); child != under.crend(); ++child)
-                    waiting->push_back({*child, shape.link, above, shape.hidden, false, shape.material});
+                    waiting->push_back({*child, shape.link, above, shape.hidden, false, shape.material, shape.binding});
             }
         } else {
             // One at the very top holds everything, which is no loss.
@@ -616,8 +692,8 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
         }
     }
     for (auto child = children.crbegin(); child != children.crend(); ++child)
-        if (*child != merged)
-            waiting->push_back({*child, next.link, above, next.hidden, skipped, next.material});
+        if (*child != merged && *child != through)
+            waiting->push_back({*child, next.link, above, next.hidden, skipped, next.material, next.binding});
     return true;
 }
 
@@ -807,7 +883,7 @@ bool Reader::instances(const Visit &by, std::vector<Visit> *waiting) {
             return refuse(QString("its instancer \"%1\" has a place that is too far away.").arg(QString::fromUtf8(m_scene.prim(by.prim).name).left(60)));
         if (m_links.size() > size_t(maxVisits))
             return tooManyObjects();
-        waiting->push_back({prim, int(m_links.size()), by.above, by.hidden, by.skipped, by.material});
+        waiting->push_back({prim, int(m_links.size()), by.above, by.hidden, by.skipped, by.material, by.binding});
         m_links.push_back(link);
     }
     return true;
@@ -903,10 +979,8 @@ void Reader::takeAttributes(int prim, const QVector<QByteArray> &taken, qint64 p
         const QByteArray own = name.mid(9);
         if (taken.contains(own) || own == "normals")
             continue;
-        if (own.startsWith("skel:")) {
-            m_left.skins = true;
+        if (own.startsWith("skel:"))
             continue;
-        }
         const QByteArray type = m_scene.typeOf(prim, name);
         const QByteArray how = m_scene.interpolationOf(prim, name);
         if (own == "displayColor" || own == "displayOpacity") {
@@ -1039,7 +1113,7 @@ bool Reader::subsetsOf(int prim, int material, qsizetype faces, QVector<int> *ma
     return true;
 }
 
-bool Reader::readMesh(int prim, int material, const Model **out) {
+bool Reader::readMesh(int prim, int material, const UsdBinding &binding, const Model **out) {
     // What it is made of, by where in the files that is: a thing shown a
     // thousand times is read once.
     QByteArray key;
@@ -1048,6 +1122,16 @@ bool Reader::readMesh(int prim, int material, const Model **out) {
     for (const QByteArray &name : m_scene.propertiesOf(prim))
         if (name.startsWith("primvars:"))
             key += name + '=' + m_scene.identityOf(prim, name);
+    for (const auto &[from, name] : {std::pair(binding.indices, "primvars:skel:jointIndices"), std::pair(binding.weights, "primvars:skel:jointWeights")})
+        if (from >= 0)
+            key += m_scene.identityOf(from, name);
+    for (const QByteArray &target : m_scene.targets(prim, "skel:blendShapeTargets")) {
+        const int shape = m_scene.find(target);
+        key += shape < 0 ? QByteArray("-;") : m_scene.identityOf(shape, "offsets") + m_scene.identityOf(shape, "pointIndices");
+    }
+    if (!m_scene.error.isEmpty())
+        return failed();
+    key += m_scene.identityOf(prim, "skel:blendShapes");
     key += QByteArray::number(material) + '|';
     QVector<int> materials, ofAll;
     if (!subsetsOf(prim, material, 0, &materials, &ofAll, &key))
@@ -1252,13 +1336,15 @@ bool Reader::readMesh(int prim, int material, const Model **out) {
         looks << look;
     }
     model.crowded = !wearLooks(&model.object, looks, ofFaces, 0);
-    return true;
+    return takeInfluences(binding, vertexCount, pointAt, where, &model) && takeShapes(prim, vertexCount, pointAt, where, &model)
+        && (!model.joints.isEmpty() || !model.tokens.isEmpty() || takeFlow(prim, points, pointAt, where, &model));
 }
 
 bool Reader::addMesh(const Item &item, int row) {
     const Model *model = nullptr;
-    if (!readMesh(item.prim, item.material, &model))
+    if (!readMesh(item.prim, item.material, m_bindings[size_t(item.binding)], &model))
         return false;
+    m_modelOf.back() = model;
     SceneObject object = model->object;
     object.parent = item.above + 1;
     if (object.mesh.isEmpty()) {
@@ -1289,6 +1375,8 @@ bool Reader::addMesh(const Item &item, int row) {
     }
     if (model->crowded)
         m_left.crowded << item.name;
+    if (!holdBy(item, *model, &object))
+        return false;
     objects << object;
     return true;
 }
@@ -1812,6 +1900,624 @@ bool Reader::keysOf(int row, const std::vector<double> &frames, double speed, do
     return true;
 }
 
+// Works in what the prim itself says of where it is, whether it is seen, what it
+// is made of and which bones it follows.
+bool Reader::goInto(Visit *at) {
+    at->hidden = at->hidden || word(at->prim, "visibility") == "invisible";
+    UsdBinding binding = m_bindings[size_t(at->binding)];
+    if (!bindUsd(m_scene, at->prim, &binding))
+        return failed();
+    if (binding != m_bindings[size_t(at->binding)]) {
+        at->binding = int(m_bindings.size());
+        m_bindings.push_back(binding);
+    }
+    return linkOf(at->prim, at->link, &at->link) && bindingOf(at->prim, &at->material) && error.kind == SceneError::None;
+}
+
+bool Reader::skeletonAt(Visit at) {
+    if (!goInto(&at))
+        return false;
+    const UsdBinding &binding = m_bindings[size_t(at.binding)];
+    Rig rig;
+    rig.prim = at.prim, rig.link = at.link, rig.animation = binding.animation, rig.root = binding.root;
+    if (m_rigs.size() >= size_t(maxGltfObjects))
+        return tooManyObjects();
+    m_rigs.push_back(rig);
+    return true;
+}
+
+// Reads the skeletons and has each mesh that follows one stand where it did
+// when it was bound: where its own prim is counts for nothing.
+bool Reader::bindSkins() {
+    QString why;
+    std::map<std::pair<int, int>, int> rigAt;
+    std::map<int, int> anyAt;
+    for (size_t i = 0; i < m_rigs.size(); ++i) {
+        Rig &rig = m_rigs[i];
+        if (!readUsdSkeleton(m_scene, rig.prim, &rig.skeleton, &why))
+            return wrong(why);
+        if (rig.animation >= 0 && m_scene.prim(rig.animation).type == "SkelAnimation" && !readUsdMotion(m_scene, rig.animation, &rig.motion, &why))
+            return wrong(why);
+        rigAt.emplace(std::pair(rig.root, rig.prim), int(i));
+        anyAt.emplace(rig.prim, int(i));
+    }
+    for (Item &item : m_items) {
+        if (m_scene.prim(item.prim).type != "Mesh")
+            continue;
+        const UsdBinding binding = m_bindings[size_t(item.binding)];
+        const bool follows = binding.indices >= 0 && binding.weights >= 0, shapes = m_scene.has(item.prim, "skel:blendShapes");
+        if (!follows && !shapes)
+            continue;
+        int rig = -1;
+        if (const auto found = rigAt.find({binding.root, binding.skeleton}); found != rigAt.end())
+            rig = found->second;
+        else if (const auto any = anyAt.find(binding.skeleton); any != anyAt.end())
+            rig = any->second;
+        if (shapes) {
+            if (rig >= 0)
+                m_rigs[size_t(rig)].shapes = true;
+            const int own = rig >= 0 && m_rigs[size_t(rig)].animation >= 0 ? -1 : binding.animation;
+            if (own >= 0 && !m_motions.count(own) && m_scene.prim(own).type == "SkelAnimation" && !readUsdMotion(m_scene, own, &m_motions[own], &why))
+                return wrong(why);
+        }
+        if (!follows)
+            continue;
+        if (rig < 0 || m_rigs[size_t(rig)].skeleton.joints.isEmpty()) {
+            m_left.unbound << item.name;
+            continue;
+        }
+        m_rigs[size_t(rig)].holds = true;
+        item.rig = rig;
+        item.above = -1;
+        Op placed;
+        placed.kind = Op::Matrix;
+        placed.width = 16;
+        placed.rest = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (UsdValue read; binding.placed >= 0) {
+            if (!value(binding.placed, "primvars:skel:geomBindTransform", &read))
+                return false;
+            if (read.numbers.size() == 16)
+                std::copy(read.numbers.cbegin(), read.numbers.cend(), placed.rest.begin());
+        }
+        Link link;
+        link.rest = m_links[size_t(m_rigs[size_t(rig)].link)].rest * placed.atRest();
+        if (!link.rest.isWithinReach())
+            return refuse(QString("its mesh \"%1\" was bound to its bones in a place that isn't made of numbers, or is too far away.").arg(item.name.left(60)));
+        link.signs = {volumeOf(link.rest) < 0 ? -1.0 : 1.0, 1, 1};
+        item.link = int(m_links.size());
+        m_links.push_back(link);
+    }
+    return true;
+}
+
+// Makes bones of the joints, after everything else in the list.
+bool Reader::standRigs() {
+    int next = int(m_items.size());
+    for (Rig &rig : m_rigs) {
+        const QVector<UsdSkeleton::Joint> &joints = rig.skeleton.joints;
+        const Place &stands = m_links[size_t(rig.link)].rest;
+        // A mesh with shapes has to have a skeleton in USD, and tools give one
+        // without bones a joint that does nothing.
+        const bool idle = joints.size() == 1 && !rig.holds && rig.shapes;
+        for (const UsdSkeleton::Joint &joint : joints) {
+            ImportedBone bone;
+            bone.bound = stands * joint.bound;
+            bone.parent = joint.parent;
+            bone.name = joint.name;
+            bone.length = float(double(joint.length) * lengthOf(bone.bound, 1));
+            if (!bone.bound.isWithinReach())
+                return refuse(QString("its joint \"%1\" is too far away.").arg(joint.name.left(60)));
+            rig.bones << bone;
+            rig.rows << (joint.isBone && !idle ? next++ : -1);
+            if (next > maxGltfObjects)
+                return tooManyObjects();
+        }
+        standBones(&rig.bones);
+        QHash<QByteArray, int> moved;
+        for (qsizetype i = 0; i < rig.motion.joints.size(); ++i)
+            moved.insert(rig.motion.joints[i], int(i));
+        for (const UsdSkeleton::Joint &joint : joints)
+            rig.mapped << (rig.motion.places() ? moved.value(joint.path, -1) : -1);
+    }
+    return true;
+}
+
+// Has what Omablend wrote be parented as it was, where the file's own tree has
+// it elsewhere: a prim can't be under a joint.
+bool Reader::relate() {
+    // An id that comes twice, as of a file referred to twice, tells nothing.
+    QHash<QByteArray, int> rowOf;
+    const auto met = [&](const QByteArray &id, int row) {
+        if (!id.isEmpty())
+            rowOf.insert(id, rowOf.contains(id) ? -1 : row);
+    };
+    for (size_t row = 0; row < m_items.size(); ++row)
+        met(m_items[row].id, int(row));
+    for (const Rig &rig : m_rigs)
+        for (int j = 0; j < rig.rows.size(); ++j)
+            if (rig.rows[j] >= 0)
+                met(rig.skeleton.joints[j].id.toUtf8(), rig.rows[j]);
+    const auto hang = [&](int row, const QByteArray &over) {
+        const int above = over.isEmpty() ? -1 : rowOf.value(over, -1);
+        if (above < 0 || above == row || objects[above].kind.isEmpty())
+            return;
+        objects[row].parent = above + 1;
+        if (row < int(m_items.size()))
+            m_items[size_t(row)].above = above < int(m_items.size()) ? above : -1;
+    };
+    for (size_t row = 0; row < m_items.size(); ++row)
+        hang(int(row), m_items[row].over);
+    for (Rig &rig : m_rigs) {
+        for (int j = 0; j < rig.rows.size(); ++j) {
+            const UsdSkeleton::Joint &joint = rig.skeleton.joints[j];
+            // What isn't a bone is a mesh, for the points that follow none.
+            const int itself = joint.isBone || joint.id.isEmpty() ? -1 : rowOf.value(joint.id.toUtf8(), -1);
+            rig.itself << (itself >= 0 && itself < int(m_items.size()) && m_items[size_t(itself)].rig >= 0 && !m_isBaked[size_t(itself)] ? itself : -1);
+            if (rig.rows[j] >= 0)
+                hang(rig.rows[j], joint.over.toUtf8());
+        }
+        for (int j = 0; j < rig.rows.size(); ++j) {
+            Place back, after;
+            const int row = rig.rows[j] >= 0 ? rig.rows[j] : rig.itself[j];
+            const bool fine = row >= 0 && inverse(rig.bones[j].bound, &back);
+            if (fine)
+                after = back * placeOf(objectTransform(objects[row]));
+            else if (row >= 0)
+                m_left.ops = true; // One bound flat can't say how it moves.
+            rig.after.push_back(after);
+            rig.goes.push_back(fine);
+        }
+    }
+    // Nobody is above himself, whatever the file says.
+    std::vector<int> walk(size_t(objects.size()), -1);
+    for (int row = 0; row < objects.size(); ++row) {
+        int last = row;
+        for (int at = row; at >= 0 && walk[size_t(at)] < 0; at = objects[at].parent - 1)
+            walk[size_t(at)] = row, last = at;
+        if (const int above = objects[last].parent - 1; above >= 0 && walk[size_t(above)] == row) {
+            objects[last].parent = 0;
+            if (last < int(m_items.size()))
+                m_items[size_t(last)].above = -1;
+        }
+    }
+    return true;
+}
+
+// Which joints hold each point, and how much. Of the more a file may have, the
+// four that hold most are taken.
+bool Reader::takeInfluences(const UsdBinding &binding, qint64 points, const QVector<int> &pointAt, const QString &where, Model *model) {
+    if (binding.indices < 0 || binding.weights < 0)
+        return true;
+    constexpr const char *indices = "primvars:skel:jointIndices", *weights = "primvars:skel:jointWeights";
+    UsdValue which, much;
+    if (!value(binding.indices, indices, &which) || !value(binding.weights, weights, &much))
+        return false;
+    if (which.numbers.isEmpty() && much.numbers.isEmpty())
+        return true;
+    const qint64 each = m_scene.elementSizeOf(binding.indices, indices);
+    const qint64 count = which.numbers.size();
+    // Every point alike, or each its own; files leave out which.
+    const QByteArray how = m_scene.interpolationOf(binding.indices, indices);
+    const bool alike = how == "constant" || (how.isEmpty() && count == each);
+    if (each < 1 || count != much.numbers.size() || count != (alike ? each : each * points) || m_scene.elementSizeOf(binding.weights, weights) != each)
+        return refuse(where + " doesn't have bones and weights for just the points it has.");
+    const auto most = [&](qint64 from, std::array<int, mostInfluences> *joints, std::array<float, mostInfluences> *shares) {
+        std::array<double, mostInfluences> held{};
+        joints->fill(-1);
+        for (qint64 i = from; i < from + each; ++i) {
+            const double share = much.numbers[i], joint = which.numbers[i];
+            if (!std::isfinite(share) || !std::isfinite(joint))
+                return false;
+            if (!(share > 0))
+                continue; // Whichever it is: places that aren't used have any.
+            if (!(joint >= 0 && joint < double(maxGltfObjects)))
+                return false;
+            int at = mostInfluences;
+            while (at > 0 && share > held[size_t(at - 1)])
+                --at;
+            if (at == mostInfluences)
+                continue;
+            for (int k = mostInfluences - 1; k > at; --k)
+                held[size_t(k)] = held[size_t(k - 1)], (*joints)[size_t(k)] = (*joints)[size_t(k - 1)];
+            held[size_t(at)] = share;
+            (*joints)[size_t(at)] = int(joint);
+        }
+        const double whole = held[0] + held[1] + held[2] + held[3];
+        for (size_t k = 0; k < held.size(); ++k)
+            (*shares)[k] = whole > 0 ? float(held[k] / whole) : 0;
+        return std::isfinite(whole);
+    };
+    const qsizetype kept = model->object.mesh.vertices.size();
+    model->joints.resize(kept);
+    model->weights.resize(kept);
+    const QString bad = where + " has a point that follows a bone it doesn't have, or with a weight that isn't a number.";
+    if (alike) {
+        if (!most(0, &model->joints.first(), &model->weights.first()))
+            return refuse(bad);
+        model->joints.fill(model->joints.first());
+        model->weights.fill(model->weights.first());
+        return true;
+    }
+    for (qint64 p = 0; p < points; ++p)
+        if (pointAt[p] >= 0 && !most(p * each, &model->joints[pointAt[p]], &model->weights[pointAt[p]]))
+            return refuse(bad);
+    return true;
+}
+
+bool Reader::takeShapes(int prim, qint64 points, const QVector<int> &pointAt, const QString &where, Model *model) {
+    if (!m_scene.has(prim, "skel:blendShapes"))
+        return true;
+    UsdValue tokens;
+    if (!value(prim, "skel:blendShapes", &tokens))
+        return false;
+    const QVector<QByteArray> targets = m_scene.targets(prim, "skel:blendShapeTargets");
+    if (!m_scene.error.isEmpty())
+        return failed();
+    if (tokens.words.size() != targets.size())
+        return refuse(where + " doesn't have a name for each of its blend shapes.");
+    if (targets.size() > maxShapeKeys)
+        return refuse(where + QString(" has more than %1 blend shapes, more than Omablend imports.").arg(maxShapeKeys));
+    PolyMesh &mesh = model->object.mesh;
+    QSet<QString> names;
+    for (qsizetype s = 0; s < targets.size(); ++s) {
+        const int shape = m_scene.find(targets[s]);
+        if (!m_scene.error.isEmpty())
+            return failed();
+        if (shape < 0 || m_scene.prim(shape).type != "BlendShape") {
+            m_left.morphs = true;
+            continue;
+        }
+        UsdValue offsets, which;
+        if (!value(shape, "offsets", &offsets) || !value(shape, "pointIndices", &which))
+            return false;
+        for (const QByteArray &name : m_scene.propertiesOf(shape))
+            m_left.betweens = m_left.betweens || name.startsWith("inbetweens:");
+        const QString its = where + QString("'s blend shape \"%1\"").arg(QString::fromUtf8(tokens.words[s]).left(60));
+        const qint64 moved = offsets.numbers.size() / 3;
+        if ((moved > 0 && offsets.width != 3) || moved != (which.numbers.isEmpty() ? (moved > 0 ? points : 0) : which.numbers.size()))
+            return refuse(its + " doesn't have a move for each of its points.");
+        // Each is laid out for every point.
+        if ((m_held += mesh.vertices.size()) > maxHeld)
+            return refuse("its blend shapes move more points than Omablend imports.");
+        QVector<QVector3D> moves(mesh.vertices.size());
+        for (qint64 i = 0; i < moved; ++i) {
+            const double point = which.numbers.isEmpty() ? double(i) : which.numbers[i];
+            const double *v = offsets.numbers.constData() + 3 * i;
+            if (!(point >= 0 && point < double(points)) || !(std::abs(v[0]) <= farthest && std::abs(v[1]) <= farthest && std::abs(v[2]) <= farthest))
+                return refuse(its + " moves a point it doesn't have, or too far away.");
+            if (const int at = pointAt[qsizetype(point)]; at >= 0)
+                moves[at] = QVector3D(float(v[0] * m_inShapes), float(v[1] * m_inShapes), float(v[2] * m_inShapes));
+        }
+        const QString said = m_scene.prim(shape).displayName.left(maxShapeName - 10), token = QString::fromUtf8(tokens.words[s]).left(maxShapeName - 10);
+        const QString plain = isShapeName(said) ? said : isShapeName(token) ? token : QStringLiteral("Shape");
+        QString name = plain;
+        for (int n = 2; names.contains(name); ++n)
+            name = QString("%1 %2").arg(plain).arg(n);
+        names << name;
+        mesh.shapes << shapeKeyOf(name, moves);
+        model->tokens << tokens.words[s];
+    }
+    return true;
+}
+
+// A mesh whose points are there for each frame has a shape for each, as one
+// that moved as cloth has here. They get their frames' names when it is known
+// which those are.
+bool Reader::takeFlow(int prim, const UsdValue &rest, const QVector<int> &pointAt, const QString &where, Model *model) {
+    UsdScene::Samples samples;
+    if (!m_scene.samples(prim, "points", &samples))
+        return failed();
+    if (samples.times.size() < 2)
+        return true;
+    PolyMesh &mesh = model->object.mesh;
+    const auto stays = [&] {
+        model->flow.clear();
+        mesh.shapes.clear();
+        m_left.flows << nameOf(prim);
+        return true;
+    };
+    m_flowing += mesh.vertices.size() * samples.times.size();
+    if (samples.times.size() >= maxShapeKeys || m_flowing > maxFlowing)
+        return stays();
+    // Shapes are of the same faces throughout. Some files say them at every
+    // frame though they are; a few are looked at, and the count of points is
+    // held to in all.
+    for (const char *name : {"faceVertexCounts", "faceVertexIndices"}) {
+        UsdScene::Samples faces;
+        UsdValue first, other;
+        if (!m_scene.samples(prim, name, &faces))
+            return failed();
+        for (const qsizetype at : {faces.times.size() / 2, faces.times.size() - 1}) {
+            if (faces.times.size() < 2)
+                break;
+            if ((first.isEmpty() && !value(prim, name, &first)) || !m_scene.sampleAt(faces, at, &other))
+                return failed();
+            if (other.numbers != first.numbers)
+                return stays();
+        }
+    }
+    QVector<QVector3D> last;
+    for (qsizetype i = 0; i < samples.times.size(); ++i) {
+        UsdValue read;
+        if (!m_scene.sampleAt(samples, i, &read))
+            return failed();
+        if (read.blocked)
+            continue;
+        if (read.numbers.size() != rest.numbers.size() || read.width != 3)
+            return stays();
+        QVector<QVector3D> moves(mesh.vertices.size());
+        for (qsizetype p = 0; p < pointAt.size(); ++p) {
+            if (pointAt[p] < 0)
+                continue;
+            const double *v = read.numbers.constData() + 3 * p;
+            if (!(std::abs(v[0]) <= farthest && std::abs(v[1]) <= farthest && std::abs(v[2]) <= farthest))
+                return refuse(where + " has a vertex that isn't three numbers, or is too far away.");
+            moves[pointAt[p]] = QVector3D(float(v[0] * m_inShapes), float(v[1] * m_inShapes), float(v[2] * m_inShapes)) - mesh.vertices[pointAt[p]];
+        }
+        if (model->flow.isEmpty() || moves != last) {
+            const bool still = std::all_of(moves.cbegin(), moves.cend(), [](const QVector3D &move) { return move.isNull(); });
+            if (!still)
+                mesh.shapes << shapeKeyOf(frameShapeName(int(i)), moves);
+            model->flow << QPair<double, int>{samples.times[i], still ? -1 : int(mesh.shapes.size()) - 1};
+            last = moves;
+        } else {
+            model->flow << QPair<double, int>{samples.times[i], model->flow.last().second};
+        }
+    }
+    return true;
+}
+
+// What moves the shapes of a mesh.
+UsdSkelMotion *Reader::motionOf(const Item &item) {
+    const UsdBinding &binding = m_bindings[size_t(item.binding)];
+    for (Rig &rig : m_rigs)
+        if (rig.prim == binding.skeleton && rig.root == binding.root && rig.animation >= 0)
+            return &rig.motion;
+    const auto own = m_motions.find(binding.animation);
+    return own == m_motions.end() ? nullptr : &own->second;
+}
+
+// Has the bones hold the object's mesh, and it show as much of its shapes as
+// it does at rest.
+bool Reader::holdBy(const Item &item, const Model &model, SceneObject *object) {
+    if (!model.tokens.isEmpty())
+        if (const UsdSkelMotion *motion = motionOf(item); motion && motion->weights.isGiven())
+            for (qsizetype s = 0; s < model.tokens.size(); ++s)
+                if (const int at = motion->shapeAt.value(model.tokens[s], -1); at >= 0 && motion->weights.rest()[at] != 0) {
+                    RigShape shape;
+                    shape.value = std::clamp(motion->weights.rest()[at], -maxShapeWeight, maxShapeWeight);
+                    object->rig.shapes.insert(object->mesh.shapes[s].name, shape);
+                }
+    if (item.rig < 0 || model.joints.isEmpty())
+        return true;
+    const Rig &rig = m_rigs[size_t(item.rig)];
+    const UsdBinding &binding = m_bindings[size_t(item.binding)];
+    const QString where = QString("its mesh \"%1\"").arg(item.name.left(60));
+    // The mesh may have a list of its own, of joints in another order.
+    QVector<int> placeOf = rig.skeleton.places;
+    if (binding.joints >= 0) {
+        UsdValue own;
+        if (!value(binding.joints, "skel:joints", &own))
+            return false;
+        if (!own.words.isEmpty())
+            placeOf.clear();
+        for (const QByteArray &path : std::as_const(own.words)) {
+            placeOf << rig.skeleton.known.value(path, -1);
+            if (placeOf.last() < 0)
+                return refuse(where + QString(" follows the joint \"%1\", which its skeleton doesn't have.").arg(QString::fromUtf8(path).left(60)));
+        }
+    }
+    QVector<int> slot(rig.rows.size(), -1);
+    for (const auto &joints : model.joints)
+        for (const int joint : joints) {
+            if (joint >= placeOf.size())
+                return refuse(where + " has a point that follows a bone it doesn't have, or with a weight that isn't a number.");
+            if (joint >= 0 && rig.rows[placeOf[joint]] >= 0)
+                slot[placeOf[joint]] = 0;
+        }
+    Modifier bends;
+    bends.type = Modifier::Skin;
+    if (binding.method >= 0 && word(binding.method, "primvars:skel:skinningMethod") == "dualQuaternion")
+        bends.method = SkinMethod::DualQuaternion;
+    QVector<Attribute> weights;
+    for (int joint = 0; joint < slot.size(); ++joint) {
+        if (slot[joint] < 0)
+            continue;
+        if ((m_held += model.joints.size()) > maxHeld)
+            return refuse("its bones hold more points than Omablend imports.");
+        slot[joint] = int(weights.size());
+        weights << Attribute{weightPrefix + rig.bones[joint].name, AttributeOn::Point, AttributeType::Number, QVector<float>(model.joints.size(), 0)};
+        bends.bones << SkinBone{rig.bones[joint].key, weights.last().name};
+    }
+    for (qsizetype p = 0; p < model.joints.size(); ++p)
+        for (size_t k = 0; k < mostInfluences; ++k)
+            if (const int joint = model.joints[p][k]; joint >= 0 && slot[placeOf[joint]] >= 0)
+                weights[slot[placeOf[joint]]].values[p] += model.weights[p][k];
+    for (const Attribute &one : std::as_const(weights)) {
+        object->mesh.attributes.removeIf([&](const Attribute &other) { return other.name == one.name; });
+        object->mesh.attributes << one;
+    }
+    if (!bends.bones.isEmpty())
+        object->modifiers << bends;
+    return true;
+}
+
+// Where each of the skeleton's joints is at a time, in the world.
+bool Reader::placeRig(Rig *rig, double time, std::vector<Place> *places) {
+    QVector<double> moves, turns, sizes;
+    if (rig->motion.places()) {
+        QString why;
+        if (!rig->motion.moves.at(m_scene, time, &moves, &why) || !rig->motion.turns.at(m_scene, time, &turns, &why)
+            || !rig->motion.sizes.at(m_scene, time, &sizes, &why))
+            return wrong(why);
+    }
+    const Place stands = worldAt(rig->link, time);
+    places->clear();
+    places->reserve(size_t(rig->rows.size()));
+    for (int j = 0; j < rig->rows.size(); ++j) {
+        const UsdSkeleton::Joint &joint = rig->skeleton.joints[j];
+        Place own = joint.rest;
+        if (const int at = rig->mapped[j]; at >= 0) {
+            const double *move = moves.constData() + 3 * at, *turn = turns.constData() + 4 * at, *size = sizes.constData() + 3 * at;
+            own = movedBy(move[0], move[1], move[2]) * turnedBy(turn[0], turn[1], turn[2], turn[3]) * scaledBy(size[0], size[1], size[2]);
+        }
+        places->push_back((joint.parent < 0 ? stands : (*places)[size_t(joint.parent)]) * own);
+        if (!places->back().isWithinReach())
+            return refuse(QString("its joint \"%1\" moves too far away.").arg(joint.name.left(60)));
+    }
+    return true;
+}
+
+// Which objects are bones or go with them, up and down: they are carried by
+// what they hang from as it is seen, and not by how its prims are placed.
+std::vector<bool> Reader::goWithBones() const {
+    std::vector<bool> with(size_t(objects.size()), false);
+    std::vector<int> seeds;
+    for (const Rig &rig : m_rigs)
+        for (int j = 0; j < rig.rows.size(); ++j)
+            if (const int row = rig.rows[j] >= 0 ? rig.rows[j] : rig.itself[j]; row >= 0)
+                with[size_t(row)] = true, seeds.push_back(row);
+    std::vector<bool> known = with;
+    for (int row = 0; row < objects.size(); ++row) {
+        std::vector<int> chain;
+        int at = row;
+        for (; at >= 0 && !known[size_t(at)]; at = objects[at].parent - 1)
+            chain.push_back(at);
+        const bool carried = at >= 0 && with[size_t(at)];
+        for (const int one : chain)
+            known[size_t(one)] = true, with[size_t(one)] = carried;
+    }
+    for (const int seed : seeds)
+        for (int at = objects[seed].parent - 1; at >= 0 && !with[size_t(at)]; at = objects[at].parent - 1)
+            with[size_t(at)] = true;
+    return with;
+}
+
+// Gives the bones, what goes with them and the shapes their keys. False when
+// the file is refused.
+bool Reader::seeRigs(double speed, double shift) {
+    const std::vector<bool> with = goWithBones();
+    struct Shown {
+        int row;
+        UsdSkelMotion *motion;
+        QVector<QPair<QString, int>> shapes; // By name, and where the animation has how much.
+    };
+    std::vector<Shown> shaped;
+    const qint64 frames = timing.last - timing.first + 1;
+    qint64 places = 0, weighings = 0;
+    for (const bool one : with)
+        places += one ? frames : 0;
+    for (size_t row = 0; row < m_items.size(); ++row) {
+        const Model *model = m_modelOf[row];
+        if (!model || model->tokens.isEmpty())
+            continue;
+        UsdSkelMotion *motion = motionOf(m_items[row]);
+        if (!motion || motion->weights.times().size() < 2)
+            continue;
+        Shown one{int(row), motion, {}};
+        for (qsizetype s = 0; s < model->tokens.size(); ++s)
+            if (const int at = motion->shapeAt.value(model->tokens[s], -1); at >= 0)
+                one.shapes << QPair<QString, int>{objects[int(row)].mesh.shapes[s].name, at};
+        weighings += one.shapes.size() * frames;
+        shaped.push_back(one);
+    }
+    if (places == 0 && weighings == 0)
+        return true;
+    if (frames > maxKeysPerTrack || places > maxSeen || weighings > maxWeighings) {
+        m_left.budget = true;
+        return true;
+    }
+    QVector<SeenMotion> seen(objects.size());
+    std::vector<Place> stand;
+    for (int frame = timing.first; frame <= timing.last; ++frame) {
+        const double time = (frame - shift) / speed;
+        for (Rig &rig : m_rigs) {
+            if (!placeRig(&rig, time, &stand))
+                return false;
+            for (int j = 0; j < rig.rows.size(); ++j)
+                if (const int row = rig.rows[j] >= 0 ? rig.rows[j] : rig.itself[j]; row >= 0)
+                    seeAt(objects[row], rig.goes[size_t(j)] ? stand[size_t(j)] * rig.after[size_t(j)] : placeOf(objectTransform(objects[row])), &seen[row]);
+        }
+        for (size_t row = 0; row < m_items.size(); ++row) {
+            const SceneObject &object = objects[int(row)];
+            if (!with[row] || object.kind.isEmpty() || seen[int(row)].positions.size() > frame - timing.first)
+                continue;
+            Place at = worldAt(m_items[row].link, time);
+            if (!at.isWithinReach())
+                return refuse(QString("its prim \"%1\" moves too far away.").arg(m_items[row].name.left(60)));
+            if (object.hasMesh()) {
+                at = enlarged(at, 1 / m_inShapes);
+                if (Place unshaped = m_shapeOf[row], back; m_isBaked[row]) {
+                    unshaped.at[0] = unshaped.at[1] = unshaped.at[2] = 0;
+                    if (inverse(unshaped, &back))
+                        at = at * back;
+                }
+                seeAt(object, at, &seen[int(row)]);
+            } else {
+                seen[int(row)].positions << positionOf(at);
+                seen[int(row)].rotations << facing(at);
+                seen[int(row)].scales << object.scale;
+            }
+        }
+        if (m_moves > maxMoves) {
+            m_left.budget = true;
+            return true;
+        }
+        for (const Shown &one : shaped) {
+            QVector<double> weights;
+            QString why;
+            if (!one.motion->weights.at(m_scene, time, &weights, &why))
+                return wrong(why);
+            for (const auto &[name, at] : one.shapes)
+                seen[one.row].shapes[name] << float(std::clamp(weights[at], -maxShapeWeight, maxShapeWeight));
+        }
+    }
+    giveMotion(&objects, seen, timing.first);
+    keyed = keyed || std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return !object.tracks.isEmpty(); });
+    return true;
+}
+
+// Has each shape of a mesh with its points at every frame show at its own, and
+// no more of it than is halfway to the next at half a frame.
+void Reader::takeFlows(double speed, double shift) {
+    for (size_t row = 0; row < m_items.size(); ++row) {
+        if (!m_modelOf[row] || m_modelOf[row]->flow.isEmpty())
+            continue;
+        QVector<QPair<int, int>> at;
+        for (const auto &[time, shape] : m_modelOf[row]->flow) {
+            const int frame = int(std::round(time * speed + shift));
+            if (!at.isEmpty() && at.last().first == frame)
+                at.last().second = shape;
+            else
+                at << QPair<int, int>{frame, shape};
+        }
+        SceneObject &object = objects[int(row)];
+        QVector<ShapeKey> kept;
+        for (qsizetype i = 0; i < at.size(); ++i) {
+            qsizetype last = i;
+            while (last + 1 < at.size() && at[last + 1].second == at[i].second)
+                ++last;
+            if (at[i].second >= 0) {
+                kept << object.mesh.shapes[at[i].second];
+                kept.last().name = frameShapeName(at[i].first);
+                Track track{Channel::Shape, {}, kept.last().name};
+                const auto key = [&](qsizetype which, float much) { track.keys << Key{at[which].first, {much, 0, 0}, Ease::Linear}; };
+                if (i > 0)
+                    key(i - 1, 0);
+                key(i, 1);
+                if (last > i)
+                    key(last, 1);
+                if (last + 1 < at.size())
+                    key(last + 1, 0);
+                object.tracks << track;
+                keyed = true;
+            }
+            i = last;
+        }
+        object.mesh.shapes = kept;
+    }
+}
+
 void Reader::takeMotion() {
     const UsdLayer &root = m_scene.root();
     const double said = root.timeCodesPerSecond > 0 ? root.timeCodesPerSecond : root.framesPerSecond > 0 ? root.framesPerSecond : 24;
@@ -1833,8 +2539,29 @@ void Reader::takeMotion() {
         if (link.moves)
             least = std::min(least, from), most = std::max(most, to);
     }
-    if (!(least <= most))
+    const auto reach = [&](const QVector<double> &times) {
+        if (times.size() > 1)
+            least = std::min(least, times.first() * speed), most = std::max(most, times.last() * speed);
+    };
+    const auto spansOf = [&](const UsdSkelMotion &motion) {
+        for (const UsdTrack *one : {&motion.moves, &motion.turns, &motion.sizes, &motion.weights})
+            reach(one->times());
+    };
+    for (const Rig &rig : m_rigs)
+        spansOf(rig.motion);
+    for (const auto &one : m_motions)
+        spansOf(one.second);
+    for (const Model *model : m_modelOf)
+        if (model && !model->flow.isEmpty())
+            reach({model->flow.first().first, model->flow.last().first});
+    if (!(least <= most)) {
+        // Nothing moves, but bones may stand otherwise than when they were bound.
+        timing.last = timing.first;
+        const Timing usual;
+        seeRigs(1, 0);
+        timing.last = usual.last;
         return;
+    }
     double start = root.hasStart ? root.startTime * speed : least, end = root.hasEnd ? root.endTime * speed : most;
     if (!std::isfinite(start) || !std::isfinite(end) || end < start)
         start = least, end = most;
@@ -1846,9 +2573,10 @@ void Reader::takeMotion() {
     }
     timing.first = int(std::floor(start + shift));
     timing.last = std::max(timing.first, int(std::ceil(end + shift)));
-    for (int row = 0; row < objects.size(); ++row) {
+    const std::vector<bool> withBones = goWithBones();
+    for (int row = 0; row < int(m_items.size()); ++row) {
         const Item &item = m_items[size_t(row)];
-        if (objects[row].kind.isEmpty() || !m_links[size_t(item.link)].moves)
+        if (objects[row].kind.isEmpty() || !m_links[size_t(item.link)].moves || withBones[size_t(row)])
             continue;
         const auto [from, to] = spans[size_t(item.link)];
         const int low = int(std::floor(from + shift)), high = int(std::ceil(to + shift));
@@ -1861,6 +2589,8 @@ void Reader::takeMotion() {
         if (!keysOf(row, frames, speed, shift))
             return;
     }
+    if (seeRigs(speed, shift))
+        takeFlows(speed, shift);
 }
 
 QStringList sorted(const QSet<QString> &names) {
@@ -1908,12 +2638,16 @@ QStringList Reader::leftOut() const {
         out << QString("Primvars of kinds Omablend has no attributes of were left out: %1.").arg(namedShort(m_left.primvars));
     if (m_left.subdivision)
         out << "Subdivision was left out; shapes are as they are without it.";
-    if (m_left.skins)
-        out << "Bones and skins were left out; skinned meshes stand unbent.";
+    if (!m_left.unbound.isEmpty())
+        out << QString("The bones of these were left out, as the skeleton they follow isn't there, and they stand unbent: %1.").arg(namedShort(m_left.unbound));
     if (m_left.morphs)
-        out << "Blend shapes were left out; shapes are as they are without them.";
+        out << "Some blend shapes were left out, as they aren't there or are of no use here.";
+    if (m_left.betweens)
+        out << "Shapes between a blend shape and none were left out; each goes straight to its own.";
+    if (!m_left.flows.isEmpty())
+        out << QString("These have other points or faces at each frame than Omablend can hold, and are as they are at rest: %1.").arg(namedShort(m_left.flows));
     if (m_left.motion)
-        out << "Of animation only places, turns and scales came in; the rest is as it is at rest.";
+        out << "Of animation only places, turns, scales, bones and shapes came in; the rest is as it is at rest.";
     if (m_left.splines)
         out << "Animation curves (splines) were left out; what they move is where the file has it at rest.";
     if (m_scene.hasClips)
