@@ -42,6 +42,7 @@ Q3D.CustomMaterial {
     readonly property bool textured: viewMode === "material" && hasTexture
     readonly property bool once: hasTexture && texture.once === true
     readonly property string holes: hasTexture && viewMode !== "wireframe" ? texture.alpha || "" : ""
+    function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
 
     // From here on what the shader reads, by these names.
@@ -63,8 +64,10 @@ Q3D.CustomMaterial {
             return Qt.vector4d(most, most, most, 0.5)
         if (hasColor > 0.5 || vary.colors || copies)
             return Qt.vector4d(most, most, most, 0)
-        return Qt.vector4d(own.r * most, own.g * most, own.b * most, 1)
+        return Qt.vector4d(linear(own.r) * most, linear(own.g) * most, linear(own.b) * most, 1)
     }
+    // How much of it there is to see, as ObjectMaterial's opacity.
+    property real there: viewMode === "solid" && glassClear ? 1 - 0.75 * transmission : 1
     property real glass: viewMode === "material" ? transmission : 0
     property real bends: ior
     property real coat: viewMode === "material" ? clearcoat : 0
@@ -96,7 +99,7 @@ Q3D.CustomMaterial {
 
     cullMode: Q3D.Material.NoCulling
     shadingMode: Q3D.CustomMaterial.Shaded
-    readonly property bool soft: holes === "soft"
+    readonly property bool soft: holes === "soft" || there < 1
     // As ObjectMaterial's Blend has it: the colours by the alpha, and the alpha whole.
     sourceBlend: soft ? Q3D.CustomMaterial.SrcAlpha : Q3D.CustomMaterial.NoBlend
     destinationBlend: soft ? Q3D.CustomMaterial.OneMinusSrcAlpha : Q3D.CustomMaterial.NoBlend

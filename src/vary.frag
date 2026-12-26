@@ -370,7 +370,7 @@ void MAIN()
 @HOLES@
     // Where it is only asked what is there, nothing of its look is worked out.
 #if QSSG_ENABLE_DEPTH_PASS || QSSG_ENABLE_OPAQUE_DEPTH_PRE_PASS || QSSG_ENABLE_ORTHO_SHADOW_PASS || QSSG_ENABLE_PERSPECTIVE_SHADOW_PASS
-    BASE_COLOR = base;
+    BASE_COLOR = vec4(base.rgb, base.a * there);
     return;
 #endif
     float metal = metalAmount;
@@ -399,7 +399,7 @@ void MAIN()
     lookHeight = vec3(0.0);
     work();
 
-    BASE_COLOR = vec4(lookColor * varyOwn.z, base.a);
+    BASE_COLOR = vec4(lookColor * varyOwn.z, base.a * there);
     SPECULAR_AMOUNT = 1.0;
     METALNESS = lookMetal * metalShown;
     ROUGHNESS = lookRough;
