@@ -16,7 +16,8 @@ in one collection alone:
 - `.glb` writes binary glTF 2.0 in one file: a node per object under its
   parent's, with its position, rotation and scale (one with children has its
   scale in its mesh, as a parent's scale doesn't stretch its children here,
-  and one whose size is animated or that is hidden for a while passes its
+  and so has one of uneven scale with a normal map from a file, which programs
+  otherwise read differently; and one whose size is animated or that is hidden for a while passes its
   children on to the parent above, told in `leftOut`), triangles with normals as
   each object's shading has them, and a material per distinct colour and
   material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2, and a

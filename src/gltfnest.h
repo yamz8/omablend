@@ -26,6 +26,14 @@ struct SceneObject;
 // their own parent's, or from none for want of one.
 QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex = {});
 
+// Gives the mesh of an object that is larger one way than another its size, and
+// the node a scale of 1, where a normal map of its own is laid on it by its own
+// coordinates. Which ways the map's red and green lean the surface is worked out
+// by the next program, and some, Blender among them, do so before the scale and
+// some after it, which isn't the same unless the scale is even. To be called
+// before nestNodes().
+void evenOutBumps(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex = {});
+
 // Names each material after what wears it: the object, or what the names of
 // several have in common, as "Leg" for "Leg 1" and "Leg 2". One of an object's
 // parts (see materialparts.h) has the part's name. No two have the same.

@@ -1,5 +1,6 @@
 #include "pathtrace.h"
 #include "halo.h"
+#include "pathbake.h"
 #include "pathsession.h"
 
 #ifndef OMABLEND_EMBREE
@@ -26,6 +27,16 @@ bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
 void Session::rest() {}
+struct Baker::Inside {};
+Baker::Baker(const SceneCopy &, const SceneCopy *, const std::function<bool()> &) {}
+Baker::~Baker() = default;
+QString Baker::problem() const { return "This Omablend was built without Embree, which baking needs."; }
+bool Baker::stopped() const { return false; }
+Baker::Found Baker::at(int, parts::V3, parts::V3) const { return {}; }
+Baker::Found Baker::along(parts::V3, parts::V3, float) const { return {}; }
+float Baker::room(parts::V3, parts::V3, parts::V3, float distance) const { return distance; }
+bool Baker::open(const Found &, float, parts::Sampler &) const { return true; }
+parts::V3 Baker::light(const Found &, bool, parts::Sampler &) const { return {}; }
 QString Session::problem() const { return "This Omablend was built without Embree, which traced renders need."; }
 } // namespace PathTrace
 
@@ -898,6 +909,13 @@ struct Pixel {
     float pictured = 0;
 };
 
+// Where a path begins that no eye sends out (see Tracer::lightAt()): on a
+// surface as it is, or on one that is matte and white.
+struct Start {
+    Hit hit;
+    bool white = false;
+};
+
 class Tracer {
 public:
     // With kept, every shape is held once with a tree of its own, those of
@@ -1030,6 +1048,44 @@ public:
         passes->material[at] = body.material;
         passes->depth[at] = eye.clear + hit.distance * dot(way, eye.ahead);
         passes->position[3 * at] = hit.point.x, passes->position[3 * at + 1] = hit.point.y, passes->position[3 * at + 2] = hit.point.z;
+    }
+
+    // For Baker (pathbake.h), which looks from no eye. No bright speck is let
+    // through, but far more than a picture shows is, as this may be shown darker.
+    void readyToBake() { m_most = 16, m_backdropShown = false; }
+    // The number a body of the scene has here, where some that are empty may
+    // be left out, or -1.
+    int numberOfBody(qsizetype from) const {
+        for (size_t i = 0; i < m_bodies.size(); ++i)
+            if (m_bodies[i].from == from)
+                return int(i);
+        return -1;
+    }
+    // The place in the scene of a body, by its number here.
+    qsizetype placeOfBody(int number) const { return m_bodies[size_t(number)].from; }
+    // What is at a place of a body, seen from a hair's breadth over it.
+    Hit at(int body, V3 point, V3 flat) const {
+        const float over = 8 * length(lifted(point, flat, flat) - point);
+        return meet(point + flat * over, -flat, theFrame, nullptr, body, 2 * over);
+    }
+    float shareOf(const Hit &hit) const { return thereAt(m_bodies[size_t(hit.body)], hit.triangle, hit.u, hit.v); }
+    // The next surface on the way that isn't wholly clear.
+    Hit next(V3 origin, V3 way, const Hit *past, float distance) const {
+        return meet(origin, way, theFrame, past, -1, distance, 0, 0);
+    }
+    // What a ray that leaves a surface there meets first.
+    Hit off(V3 point, V3 flat, V3 way, float distance) const { return next(lifted(point, flat, way), way, nullptr, distance); }
+    bool openFrom(V3 point, V3 flat, V3 way, float distance) const { return !blocked(lifted(point, flat, way), way, theFrame, distance); }
+    V3 lightAt(int body, V3 point, V3 flat, bool whole, Sampler &sampler) const {
+        Start start{at(body, point, flat), !whole};
+        if (start.hit.body < 0)
+            return {};
+        // Seen straight on, as the surface's rounded form has it, so that no
+        // triangle shows by what it mirrors.
+        const V3 way = -start.hit.smooth;
+        Pixel pixel;
+        follow(point - way, way, theFrame, sampler, &pixel, &start);
+        return pixel.light;
     }
 
     // Who the numbers are. Materials are numbered as the list first has them.
@@ -2466,9 +2522,10 @@ private:
     }
 
     // All of a path is at one time: light is quicker than any shutter.
-    void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel) const {
+    // One with a start begins at that surface, whatever lies before it.
+    void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel, const Start *start = nullptr) const {
         // Smoke is met by chance too, so there it is told of what was met.
-        const bool told = m_softParts && !m_air;
+        const bool told = m_softParts && !m_air && !start;
         if (told)
             tellOfSoft(origin, way, time, pixel);
         V3 sum, carried{1, 1, 1};
@@ -2486,9 +2543,12 @@ private:
         int scattered = 0;
         for (int step = 0; step < 64; ++step) {
             const Hit past = hit;
-            hit = meet(origin, way, time, passing ? &past : nullptr);
+            hit = start && step == 0 ? start->hit : meet(origin, way, time, passing ? &past : nullptr);
             passing = false;
-            if (m_air)
+            const bool white = start && start->white && step == 0;
+            if (white)
+                hit.glow = {}, hit.transmission = 0;
+            if (m_air && !(start && step == 0))
                 drift(origin, way, time, hit.body < 0 ? infinite : hit.distance, sampler.next().x, &hit);
             // The eye's own sight of a light is kept within what a pixel can
             // show, so the edge of a lamp stays smooth; light found by a rare
@@ -2643,7 +2703,17 @@ private:
                     return true;
                 };
                 const Layers &layers = m_bodies[size_t(hit.body)].layers;
-                if (hit.fibre > 0) {
+                if (white) {
+                    // Every way alike, and all of it: what falls here, not
+                    // what this surface would do with it.
+                    throughGlass = true;
+                    add(direct(hit, frame, WayOut{}, {0, 0, 1}, true, true, sampler), false);
+                    const V3 l = onHemisphere(sampler.next());
+                    next = frame.out(l);
+                    density = l.z / pi;
+                    if (density <= 0 || !hit.opensTo(next))
+                        break;
+                } else if (hit.fibre > 0) {
                     const Fibre fibre(hit.color, hit.roughness, hit.aside, v);
                     add(direct(hit, frame, fibre, v, scattered == 0, throughGlass, sampler), false);
                     if (!sentOn(fibre, sampler.next().x))
@@ -3093,6 +3163,120 @@ QImage Session::picture(bool quick, const Stopped &stopped) const {
 
 void Session::rest() { m->cleaner.rest(); }
 QString Session::problem() const { return m->problem; }
+
+struct Baker::Inside {
+    std::unique_ptr<Tracer> surfaces, around;
+    // The number each body of the surfaces has in either.
+    std::vector<int> here, there;
+};
+
+Baker::Baker(const SceneCopy &surfaces, const SceneCopy *around, const std::function<bool()> &stopped) : m(std::make_unique<Inside>()) {
+    Settings settings;
+    settings.stopped = stopped;
+    m->surfaces = std::make_unique<Tracer>(surfaces, settings);
+    m->surfaces->readyToBake();
+    for (qsizetype i = 0; i < surfaces.bodies.size(); ++i)
+        m->here.push_back(m->surfaces->numberOfBody(i));
+    if (!around || !m->surfaces->problem.isEmpty() || m->surfaces->stopped)
+        return;
+    m->around = std::make_unique<Tracer>(*around, settings);
+    m->around->readyToBake();
+    // Made before the threads all want them.
+    albedoTable();
+    if (m->around->hasSheen())
+        sheenTable();
+    for (qsizetype i = 0; i < surfaces.bodies.size(); ++i)
+        m->there.push_back(m->around->numberOfBody(i));
+}
+Baker::~Baker() = default;
+
+QString Baker::problem() const { return !m->surfaces->problem.isEmpty() ? m->surfaces->problem : m->around ? m->around->problem : QString(); }
+bool Baker::stopped() const { return m->surfaces->stopped || (m->around && m->around->stopped); }
+
+namespace {
+// Adds what a ray met by its share, and keeps who it was where there is most of it.
+void addTo(Baker::Found *found, const Tracer &tracer, const Hit &hit, float share, float *most) {
+    found->met = true;
+    found->share += share;
+    found->color += hit.color * share, found->glow += hit.glow * share, found->normal += hit.normal * share;
+    found->metallic += hit.metallic * share, found->roughness += hit.roughness * share;
+    if (share > *most) {
+        *most = share;
+        found->body = int(tracer.placeOfBody(hit.body));
+        found->point = hit.point, found->flat = hit.flat, found->smooth = hit.smooth;
+    }
+}
+void settle(Baker::Found *found) {
+    if (found->share <= 0)
+        return;
+    const float whole = 1 / found->share;
+    found->color = found->color * whole, found->glow = found->glow * whole, found->normal = unit(found->normal);
+    found->metallic *= whole, found->roughness *= whole;
+}
+} // namespace
+
+Baker::Found Baker::at(int body, V3 point, V3 flat) const {
+    Found found;
+    const int number = m->here[size_t(body)];
+    const Hit hit = number < 0 ? Hit{} : m->surfaces->at(number, point, flat);
+    if (hit.body < 0)
+        return found;
+    float most = 0;
+    found.met = true;
+    if (const float share = m->surfaces->shareOf(hit); share > 0)
+        addTo(&found, *m->surfaces, hit, share, &most);
+    settle(&found);
+    return found;
+}
+
+Baker::Found Baker::along(V3 origin, V3 way, float distance) const {
+    Found found;
+    Hit past, back;
+    float left = 1, most = 0;
+    for (int layer = 0; layer < 64 && left > 0.004f; ++layer) {
+        const Hit hit = m->surfaces->next(origin, way, layer > 0 ? &past : nullptr, distance);
+        if (hit.body < 0)
+            break;
+        if (hit.inside) {
+            if (back.body < 0)
+                back = hit;
+        } else {
+            const float share = left * m->surfaces->shareOf(hit);
+            if (share > 0)
+                addTo(&found, *m->surfaces, hit, share, &most);
+            left -= share;
+        }
+        distance -= hit.distance;
+        origin = hit.point;
+        past = hit;
+        if (distance <= 0)
+            break;
+    }
+    if (!found.met && back.body >= 0) {
+        const float share = m->surfaces->shareOf(back);
+        if (share > 0)
+            addTo(&found, *m->surfaces, back, share, &most);
+    }
+    settle(&found);
+    return found;
+}
+
+float Baker::room(V3 point, V3 flat, V3 way, float distance) const {
+    const Hit hit = m->surfaces->off(point, flat, way, distance);
+    return hit.body < 0 ? distance : hit.distance;
+}
+
+bool Baker::open(const Found &found, float distance, Sampler &sampler) const {
+    const V3 way = Frame(found.smooth).out(onHemisphere(sampler.next()));
+    // One that goes into the flat triangle under a rounded form isn't shut in
+    // by it: the form has no such corner.
+    return m->surfaces->openFrom(found.point, found.flat, dot(way, found.flat) > 0 ? way : unit(way - found.flat * (1.02f * dot(way, found.flat))), distance);
+}
+
+V3 Baker::light(const Found &found, bool whole, Sampler &sampler) const {
+    const int number = !m->around || found.body < 0 ? -1 : m->there[size_t(found.body)];
+    return number < 0 ? V3{} : m->around->lightAt(number, found.point, found.flat, whole, sampler);
+}
 
 } // namespace PathTrace
 
