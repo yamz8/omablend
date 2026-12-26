@@ -39,17 +39,17 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
  {"op": "skin", "object": "Walker", "root": "Hips"},
  {"op": "reach", "object": "Foot.L", "target": "Step.L", "turn": true},
  {"op": "reach", "object": "Foot.R", "target": "Step.R", "turn": true},
- {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, -0.06, 0]},
+ {"op": "pose", "frame": 1, "ease": "through", "bones": {"Hips": {"move": [0, -0.06, 0]},
    "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
    "Step.R": {"move": [0, 0, -0.25], "turn": [-20, 0, 0]}}},
- {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, -0.02, 0.25]},
+ {"op": "pose", "frame": 7, "ease": "through", "bones": {"Hips": {"move": [0, -0.02, 0.25]},
    "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
    "Step.R": {"move": [0, 0.1, 0.25], "turn": [-25, 0, 0]}}},
- {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, -0.06, 0.5]},
+ {"op": "pose", "frame": 13, "ease": "through", "from": 1, "flip": true, "bones": {"Hips": {"move": [0, -0.06, 0.5]},
    "Step.L": {"move": [0, 0, 0.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
- {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, -0.02, 0.75]},
+ {"op": "pose", "frame": 19, "ease": "through", "from": 7, "flip": true, "bones": {"Hips": {"move": [0, -0.02, 0.75]},
    "Step.L": {"move": [0, 0.1, 0.75]}, "Step.R": {"move": [0, 0, 0.75]}}},
- {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, -0.06, 1]},
+ {"op": "pose", "frame": 25, "ease": "through", "from": 1, "bones": {"Hips": {"move": [0, -0.06, 1]},
    "Step.L": {"move": [0, 0, 1.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
  {"op": "add", "kind": "plane", "name": "Floor", "scale": [6, 1, 6], "color": "#8d949c"},
  {"op": "add", "kind": "sun", "position": [3, 5, 2], "lookAt": [0, 0, 0]},
@@ -90,6 +90,9 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   towards. What is too far off is pointed at, unless it may `stretch`: lower
   the hips. No target can be under its own limb. Keys can't turn a reach on
   or off.
+- `describe scene.omablend --motion` says which feet slide and by how much, where
+  a leg is too short for its target, and where a body goes into itself or a step
+  (`omablend guide describe`).
 - In the window, a bone that a skin follows gets a key when it is dragged, so
   the mesh bends; with the skin turned off it is moved in the mesh instead.
 - glTF takes bones, skins, shapes and their motion along, a reach as the motion it

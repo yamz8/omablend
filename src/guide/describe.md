@@ -68,8 +68,54 @@ first, and accept only what you know is meant.
 `--frames` sums up a whole animation in one call, or `--frames 1-48`, `1,40,90`
 or `1-216/24`: where each thing that moves goes and how fast at most, when it is
 below the floor or touches nothing, and in which frames which things touch or
-overlap. With `--json` it has the middle, bounds and turn of each at every
+overlap; what of that is wrong, `--motion` below says. With `--json` it has the middle, bounds and turn of each at every
 frame, for a script to go through. Never call `describe` once for each frame.
+
+## What looks wrong in an animation: `--motion`
+
+`omablend describe scene.omablend --motion` looks at every frame of the scene's
+range, or of `--frames 1-48`, and says what an animator would see wrong, the
+worst first, then what stands on what and what moves. Run it after animating,
+mend what it says, and run it again:
+
+    1. slides  Foot.L [4] of Walker [0] on Floor [10], in 1-14: slides 0.094 while it stands there (by 0 0 0.094), most at 9, at 0.18 0.0073 0.523
+         it goes where Step.L goes: give that the same place at both ends of the stand
+
+In it are the bone, the frames, how much in scene units, the frame where it is
+worst, the place there, and often what would mend it. The kinds:
+
+- `slides`: a foot, or a leg made of solid parts, goes over what it stands on
+  while it stands. On something that moves, it is to go along with that. A wheel
+  that turns too much or too little for its way slides as well; rolling doesn't.
+- `jumps`: a place, a turn or a size is another from one frame to the next, or
+  is off for one frame and back. A jump made by a key with the ease `constant`,
+  and what is shown or hidden, is a cut and no fault; cuts are listed at the end.
+- `jerks`: a row of `smooth` keys that stops at each on the way (use `through`),
+  a sharp turn at a `linear` key where nothing is hit, trembling, or a limb too
+  short to `reach` its target, which goes straight and snaps back.
+- `into`: two things are in each other by more than where the range begins, or
+  one is below the floor, or two parts of one body are in each other. How far to
+  move which is a way to part them at that frame; look at the frames round it.
+- `hovers`: for a quarter of a second or more it keeps the same small height
+  over what it should stand on. What falls or flies is no fault.
+- `bends`: a joint loses near half its volume or more, or skin is stretched to
+  over 2.5 times its length.
+- `loops`: the end isn't where the beginning is. It is told unasked only where
+  nearly all else comes back; `--loop` asks it of everything, and that the speed
+  is the same too. A character that walks on may end elsewhere, as a whole.
+
+"Nothing looks wrong" is about these alone: whether it is a good walk, only
+`render` or `look --frame N` shows. `Moves` says when each thing goes, from where
+to where, and how fast at most: compare it with what you meant. `--object Foot.L`
+(repeatable) or `--collection` tells of those only, and is quicker. `--json` has
+all of it: `faults`, `accepted`, `contacts`, `moves`, `cuts`. Up to 2000 frames go in one
+call; when there is too much to look at in each of them, a note says so.
+
+What is meant is accepted as above, with one of these kinds as `what`, or
+`motion` for all of them. It is measured over the scene's own range, and told of
+again when it gets worse by a tenth:
+
+    {"op": "rule", "rule": "accept", "object": "Walker", "what": "slides", "note": "He skates"}
 
 `--frame N` describes an animated scene at that frame. An object "hidden by its collection" shows
 again when the collection does. `--json` gives the
