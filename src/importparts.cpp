@@ -113,6 +113,49 @@ bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector
     return true;
 }
 
+bool splitNearest(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale) {
+    Place way = place;
+    double turned[3];
+    for (int c = 0; c < 3; ++c)
+        turned[c] = signs[c] < 0 ? -1 : 1;
+    if (volumeOf(place) * turned[0] * turned[1] * turned[2] < 0)
+        turned[0] = -turned[0];
+    double longest = 0;
+    for (auto &row : way.m)
+        for (int c = 0; c < 3; ++c)
+            row[c] *= turned[c], longest = std::max(longest, std::abs(row[c]));
+    if (!(longest > 0) || !std::isfinite(longest))
+        return false;
+    for (auto &row : way.m)
+        for (double &part : row)
+            part /= longest;
+    if (std::abs(volumeOf(way)) < 1e-9)
+        return false;
+    // Halfway to its own inverse the other way round, over and over, is the
+    // turning in it; it doubles the digits that are right each time.
+    for (int step = 0; step < 60; ++step) {
+        Place back;
+        if (!inverse(way, &back))
+            return false;
+        double changed = 0;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) {
+                const double next = (way.m[r][c] + back.m[c][r]) / 2;
+                changed = std::max(changed, std::abs(next - way.m[r][c]));
+                way.m[r][c] = next;
+            }
+        if (changed < 1e-12)
+            break;
+    }
+    Vector axes[3];
+    for (int c = 0; c < 3; ++c) {
+        axes[c] = {way.m[0][c], way.m[1][c], way.m[2][c]};
+        (*scale)[c] = tidyScale(way.m[0][c] * place.m[0][c] + way.m[1][c] * place.m[1][c] + way.m[2][c] * place.m[2][c]);
+    }
+    *rotation = anglesOf(axes);
+    return true;
+}
+
 QVector3D facing(const Place &place) {
     Vector back{place.m[0][2], place.m[1][2], place.m[2][2]}, up{place.m[0][1], place.m[1][1], place.m[2][1]};
     const double length = std::sqrt(dot(back, back));
@@ -154,6 +197,46 @@ Place placeOf(const QMatrix4x4 &matrix) {
         place.at[r] = double(matrix(r, 3));
     }
     return place;
+}
+
+Place turnedBy(double w, double x, double y, double z) {
+    const double length = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!(length > 0) || !std::isfinite(length))
+        return {};
+    w /= length, x /= length, y /= length, z /= length;
+    return {{{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
+             {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},
+             {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}},
+            {0, 0, 0}};
+}
+double volumeOf(const Place &p) {
+    return p.m[0][0] * (p.m[1][1] * p.m[2][2] - p.m[1][2] * p.m[2][1]) - p.m[0][1] * (p.m[1][0] * p.m[2][2] - p.m[1][2] * p.m[2][0])
+        + p.m[0][2] * (p.m[1][0] * p.m[2][1] - p.m[1][1] * p.m[2][0]);
+}
+bool inverse(const Place &p, Place *out) {
+    const double volume = volumeOf(p);
+    if (!(std::abs(volume) > 1e-30) || !std::isfinite(volume))
+        return false;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) {
+            const int a = (c + 1) % 3, b = (c + 2) % 3, d = (r + 1) % 3, e = (r + 2) % 3;
+            out->m[r][c] = (p.m[a][d] * p.m[b][e] - p.m[a][e] * p.m[b][d]) / volume;
+        }
+    for (int r = 0; r < 3; ++r)
+        out->at[r] = -(out->m[r][0] * p.at[0] + out->m[r][1] * p.at[1] + out->m[r][2] * p.at[2]);
+    return true;
+}
+
+void blendTurns(const double *a, const double *b, double share, double *out) {
+    double dot = 0, sizeA = 0, sizeB = 0;
+    for (int i = 0; i < 4; ++i)
+        dot += a[i] * b[i], sizeA += a[i] * a[i], sizeB += b[i] * b[i];
+    const double side = dot < 0 ? -1 : 1;
+    const double angle = std::acos(std::min(1.0, std::abs(dot) / std::max(1e-30, std::sqrt(sizeA * sizeB))));
+    const double whole = std::sin(angle), near = whole > 1e-6 ? std::sin((1 - share) * angle) / whole : 1 - share,
+                 far = whole > 1e-6 ? std::sin(share * angle) / whole : share;
+    for (int i = 0; i < 4; ++i)
+        out[i] = near * a[i] + side * far * b[i];
 }
 
 void standBones(QVector<ImportedBone> *bones) {
@@ -251,6 +334,60 @@ void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
         *color = scaled(glow, 1 / brightest);
         material->emission = float(brightest);
     }
+}
+
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried) {
+    // Beyond half a degree it is another normal, beyond ten it shows on a
+    // surface, and beyond twenty it shows on a single edge.
+    static const double same = std::cos(qDegreesToRadians(0.5)), shows = std::cos(qDegreesToRadians(10.0)), glares = std::cos(qDegreesToRadians(20.0));
+    ShadingFound found;
+    // Each face at a point is held against every other there, which for a file
+    // that has them all meet in one would never end.
+    std::vector<qint64> meeting(size_t(mesh.vertices.size()), 0);
+    qint64 looks = 0;
+    for (const Face face : mesh.faces)
+        for (const int vertex : face)
+            looks += 2 * meeting[size_t(vertex)]++ + 1;
+    if (looks > 300 * 1000 * 1000)
+        return {tried.value(0), false};
+    double least = -1;
+    for (const Shading shading : tried) {
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shading);
+        // A file may have them all point inwards. Both sides are drawn here, so
+        // that is the same surface.
+        double along = 0;
+        qsizetype at = 0;
+        for (const auto &face : corners)
+            for (const QVector3D &normal : face)
+                along += double(QVector3D::dotProduct(normal, normals[at++]));
+        const double way = along < 0 ? -1 : 1;
+        double off = 0;
+        qsizetype met = 0, seen = 0, glaring = 0;
+        bool all = true;
+        at = 0;
+        for (qsizetype f = 0; f < corners.size(); ++f) {
+            // One with no area has no direction of its own, and isn't seen.
+            const bool flat = faceNormal(mesh, int(f)).isNull();
+            for (const QVector3D &normal : corners[f]) {
+                const double dot = way * double(QVector3D::dotProduct(normal, normals[at++]));
+                if (flat)
+                    continue;
+                ++met;
+                off += 1 - dot;
+                all = all && dot > same;
+                seen += dot < shows;
+                glaring += dot < glares;
+            }
+        }
+        // A better one has to be better by more than rounding.
+        if (least >= 0 && off >= least - 1e-6 * double(met))
+            continue;
+        least = off;
+        found = {shading, seen * 200 <= met && glaring < 8};
+        if (all)
+            break;
+    }
+    return found;
 }
 
 bool looksLikeNormals(const QImage &pixels) {

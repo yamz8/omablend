@@ -74,7 +74,7 @@ is one text file written whole.
   bodies, cloth that comes to rest and cloth that moves, with wind (here),
   hair, fur and grass (here), constraints and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export and import with lights,
-  cameras and keys, and meshes that bend in its export (here); skins to and from USD, `.blend` through an installed Blender.
+  cameras, keys, bones, skins and shapes (here); `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well
 

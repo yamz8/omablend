@@ -34,6 +34,13 @@ bool isShapeName(const QString &name) {
         && std::none_of(name.cbegin(), name.cend(), [](QChar c) { return c.category() == QChar::Other_Control; });
 }
 
+static const QString framePrefix = QStringLiteral("cloth ");
+QString frameShapeName(int frame) { return framePrefix + QString::number(frame); }
+bool isFrameShape(const QString &name) {
+    return name.size() > framePrefix.size() && name.startsWith(framePrefix)
+        && std::all_of(name.cbegin() + framePrefix.size(), name.cend(), [](QChar c) { return c >= u'0' && c <= u'9'; });
+}
+
 ShapeKey shapeKeyOf(const QString &name, QVector<QVector3D> moves) {
     ShapeKey shape;
     shape.name = name;

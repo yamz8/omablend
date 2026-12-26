@@ -1289,18 +1289,33 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
         });
         // A thing with many others under it, as in a heap, is felt for by fewer of
         // its points, so that this takes no more than a fixed share of the work.
-        const double share = work / 3 / std::min(frames, leastLooked) / double(result.movers.size());
-        for (qsizetype i = 0; i < result.movers.size(); ++i) {
-            Body &own = result.bodies[size_t(result.movers[i])];
-            const std::shared_ptr<const Form> &form = with.still[size_t(result.movers[i])]->form;
-            if (!form)
-                continue;
-            int most = 0;
+        // What needs less than an equal part of that leaves the rest to the others:
+        // a walker among boxes has far more points than they have.
+        std::vector<double> needs(size_t(result.movers.size()), 0);
+        std::vector<int> most(needs.size(), 1);
+        for (size_t i = 0; i < needs.size(); ++i) {
             for (const QVector<int> &count : unders)
-                most = std::max(most, count[i]);
-            const double points = std::max(60.0, share / workOfPoint / std::max(1, most));
-            own.sparse = std::max(1, int(std::ceil(double(form->touching.size()) / points)));
+                most[i] = std::max(most[i], count[qsizetype(i)]);
+            if (const auto &form = with.still[size_t(result.movers[qsizetype(i)])]->form)
+                needs[i] = double(form->touching.size()) * most[i] * workOfPoint;
         }
+        std::vector<double> sorted = needs;
+        std::sort(sorted.begin(), sorted.end());
+        double left = work / 3 / std::min(frames, leastLooked), share = std::numeric_limits<double>::max();
+        for (size_t i = 0; i < sorted.size(); ++i) {
+            const double equal = left / double(sorted.size() - i);
+            if (sorted[i] > equal) {
+                share = equal;
+                break;
+            }
+            left -= sorted[i];
+        }
+        for (size_t i = 0; i < needs.size(); ++i)
+            if (needs[i] > share) {
+                const std::shared_ptr<const Form> &form = with.still[size_t(result.movers[qsizetype(i)])]->form;
+                const double points = std::max(60.0, share / workOfPoint / most[i]);
+                result.bodies[size_t(result.movers[qsizetype(i)])].sparse = std::max(1, int(std::ceil(double(form->touching.size()) / points)));
+            }
     }
 
     Mets rested;

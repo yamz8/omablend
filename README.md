@@ -76,7 +76,7 @@ It does:
 - glTF (`.glb`, `.gltf`), FBX, USD and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`), USD (`.usda`, `.usdz`) and STL. A glTF or FBX brings its textures, and an
   export takes them along; a USD file also holds the parents, attributes,
-  lights, cameras and keyframes.
+  lights, cameras, keyframes, bones and shapes.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
@@ -515,8 +515,9 @@ attributes, creases, colours and the clear coat. Its paths come from the
 objects' lasting ids, so exporting again after a change leaves the others'
 where they were. A texture's images go into a folder `textures` beside it, and
 never over another file there; a `.usdz` is the same with the images inside.
-Lights, cameras and every keyframe are in it, and a mesh that bends, by bones,
-by shapes or as cloth, has its points at every frame. A sun is as bright there as here;
+Lights, cameras and every keyframe are in it. A character goes along with its
+skeleton, its weights, its blend shapes and its motion, baked a sample per
+frame, and cloth has its points at every frame. A sun is as bright there as here;
 lamps fade faster in USD, so theirs are matched at 3.2 units, brighter nearer
 and down to half as bright farther off. Blender's import takes a USD sun for
 four times as bright as the standard says, and doesn't read keys on lights,
@@ -532,10 +533,10 @@ Importing a glTF, an FBX or a USD brings each material's colour, normal and roug
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
-undone first leaves nothing behind. A glTF or an FBX brings
+undone first leaves nothing behind. A glTF, an FBX or a USD brings
 its bones, skins, shapes (morph targets) and one animation. An FBX comes in Y up and in metres, with
 its objects parented as they were. So does a USD, whose objects keep their motion as
-keys; its bones and skins are left out, and the import says so. It may refer to other files in its folder or below, and to no others.
+keys. It may refer to other files in its folder or below, and to no others.
 
 ## Building and testing
 

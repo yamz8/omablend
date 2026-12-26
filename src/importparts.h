@@ -55,6 +55,9 @@ struct Place {
 // aren't square to each other, which is a shear. A mirroring place needs a
 // scale below zero, and signs says which of the node's own were.
 bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale);
+// The same for a sheared one: the turning nearest to it, and how much longer
+// that makes each axis. False, with nothing said, for one that is flat.
+bool splitNearest(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale);
 // Which way a light or a camera faces: along its place's -Z with its Y up,
 // whatever stretches or mirrors it.
 QVector3D facing(const Place &place);
@@ -62,6 +65,13 @@ QVector3D positionOf(const Place &place);
 // The same place as Qt has it, which is less exact, and back.
 QMatrix4x4 matrixOf(const Place &place);
 Place placeOf(const QMatrix4x4 &matrix);
+// One that turns by a quaternion, the real part first, of any length.
+Place turnedBy(double w, double x, double y, double z);
+// A share of the way from one such turn to another, the shorter one.
+void blendTurns(const double *a, const double *b, double share, double *out);
+double volumeOf(const Place &place);
+// The way back from a place, or false for one that squashes something flat.
+bool inverse(const Place &place, Place *out);
 
 // A joint of a file, and the bone it becomes.
 struct ImportedBone {
@@ -87,6 +97,18 @@ QColor colorOf(const Vector &linear, double alpha = 1);
 // Gives a surface the glow of a file, a linear colour that may be brighter
 // than 1, and the colour that goes with it.
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
+// Which of the ways an object can be shaded gives a mesh the normals a file has,
+// one for each corner of each face in turn, or the way nearest to them. Where
+// several do, as on a cube that is flat and sharp alike, the first tried is it.
+// near is false when none does and it can be seen: an object has one shading for
+// all of it, and no edges of its own that are sharp or not. It is false too, and
+// the first is taken, where too many faces meet in a point to try any.
+struct ShadingFound {
+    Shading shading = Shading::Auto;
+    bool near = true;
+};
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried);
+
 // A normal map with its strength worked into it.
 QImage strengthened(const QImage &normals, double strength);
 // Whether an image is a normal map: mostly the blue of a surface that faces

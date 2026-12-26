@@ -132,7 +132,7 @@ positions in scene units, Y up; angles in degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: adds what a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj `file` holds. The
-  result's `leftOut` says what didn't come in (a second animation, a USD's skins). Its images go
+  result's `leftOut` says what didn't come in (a second animation, a USD's curves). Its images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),

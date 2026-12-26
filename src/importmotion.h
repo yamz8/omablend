@@ -26,8 +26,9 @@ inline constexpr qint64 maxWeighings = 8 * 1000 * 1000;
 int frameRateOf(const QVector<double> &times);
 
 // Adds where an object is at one more frame. rest is the object as it stands, whose
-// mirrored ways it keeps.
-void seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen);
+// mirrored ways it keeps. False when it is sheared there, by something above it
+// that is stretched one way: then it is turned and scaled as near to that as can be.
+bool seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen);
 
 // Gives the objects keys that have them seen so, the first of seen being at frame
 // `first`. An object's parent is its place in the list from 1. Its keys are
