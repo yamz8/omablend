@@ -300,6 +300,8 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder);
 // The curve it is made from: how many points, how long and how thick, and the
 // points themselves unless there are a great many.
 QJsonObject curveReport(const Curve &curve);
+// The blend as the file has it, with "hidden" on each part that can't be seen.
+QJsonObject blendReport(const Blend &blend);
 
 // The row of the object with the lasting id, or -1.
 int rowWith(const QVector<SceneObject> &objects, const QString &key);

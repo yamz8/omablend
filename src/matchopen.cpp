@@ -54,6 +54,32 @@ QVector<double> standing(const SceneObject *object, const QString &op, const QJs
         if (field == "height")
             return {double(object->panel.height)};
     }
+    // What a part of a blend is, where the operation changes one there is.
+    if (op == "blend" && object->mesh.blend) {
+        const Blend &blend = *object->mesh.blend;
+        const int part = whole.contains("part") ? blend.part(whole.value("part").toString().trimmed()) : -1;
+        if (whole.contains("part") && part < 0)
+            return {};
+        QJsonValue value = whole.contains("part") ? blendPartToJson(blend.parts[part]).value(field) : blendToJson(blend).value(field);
+        if (value.isUndefined() && part >= 0) {
+            if (field == "at" || field == "rotation")
+                value = QJsonArray{0, 0, 0};
+            else if (field == "soft")
+                value = blend.soft;
+        }
+        // One for all of three, or for both ends of a limb.
+        if (value.isDouble() && (field == "ball" || field == "box" || (field == "radius" && keys.size() == 2)))
+            return QVector<double>(keys.size() == 1 ? 3 : 1, value.toDouble());
+        for (qsizetype k = 1; k < keys.size(); ++k)
+            value = value.isArray() ? value.toArray().at(keys[k].toInt()) : value[keys[k]];
+        if (value.isDouble())
+            return {value.toDouble()};
+        QVector<double> list;
+        for (const QJsonValue &one : value.toArray())
+            if (one.isDouble())
+                list << one.toDouble();
+        return list.size() == 3 ? list : QVector<double>();
+    }
     if (op == "number" && field == "numbers" && keys.size() == 2)
         if (const auto it = object->rig.numbers.constFind(keys[1]); it != object->rig.numbers.cend())
             return {it->value};
@@ -229,14 +255,17 @@ private:
     }
 };
 // Reads a pin. An empty error when it is one.
-QString readPin(const QJsonObject &op, const Backend &scene, Pin *pin) {
+QString readPin(QJsonObject op, const Backend &scene, Pin *pin) {
     for (auto it = op.begin(); it != op.end(); ++it)
-        if (!QStringList{"op", "object", "point", "at", "view"}.contains(it.key()))
-            return QString("a pin has no field \"%1\"; it has \"object\", \"point\", \"at\" and \"view\"").arg(it.key());
+        if (!QStringList{"op", "object", "part", "point", "at", "view"}.contains(it.key()))
+            return QString("a pin has no field \"%1\"; it has \"object\", \"part\", \"point\", \"at\" and \"view\"").arg(it.key());
     const auto numbers = [](const QJsonValue &value, qsizetype count) {
         const QJsonArray list = value.toArray();
         return list.size() == count && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return one.isDouble(); });
     };
+    pin->part = op.value("part").toString().trimmed();
+    if (!pin->part.isEmpty() && op.value("point").isUndefined())
+        op.insert("point", QJsonArray{0, 0, 0});
     if (!numbers(op.value("point"), 3))
         return "\"point\" is three numbers: a place in the object's own box, -1 to 1 along each of its axes ([1, 1, 1] is a corner, [0, 1, 0] the middle of its top), "
                "or without an \"object\" a point of the scene";
@@ -256,9 +285,22 @@ QString readPin(const QJsonObject &op, const Backend &scene, Pin *pin) {
         if (!object.hasMesh())
             return QString("%1 has no box to pin; leave out \"object\" to pin a point of the scene").arg(object.name);
         who = object.name;
+        if (op.contains("part")) {
+            const Blend *blend = object.mesh.blend.get();
+            if (!blend)
+                return QString("%1 isn't a blend, so it has no \"part\" to pin").arg(who);
+            if (blend->part(pin->part) < 0) {
+                QStringList names;
+                for (const BlendPart &part : blend->parts)
+                    names << part.name;
+                return QString("%1 has no part \"%2\": it has %3").arg(who, pin->part, names.join(", "));
+            }
+        }
+    } else if (op.contains("part")) {
+        return "a \"part\" is one of an \"object\": name that too";
     }
     pin->who = who;
-    pin->text = QString("%1 [%2, %3, %4]").arg(who).arg(pin->point.x()).arg(pin->point.y()).arg(pin->point.z());
+    pin->text = QString("%1 [%2, %3, %4]").arg(pin->part.isEmpty() ? who : who + "'s " + pin->part).arg(pin->point.x()).arg(pin->point.y()).arg(pin->point.z());
     return {};
 }
 } // namespace

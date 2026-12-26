@@ -810,5 +810,12 @@
   "%1 can have %2 modifiers at most.": "%1 kan højst have %2 modifikatorer.",
   "With its materials": "Med dens materialer",
   "This object and %1 have more than %2 materials together, the most one can have.": "Dette objekt og %1 har tilsammen mere end %2 materialer, det højeste et objekt kan have.",
-  "Together they have more than %2 materials, the most %1 can have.": "Tilsammen har de mere end %2 materialer, det højeste %1 kan have."
+  "Together they have more than %2 materials, the most %1 can have.": "Tilsammen har de mere end %2 materialer, det højeste %1 kan have.",
+  "Softness": "Blødhed",
+  "Detail": "Detalje",
+  "Parts and how soft each is": "Dele og hvor blød hver er",
+  "%1 (can't be seen)": "%1 (kan ikke ses)",
+  "%1 (cuts)": "%1 (skærer)",
+  "and %1 more": "og %1 mere",
+  "The first stroke makes a plain mesh of these parts.": "Det første strøg gør disse dele til et almindeligt net."
 }

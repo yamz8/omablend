@@ -96,6 +96,12 @@ Item {
             Layout.bottomMargin: 6
             keyHome: panel.keyHome
         }
+        BlendSection {
+            objectName: "blendSection"
+            Layout.fillWidth: true
+            Layout.bottomMargin: 6
+            keyHome: panel.keyHome
+        }
 
         ColumnLayout {
             Layout.fillWidth: true

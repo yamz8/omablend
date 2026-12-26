@@ -145,6 +145,22 @@ bool Fitter::pinnedPoint(const QVector<SceneObject> &objects, const Pin &pin, V3
         const int row = resolveObject(objects, pin.object, &error);
         if (row < 0)
             return false;
+        if (!pin.part.isEmpty()) {
+            const Blend *blend = objects[row].mesh.blend.get();
+            const int part = blend ? blend->part(pin.part) : -1;
+            if (part < 0)
+                return false;
+            const BlendBox box = blendBox(blend->parts[part]);
+            for (int axis = 0; axis < 3; ++axis) {
+                double sum = box.middle[size_t(axis)];
+                for (int side = 0; side < 3; ++side)
+                    sum += box.half[size_t(side)][size_t(axis)] * double(pin.point[side]);
+                point[axis] = float(sum);
+            }
+            point = objectTransform(objects[row]).map(point);
+            *at = {point.x(), point.y(), point.z()};
+            return true;
+        }
         const PolyMesh mesh = drawnMesh(objects[row]);
         if (mesh.vertices.isEmpty())
             return false;

@@ -56,7 +56,7 @@ class SculptTool : public QQuickItem {
     Q_PROPERTY(bool masked READ masked NOTIFY meshChanged)
     Q_PROPERTY(double usualSize READ usualSize NOTIFY meshChanged)
     // What a person should know of this object before sculpting it: "modifiers",
-    // "skin", "curve", "text", "parts", "texture", "shapes"; or "flat", when its
+    // "skin", "curve", "text", "blend", "parts", "texture", "shapes"; or "flat", when its
     // scale is 0 along an axis and there is nothing to sculpt.
     Q_PROPERTY(QStringList notes READ notes NOTIFY meshChanged)
 

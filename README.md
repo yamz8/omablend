@@ -25,6 +25,9 @@ It does:
 - Text made solid, for signs, titles and labels, which stays words that can be
   changed: in any installed font, or in one that comes with Omablend and so
   looks the same on every computer.
+- Balls, limbs and boxes that flow softly into one another, for animals, hands,
+  handles and roots, which stay parts that can be moved: made in `omablend edit`,
+  with how soft each is in the panel.
 - Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and

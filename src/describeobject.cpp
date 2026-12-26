@@ -32,6 +32,20 @@ QJsonObject curveReport(const Curve &curve) {
     return report;
 }
 
+QJsonObject blendReport(const Blend &blend) {
+    QJsonObject report = blendToJson(blend);
+    const QStringList hidden = hiddenParts(blend);
+    QJsonArray parts;
+    for (const QJsonValue &part : report.value("parts").toArray()) {
+        QJsonObject one = part.toObject();
+        if (hidden.contains(one.value("name").toString()))
+            one.insert("hidden", true);
+        parts << one;
+    }
+    report.insert("parts", parts);
+    return report;
+}
+
 QJsonArray attributesReport(const PolyMesh &mesh) {
     QJsonArray list;
     for (const Attribute &attribute : mesh.attributes) {

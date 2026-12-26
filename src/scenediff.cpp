@@ -65,6 +65,8 @@ QJsonObject meshSize(const SceneObject &object) {
         size.insert("curvePoints", int(object.mesh.curve->points.size()));
     if (object.mesh.text)
         size.insert("text", object.mesh.text->string);
+    if (object.mesh.blend)
+        size.insert("blendParts", int(object.mesh.blend->parts.size()));
     return size;
 }
 

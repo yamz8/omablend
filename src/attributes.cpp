@@ -20,9 +20,9 @@ std::vector<int> cornerStarts(const PolyMesh &mesh) {
 }
 
 // One value being put together from several.
-class Blend {
+class Mixture {
 public:
-    explicit Blend(const Attribute &from) : m_from(from) {}
+    explicit Mixture(const Attribute &from) : m_from(from) {}
     void add(qsizetype index, float weight) {
         const float *value = m_from.values.constData() + index * m_from.width();
         if (!m_from.blends()) {
@@ -152,7 +152,7 @@ void carry(const PolyMesh &before, PolyMesh *after, const Origins &origins) {
         switch (old.on) {
         case AttributeOn::Point:
             for (int v = 0; v < after->vertices.size(); ++v) {
-                Blend blend(old);
+                Mixture blend(old);
                 for (auto share = origins.sharesBegin(v); share != origins.sharesEnd(v); ++share)
                     blend.add(share->vertex, share->weight);
                 blend.put(values + qsizetype(v) * width);
@@ -170,7 +170,7 @@ void carry(const PolyMesh &before, PolyMesh *after, const Origins &origins) {
                 const Face face = std::as_const(after->faces)[f], from = before.faces[origins.faceFrom(f)];
                 const int first = startsBefore[size_t(origins.faceFrom(f))];
                 for (qsizetype c = 0; c < face.size(); ++c) {
-                    Blend blend(old);
+                    Mixture blend(old);
                     for (auto share = origins.sharesBegin(face[c]); share != origins.sharesEnd(face[c]); ++share) {
                         const qsizetype corner = from.indexOf(share->vertex);
                         if (corner >= 0)
@@ -545,7 +545,7 @@ void carryByPlace(const QVector<const PolyMesh *> &before, PolyMesh *after) {
                 const bool onCorner = now.on == AttributeOn::Corner;
                 if (!old || !(onCorner || (now.on == AttributeOn::Point && !pointDone[size_t(face[c])])))
                     continue;
-                Blend blend(*old);
+                Mixture blend(*old);
                 for (size_t k = 0; k < 3; ++k)
                     blend.add(onCorner ? starts[size_t(mesh)][size_t(from)] + shares.corners[k] : corners[shares.corners[k]],
                               shares.weights[k]);

@@ -45,7 +45,8 @@ struct OpenNumber {
 struct Pin {
     int op = 0;
     QJsonValue object; // Undefined for a point of the scene.
-    QVector3D point;   // Of the object's own box, -1 to 1 along each of its axes.
+    QString part;      // Of a blend, or empty for all of the object.
+    QVector3D point;   // Of the object's or the part's own box, -1 to 1 along each of its axes.
     double x = 0, y = 0;
     QString view;      // The picture, where there are several.
     QString who, text;

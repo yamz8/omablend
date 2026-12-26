@@ -810,5 +810,12 @@
   "%1 can have %2 modifiers at most.": "%1 can have %2 modifiers at most.",
   "With its materials": "With its materials",
   "This object and %1 have more than %2 materials together, the most one can have.": "This object and %1 have more than %2 materials together, the most one can have.",
-  "Together they have more than %2 materials, the most %1 can have.": "Together they have more than %2 materials, the most %1 can have."
+  "Together they have more than %2 materials, the most %1 can have.": "Together they have more than %2 materials, the most %1 can have.",
+  "Softness": "Softness",
+  "Detail": "Detail",
+  "Parts and how soft each is": "Parts and how soft each is",
+  "%1 (can't be seen)": "%1 (can't be seen)",
+  "%1 (cuts)": "%1 (cuts)",
+  "and %1 more": "and %1 more",
+  "The first stroke makes a plain mesh of these parts.": "The first stroke makes a plain mesh of these parts."
 }

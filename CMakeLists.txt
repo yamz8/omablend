@@ -152,6 +152,14 @@ target_link_libraries(text_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME text_tests COMMAND text_tests)
 set_tests_properties(text_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Blends: parts that flow into one another, and the command that makes them.
+add_executable(blend_tests tests/blend_tests.cpp)
+target_link_libraries(blend_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(blend_tests omablend)
+add_test(NAME blend_tests COMMAND blend_tests)
+set_tests_properties(blend_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Edit mode: the mesh operations, and the window driven in edit mode.
 add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)
 target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)

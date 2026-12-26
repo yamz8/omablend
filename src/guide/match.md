@@ -88,6 +88,9 @@ are off in the end is told, and one that is far off was read wrong. A thing that
 stays under NOT MATCHED or DOUBTFUL though the picture shows it needs two or three pins of
 its own.
 
+Of a `blend`, `"part": "neck"` beside `object` makes it the box of that part, and
+without `point` its middle.
+
 ## Drawings from several sides
 
 ```sh
