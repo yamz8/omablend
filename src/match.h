@@ -1,0 +1,138 @@
+#pragma once
+
+#include <QImage>
+#include <QJsonObject>
+#include <QRect>
+#include <QString>
+#include <QVector>
+#include <vector>
+
+#include "matchpicture.h"
+#include "matchscene.h"
+
+// How a scene lies against a picture of what it should be: `omablend match`.
+//
+// A photograph doesn't say which of its pixels is which object, and its
+// colours and its light are not the scene's. What the two share is where
+// things end and where they turn. So the scene's own edges are found with rays
+// (matchscene.h), and each is looked for in the picture along the way across
+// it (matchpicture.h). One edge alone may find anything; those of one object
+// together must move as one, so for each object the one shift, size and turn
+// is found that lays most of its edges on edges of the picture, from far off
+// in a small copy of it to a fraction of a pixel in the picture itself.
+//
+// A crowded picture has an edge near anywhere, so what an object finds is
+// weighed against what it would find a little to the side: without a clear
+// difference it isn't said to fit.
+//
+// Where the picture shows what is nothing (a clear or a plain background), the
+// outlines are matched with the outline of what it does show, and with nothing
+// else.
+namespace Match {
+
+// The shift, size and turn that take a group of edges onto the picture's.
+struct Laid {
+    double middleX = 0, middleY = 0;
+    double right = 0, down = 0; // Pixels, at the middle.
+    double larger = 0;          // As a share: 0.04 is 4% larger.
+    double turned = 0;          // Radians, clockwise as seen.
+    // What the edges can't tell: a straight one slides along itself unseen.
+    bool knowsRight = false, knowsDown = false, knowsLarger = false, knowsTurned = false;
+    void at(double x, double y, double *toX, double *toY) const;
+};
+
+// What one edge found.
+struct Pull {
+    bool found = false;
+    float at = 0;     // How far along its way across, in pixels, from where it is.
+    float beyond = 0; // How far of that the shift of its object leaves.
+};
+
+// Lays the edges at these places in the list on the picture. Looks up to
+// `reach` pixels away, from `start` when it is given and only near that when
+// `near` is set.
+Laid lay(const Picture &picture, const QVector<Edge> &edges, const QVector<int> &places, double reach, std::vector<Pull> *pulls,
+         const Laid *start = nullptr, int coarsest = 8);
+// The share of the edges that have one of the picture's within `within` pixels
+// where that puts them, and what it would be, on average, a little to the side.
+double shareFound(const Picture &picture, const QVector<Edge> &edges, const QVector<int> &places, const Laid &laid, double within, double *byChance);
+
+struct ObjectMatch {
+    enum Verdict {
+        Fits,    // On the picture's edges, to a pixel and a half or so.
+        Doubtful, // As much of it as there is lies there, but that is little of it.
+        Off,     // Its form is in the picture, elsewhere or not quite so.
+        Missing, // Nothing in the picture is like it near there.
+        Little,  // It shows too little edge to say.
+        Hidden,  // Something is before it.
+        Outside, // It isn't in the picture.
+    };
+    int row = -1;
+    QString name, key;
+    Verdict verdict = Little;
+    int edges = 0;
+    double found = 0, byChance = 0;
+    double off = 0;  // The middle one of how far its edges are off, in pixels.
+    double left = 0; // The same once it is laid as below.
+    Laid laid;
+    double depth = 0, unitsPerPixel = 0;
+    QVector3D move; // What the shift is in the scene, square to the view.
+    QRect box;      // Of its pixels in the picture.
+    // Its shadows' edges, for those light throws.
+    int shadowEdges = 0;
+    double shadowFound = 0, shadowOff = 0;
+    Laid shadow;
+};
+
+// Lays one object's edges on the picture, near or far off as it must, and says
+// how well that went. `from` is a shift to try as well, as that of everything.
+void place(const Picture &picture, const QVector<Edge> &edges, const QVector<int> &places, double reach, ObjectMatch *match, std::vector<Pull> *pulls,
+           const Laid *from = nullptr, int coarsest = 4);
+
+struct ViewMatch {
+    QString picture, camera;
+    QSize size, whole; // Of the picture as it was matched, which all pixels here are of, and as it is.
+    Picture::Ground ground = Picture::Full;
+    QVector<ObjectMatch> objects;
+    ObjectMatch all; // Every edge together: what moving the camera would mend.
+    // Of the picture's things and the scene's together, the share both have; -1
+    // for a picture that doesn't tell.
+    double shared = -1;
+    double onlyPicture = 0, onlyScene = 0; // As shares of what the picture's things cover.
+    QRect pictureBox, sceneBox;            // The outline of it all in each.
+    QVector<Edge> edges;
+    std::vector<Pull> pulls;
+    // Of all edges but shadows', those that lie on the picture's as they are,
+    // and what chance would have it.
+    double on = 0, onByChance = 0;
+};
+
+// Whether so much of an object is found, beside what chance finds, that it is
+// said to fit. A thing hardly brighter than what is behind it stays below that
+// in its right place too; but so does a wrong one before bricks, and the two
+// can't be told apart.
+inline bool isWellFound(double found, double byChance) { return found - byChance >= 0.6 * (1 - byChance); }
+constexpr double onPixels = 1.5; // How far off still counts as on.
+// Whether so many found are more than chance has it.
+bool isFound(double found, double byChance);
+
+// The eigenvalues of a symmetric matrix of n rows, and its vectors, one a column.
+void eigen(std::vector<double> matrix, size_t n, std::vector<double> *values, std::vector<double> *vectors);
+
+// What the scene is known by, beside its shapes.
+struct Named {
+    QString name, key;
+};
+
+ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, const QVector<Named> &objects);
+
+QString verdictName(ObjectMatch::Verdict verdict);
+QJsonObject toJson(const ViewMatch &match);
+// A line for each object, those that are off first.
+QStringList toText(const ViewMatch &match, bool all);
+
+// The scene's edges over the picture, and below it the places where they are
+// farthest off, larger.
+QImage sheet(const ViewMatch &match, const Picture &picture);
+
+} // namespace Match
