@@ -371,6 +371,14 @@ target_link_libraries(texture_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME texture_tests COMMAND texture_tests)
 set_tests_properties(texture_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# The other pictures of a texture: metal, glow, occlusion and what is clear, in
+# both renders, picking, match, and out to other formats and back.
+add_executable(maps_tests tests/maps_tests.cpp)
+target_link_libraries(maps_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(maps_tests omablend)
+add_test(NAME maps_tests COMMAND maps_tests)
+set_tests_properties(maps_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Subdivision: Catmull-Clark on its own, with no window and no QML.
 add_executable(subdivision_tests tests/subdivision_tests.cpp)
 target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)

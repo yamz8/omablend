@@ -10,6 +10,7 @@
 #include <QtEndian>
 #include <charconv>
 #include <cmath>
+#include <functional>
 
 #include "gltfanim.h"
 #include "gltflayers.h"
@@ -120,10 +121,9 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     // the same image.
     QHash<QString, int> textureOf, imageOf;
     bool clamps = false;
-    auto textureFor = [&](const QString &path, bool roughness, bool once) {
-        const QString key = (roughness ? "r " : "i ") + path;
-        if (path.isEmpty())
-            return -1;
+    // The bytes are asked of make only for one that isn't there yet, by a key
+    // that says what is in it, and path is what it is named by.
+    auto pictureFor = [&](const QString &key, const QString &path, bool once, const std::function<QByteArray(QString *)> &make) {
         auto found = textureOf.constFind((once ? "1 " : "") + key);
         if (found != textureOf.constEnd())
             return *found;
@@ -134,7 +134,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
             return int(textures.size() - 1);
         }
         QString mime = "image/png";
-        const QByteArray bytes = roughness ? gltfRoughnessImage(path) : embeddedImage(path, &mime);
+        const QByteArray bytes = make(&mime);
         int index = -1;
         if (!bytes.isEmpty()) {
             const qsizetype from = bin.size();
@@ -151,6 +151,34 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         }
         textureOf.insert((once ? "1 " : "") + key, index);
         return index;
+    };
+    auto textureFor = [&](const QString &path, bool once) {
+        return path.isEmpty() ? -1 : pictureFor("i " + path, path, once, [&](QString *mime) { return embeddedImage(path, mime); });
+    };
+    // The colours, with what is clear in their alpha.
+    auto colorFor = [&](const SceneTexture &texture) {
+        const bool once = liesOnce(texture.fit);
+        if (texture.isClear() && !texture.opacity.isEmpty())
+            if (const int both = pictureFor("o " + texture.image + '\n' + texture.opacity, texture.image.isEmpty() ? texture.opacity : texture.image, once,
+                                            [&](QString *) { return colorWithOpacity(texture); });
+                both >= 0)
+                return both;
+        return textureFor(texture.image, once);
+    };
+    // How rough and how much of a metal it is, and with those the occlusion.
+    const auto isJoined = [](const SceneTexture &texture) {
+        return !texture.metallic.isEmpty() || (!texture.occlusion.isEmpty() && !texture.roughnessMap().isEmpty());
+    };
+    auto roughFor = [&](const SceneTexture &texture) {
+        const QString rough = texture.roughnessMap();
+        if (isJoined(texture))
+            return pictureFor("j " + texture.occlusion + '\n' + rough + '\n' + texture.metallic, rough.isEmpty() ? texture.metallic : rough, liesOnce(texture.fit),
+                              [&](QString *) { return gltfJoinedImage(texture); });
+        return rough.isEmpty() ? -1 : pictureFor("r " + rough, rough, liesOnce(texture.fit), [&](QString *) { return gltfRoughnessImage(rough); });
+    };
+    auto occlusionFor = [&](const SceneTexture &texture) {
+        // One that can't be read is white in the joined one, and does nothing.
+        return texture.occlusion.isEmpty() ? -1 : isJoined(texture) ? roughFor(texture) : textureFor(texture.occlusion, liesOnce(texture.fit));
     };
 
     // Writes a surface, or gives one with no indices for one with no triangles.
@@ -218,11 +246,12 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         const SurfaceMaterial &surface = one.material;
         const SceneTexture &texture = surface.texture;
         const bool once = liesOnce(texture.fit);
-        const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false, once) : -1;
-        const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true, once) : -1;
+        const int normalTexture = textureFor(texture.normalMap(), once), roughnessTexture = roughFor(texture);
+        const int occlusionTexture = occlusionFor(texture), glowTexture = surface.emission > 0 ? textureFor(texture.emission, once) : -1;
         const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
             + QString(" %1 %2 ").arg(surface.transmission).arg(surface.ior) + layersText(surface.layers)
-            + (laid ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString())
+            + (laid ? QString(" %1 %2 %3 %4 %5 %6 %7").arg(colorTexture).arg(normalTexture).arg(roughnessTexture).arg(occlusionTexture).arg(glowTexture)
+                          .arg(int(texture.alpha)).arg(texture.cutoff) : QString())
             // A part's isn't shared with what looks the same by another name.
             + (one.part > 0 ? " part " + one.name : QString());
         auto found = materialOf.constFind(key);
@@ -248,17 +277,31 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                 material.insert("pbrMetallicRoughness", pbr);
                 if (normalTexture >= 0)
                     material.insert("normalTexture", QJsonObject{{"index", normalTexture}});
+                if (occlusionTexture >= 0)
+                    material.insert("occlusionTexture", QJsonObject{{"index", occlusionTexture}});
+                if (colorTexture >= 0 && texture.isClear()) {
+                    const bool cut = texture.alpha == TextureAlpha::Cut;
+                    material.insert("alphaMode", cut ? "MASK" : "BLEND");
+                    // It is held against the two multiplied.
+                    if (cut)
+                        material.insert("alphaCutoff", shortest(float(texture.cutoff * color.alphaF())));
+                }
             }
             // The object glows in its own colour. glTF holds the factor
             // to 1, so a stronger glow keeps the colour there and says
             // how much stronger with the emissive strength extension.
             if (surface.emission > 0) {
                 const double factor = std::min(double(surface.emission), 1.0);
-                material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
-                                                             linearColor[1].toDouble() * factor,
-                                                             linearColor[2].toDouble() * factor});
+                // A picture of what glows has its own colours.
+                const bool own = laid && glowTexture >= 0;
+                material.insert("emissiveFactor", own ? QJsonArray{factor, factor, factor}
+                                                      : QJsonArray{linearColor[0].toDouble() * factor,
+                                                                   linearColor[1].toDouble() * factor,
+                                                                   linearColor[2].toDouble() * factor});
                 // It glows with its image, where it has one.
-                if (laid && colorTexture >= 0)
+                if (own)
+                    material.insert("emissiveTexture", QJsonObject{{"index", glowTexture}});
+                else if (laid && colorTexture >= 0)
                     material.insert("emissiveTexture", QJsonObject{{"index", colorTexture}});
                 if (surface.emission > 1) {
                     material.insert("extensions",
@@ -485,11 +528,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
             // A textured surface's coordinates are the window's (see
             // texcoords.h), made at the object's own scale.
             const SceneTexture &texture = surface.texture;
-            const bool once = liesOnce(texture.fit);
-            const int colorTexture = texture.isSet() ? textureFor(texture.image, false, once) : -1;
+            const int colorTexture = colorFor(texture);
             std::optional<TextureMapping> mapping;
-            if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false, once) >= 0
-                                                                         || textureFor(texture.roughnessMap(), true, once) >= 0)))
+            if (colorTexture >= 0 || ownTextureCoordinates(shape) || textureFor(texture.normalMap(), liesOnce(texture.fit)) >= 0 || roughFor(texture) >= 0
+                || occlusionFor(texture) >= 0 || (surface.emission > 0 && textureFor(texture.emission, liesOnce(texture.fit)) >= 0))
                 mapping = textureMapping(object.kind, object.scale, texture);
             const int kind = like.numberOf(shape, drawnShading(object), mapping);
             QVector<int> piece{kind};

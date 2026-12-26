@@ -494,7 +494,7 @@ QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects) {
             alike << Shape{mesh, triangulate(mesh, Shading::Smooth)};
             known = alike.cend() - 1;
         }
-        solids << LookSolid{row, known->triangles, objectTransform(object), objectBox(object), object.material.transmission >= 0.5};
+        solids << LookSolid{row, known->triangles, objectTransform(object), objectBox(object), object.material.transmission >= 0.5 || object.material.texture.isClear()};
     }
     return solids;
 }

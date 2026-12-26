@@ -813,6 +813,15 @@ void TextureTests::sceneImageTextureLoads() {
     const qsizetype topLeft = (7 * 8) * 4;
     QCOMPARE(uchar(data[topLeft]), uchar(255));
     QCOMPARE(uchar(data[topLeft + 1]), uchar(0));
+    // One that is read for its red alone is held as that alone.
+    SceneImageTexture grey;
+    PictureForm form;
+    form.source = dir.filePath("quarter.png"), form.grey = true;
+    grey.setForm(form);
+    const QByteArray reds = grey.textureData();
+    QCOMPARE(reds.size(), 64);
+    for (int i = 0; i < 64; ++i)
+        QCOMPARE(reds[i], data[4 * i]);
     texture.setSource(dir.filePath("nothing.png"));
     QVERIFY(!texture.ok());
     QCOMPARE(texture.status(), QString("missing"));

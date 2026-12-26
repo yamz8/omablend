@@ -416,7 +416,9 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                     QStringList given;
                     const QJsonObject inputs = mod.value("inputs").toObject();
                     for (auto it = inputs.begin(); it != inputs.end(); ++it)
-                        given << it.key() + ' ' + (it.value().isDouble() ? QString::number(it.value().toDouble()) : it.value().isNull() ? QString("none") : refText(it.value()));
+                        given << it.key() + ' ' + (it.value().isDouble() ? QString::number(it.value().toDouble()) : it.value().isNull() ? QString("none")
+                                              : it.value().toObject().contains("formula") ? QString("= %1, %2").arg(it.value().toObject().value("formula").toString()).arg(it.value().toObject().value("value").toDouble())
+                                              : refText(it.value()));
                     text += QString(" \"%1\" (%2)").arg(mod.value("recipe").toString(), given.join(", "));
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";

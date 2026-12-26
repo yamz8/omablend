@@ -225,7 +225,7 @@ struct LookSolid {
     Mesh mesh;
     QMatrix4x4 transform;
     LookBox box;
-    bool clear = false; // Glass, which hides nothing.
+    bool clear = false; // Glass, or an image with clear parts, which hide nothing for certain.
 };
 QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects);
 QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookMark> &marks, const LookView &view);

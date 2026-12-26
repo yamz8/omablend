@@ -5,12 +5,12 @@ glTF into a new scene: an object for each mesh, its cameras and its lights (thos
 of Omablend's own with their strength, shadows, focus and blur as they were).
 A mesh of several materials is one object: the first is its own, and the others
 are its `parts`, named as in the file, 64 at most. Materials bring
-their colour, normal and roughness images as the object's `texture`, laid by
+their images as the object's `texture` (colour, normal, roughness, metallic,
+occlusion, emission, and what is clear), laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
 (and stderr) has a sentence for each thing that didn't come in as it was, such
-as a second animation, or an image of which parts are metal, which becomes one
-`metallic` value: read it before saying the model is all there. A figure comes
+as a second animation, or images laid otherwise than the first: read it before saying the model is all there. A figure comes
 with its bones, its skin and its shapes, standing as it was bound: `pose` it. The
 file's first animation comes as keys, from frame 1 at the file's own speed, and the
 scene's range is set to it; a scene that moves already keeps its own range and

@@ -241,7 +241,11 @@ private:
     struct Maps {
         QString color, normal, roughness;
         bool once = false; // Not repeated.
-        bool any() const { return !color.isEmpty() || !normal.isEmpty() || !roughness.isEmpty(); }
+        QString metallic, occlusion, emission, opacity;
+        bool any() const {
+            return !color.isEmpty() || !normal.isEmpty() || !roughness.isEmpty() || !metallic.isEmpty() || !occlusion.isEmpty() || !emission.isEmpty()
+                || !opacity.isEmpty();
+        }
     };
     struct Material {
         int row; // The first that has it.
@@ -354,7 +358,7 @@ private:
 
     void material(int depth, const Material &material);
     template <typename Of>
-    void image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale);
+    void image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale, const char *second = nullptr);
     void startObject(int depth, int row);
     void visibility(int depth, int row);
     void surface(int depth, int row);
@@ -581,7 +585,9 @@ int Writer::materialOf(int row, const WornMaterial &look, QHash<QString, QVector
         name += u'_' + plainName(look.name, QStringLiteral("Part"));
     Material made{row, freeOf(name, taken), {}, look};
     if (const SceneTexture &texture = look.material.texture; texture.isSet())
-        made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap()), liesOnce(texture.fit)};
+        made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap()), liesOnce(texture.fit),
+                     imageNamed(texture.metallic), imageNamed(texture.occlusion), imageNamed(texture.emission),
+                     texture.isClear() ? imageNamed(texture.opacity) : QString()};
     places << int(m_materials.size());
     m_materials << made;
     return places.last();
@@ -1360,11 +1366,14 @@ void Writer::material(int depth, const Material &material) {
     else
         from("color3f inputs:diffuseColor", "Color.outputs:rgb");
     const bool glows = surface.emission > 0 || (material.look.part == 0 && changes(m_objects[material.row], Channel::Emission));
-    if (glows && !maps.color.isEmpty())
+    if (glows && !(maps.color.isEmpty() && maps.emission.isEmpty()))
         from("color3f inputs:emissiveColor", "Glow.outputs:rgb");
     else if (glows)
         varying(depth + 1, "color3f inputs:emissiveColor", material, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
-    varying(depth + 1, "float inputs:metallic", material, [](const Pose &pose) { return pose.metallic; });
+    if (maps.metallic.isEmpty())
+        varying(depth + 1, "float inputs:metallic", material, [](const Pose &pose) { return pose.metallic; });
+    else
+        from("float inputs:metallic", "Metallic.outputs:r");
     if (maps.roughness.isEmpty())
         varying(depth + 1, "float inputs:roughness", material, [](const Pose &pose) { return pose.roughness; });
     else
@@ -1373,8 +1382,19 @@ void Writer::material(int depth, const Material &material) {
         from("normal3f inputs:normal", "Normal.outputs:rgb");
     if (surface.ior != SurfaceMaterial::defaultIor)
         numeric("float inputs:ior", surface.ior);
-    if (const float opacity = float(material.look.color.alphaF()) * (1 - surface.transmission); opacity < 1)
+    if (!maps.occlusion.isEmpty())
+        from("float inputs:occlusion", "Occlusion.outputs:r");
+    const float opacity = float(material.look.color.alphaF()) * (1 - surface.transmission);
+    // What is clear is in the colour image's own alpha, or in a picture of its own.
+    const bool ownAlpha = surface.texture.isClear() && surface.texture.opacity.isEmpty() && !maps.color.isEmpty();
+    if (ownAlpha)
+        from("float inputs:opacity", "Color.outputs:a");
+    else if (!maps.opacity.isEmpty())
+        from("float inputs:opacity", "Opacity.outputs:r");
+    else if (opacity < 1)
         numeric("float inputs:opacity", opacity);
+    if ((ownAlpha || !maps.opacity.isEmpty()) && surface.texture.alpha == TextureAlpha::Cut)
+        numeric("float inputs:opacityThreshold", surface.texture.cutoff * opacity);
     if (layers.clearcoat > 0) {
         numeric("float inputs:clearcoat", layers.clearcoat);
         numeric("float inputs:clearcoatRoughness", layers.clearcoatRoughness);
@@ -1391,9 +1411,12 @@ void Writer::material(int depth, const Material &material) {
     // An image's numbers are multiplied by the material's own.
     if (!maps.color.isEmpty())
         image(depth, material, "Color", maps.color, "sRGB", "float3 outputs:rgb",
-              [](const Pose &pose) { return QVector4D(linear(pose.color), 1); });
+              [=](const Pose &pose) { return QVector4D(linear(pose.color), ownAlpha ? opacity : 1); }, ownAlpha ? "float outputs:a" : nullptr);
     // The same image again, as strong as the object glows.
-    if (glows && !maps.color.isEmpty())
+    if (glows && !maps.emission.isEmpty())
+        image(depth, material, "Glow", maps.emission, "sRGB", "float3 outputs:rgb",
+              [](const Pose &pose) { return QVector4D(pose.emission, pose.emission, pose.emission, 1); });
+    else if (glows && !maps.color.isEmpty())
         image(depth, material, "Glow", maps.color, "sRGB", "float3 outputs:rgb",
               [](const Pose &pose) { return QVector4D(linear(pose.color) * pose.emission, 1); });
     if (!maps.normal.isEmpty())
@@ -1401,11 +1424,18 @@ void Writer::material(int depth, const Material &material) {
     if (!maps.roughness.isEmpty())
         image(depth, material, "Roughness", maps.roughness, "raw", "float outputs:r",
               [](const Pose &pose) { return QVector4D(pose.roughness, pose.roughness, pose.roughness, 1); });
+    if (!maps.metallic.isEmpty())
+        image(depth, material, "Metallic", maps.metallic, "raw", "float outputs:r",
+              [](const Pose &pose) { return QVector4D(pose.metallic, pose.metallic, pose.metallic, 1); });
+    if (!maps.occlusion.isEmpty())
+        image(depth, material, "Occlusion", maps.occlusion, "raw", "float outputs:r", [](const Pose &) { return QVector4D(1, 1, 1, 1); });
+    if (!maps.opacity.isEmpty())
+        image(depth, material, "Opacity", maps.opacity, "raw", "float outputs:r", [=](const Pose &) { return QVector4D(opacity, opacity, opacity, 1); });
     line(depth - 1, "}");
 }
 
 template <typename Of>
-void Writer::image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale) {
+void Writer::image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale, const char *second) {
     open(depth, QByteArray("def Shader \"") + name + '"');
     line(depth + 1, "uniform token info:id = \"UsdUVTexture\"");
     line(depth + 1, "asset inputs:file = @" + file.toUtf8() + '@');
@@ -1419,6 +1449,8 @@ void Writer::image(int depth, const Material &material, const char *name, const 
     if (qstrcmp(name, "Normal") == 0)
         line(depth + 1, "float4 inputs:bias = (-1, -1, -1, 0)");
     line(depth + 1, output);
+    if (second)
+        line(depth + 1, second);
     line(depth, "}");
 }
 
@@ -1984,7 +2016,8 @@ QStringList Writer::leftOut() const {
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)
         said << QStringLiteral("USD has no cuts between cameras: %1 left out. The cameras are all there.")
                     .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
-    say(cutWhileMoving(others), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    say(cutWhileMoving(others), QStringLiteral("What cuts and recipes make of these changes over time, and is as it is at rest: %1."));
+    say(emptyAtRest(others), QStringLiteral("Nothing is to be seen of these at rest, so there is nothing of them in the file; give their numbers a rest where they are whole: %1."));
     QStringList unread;
     for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
         if (image->isEmpty())

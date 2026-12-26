@@ -1017,7 +1017,7 @@ private slots:
         QVERIFY(written(objects, &leftOut));
         QCOMPARE(leftOut.size(), 6);
         QVERIFY(leftOut[0].startsWith("Lamps fade faster in USD") && leftOut[0].endsWith(": \"Lamp\"."));
-        QCOMPARE(leftOut.mid(1), QStringList({"Cuts by or in what moves are as they are at rest: \"Shade\".",
+        QCOMPARE(leftOut.mid(1), QStringList({"What cuts and recipes make of these changes over time, and is as it is at rest: \"Shade\".",
                                        "USD's surface has no glass, only see-through, so what is behind these isn't bent or blurred: \"Spoon\".",
                                        "USD's surface has no sheen; kept as custom properties, which other programs don't draw: \"Cup\".",
                                        "USD's surface has no subsurface; kept as custom properties, which other programs don't draw: \"Spoon\".",

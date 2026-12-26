@@ -1,7 +1,9 @@
 #include "objexport.h"
 
+#include <QBuffer>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QSaveFile>
@@ -81,7 +83,26 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         placed.insert(path, name);
         return name;
     };
-    // Writes a material, and returns whether it has a colour image.
+    // A grey picture of what is clear, which some programs read by its grey and
+    // others, as Blender, by its alpha: so it has both.
+    auto placeClear = [&](const QString &path) -> QString {
+        const QString key = "clear " + path;
+        if (const auto found = placed.constFind(key); found != placed.constEnd())
+            return *found;
+        const QImage grey = sceneimage::load(path);
+        const QImage both = sceneimage::withAlpha(grey, grey, 0);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        QString why;
+        const QString name = !both.isNull() && both.save(&buffer, "PNG")
+            ? placeBytes(QFileInfo(path).completeBaseName().simplified().replace(' ', '_') + "-clear.png", bytes, folder, &placedNames, &why)
+            : QString();
+        placed.insert(key, name);
+        return name;
+    };
+    // Writes a material, and returns whether it has images that need
+    // coordinates to lie by.
     auto writeMaterial = [&](const WornMaterial &one, const QString &name) {
         const QColor color = one.color.toRgb();
         mtl += QString("\nnewmtl %1\nKa 0 0 0\nKd %2 %3 %4\nKs 0 0 0\nd %5\nillum 1\n")
@@ -102,7 +123,11 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             mtl += QString("Pc %1\nPcr %2\n").arg(number(4 * surface.layers.clearcoat), number(surface.layers.clearcoatRoughness));
         if (surface.layers.sheen > 0)
             mtl += QString("Ps %1\n").arg(number(surface.layers.sheen));
-        if (surface.emission > 0)
+        // A picture of what glows has its own colours.
+        const QString glowing = surface.emission > 0 ? place(surface.texture.emission) : QString();
+        if (!glowing.isEmpty())
+            mtl += QString("Ke %1 %1 %1\n").arg(number(surface.emission));
+        else if (surface.emission > 0)
             mtl += QString("Ke %1 %2 %3\n")
                        .arg(number(color.redF() * surface.emission), number(color.greenF() * surface.emission),
                             number(color.blueF() * surface.emission));
@@ -110,7 +135,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         // The texture's images, beside the .mtl, as far as MTL goes: the
         // colour image, a normal map as map_Bump (which Blender and others
         // read as a normal map) and the roughness as the PBR extension's
-        // map_Pr. An image that can't be read is left out, as the window
+        // map_Pr, the metal as its map_Pm, and what is clear as map_d. There is
+        // no word for occlusion. An image that can't be read is left out, as the window
         // draws without it.
         const SceneTexture &texture = surface.texture;
         bool textured = false;
@@ -121,12 +147,21 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             textured = !image.isEmpty();
             if (textured)
                 mtl += "map_Kd " + clamp + image + "\n";
-            if (textured && surface.emission > 0)
+            if (!glowing.isEmpty())
+                mtl += "map_Ke " + clamp + glowing + "\n";
+            else if (textured && surface.emission > 0)
                 mtl += "map_Ke " + clamp + image + "\n";
             if (const QString normal = place(texture.normalMap()); !normal.isEmpty())
                 mtl += "map_Bump " + clamp + normal + "\n";
             if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())
                 mtl += "map_Pr " + clamp + rough + "\n";
+            const QString metal = place(texture.metallic), clear = !texture.isClear() ? QString() : texture.opacity.isEmpty() ? place(texture.image) : placeClear(texture.opacity);
+            if (!metal.isEmpty())
+                mtl += "map_Pm " + clamp + metal + "\n";
+            if (!clear.isEmpty())
+                mtl += "map_d " + clamp + clear + "\n";
+            textured = textured || !glowing.isEmpty() || !metal.isEmpty() || !clear.isEmpty()
+                || (texture.image.isEmpty() && !(place(texture.normalMap()).isEmpty() && place(texture.roughnessMap()).isEmpty()));
         }
         return textured;
     };

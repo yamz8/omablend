@@ -146,10 +146,17 @@ bool Backend::setTexture(const QList<int> &ids, const QVariant &value) {
     });
 }
 
+namespace {
+constexpr TextureAlpha alphas[] = {TextureAlpha::Solid, TextureAlpha::Cut, TextureAlpha::Soft};
+}
+
 bool Backend::setTextureField(const QList<int> &ids, const QString &field, const QVariant &value) {
     const QString path = value.toString().trimmed();
-    if ((field == "image" || field == "normal" || field == "roughness") && !path.isEmpty()
-        && !sceneimage::refusal(path).isEmpty())
+    const TexturePicture *picture = nullptr;
+    for (const TexturePicture &one : texturePictures())
+        if (one.field == field)
+            picture = &one;
+    if (picture && !path.isEmpty() && !sceneimage::refusal(path).isEmpty())
         return false;
     const QString full = sceneimage::absolute(path, imageFolder());
     bool ok = false;
@@ -163,17 +170,45 @@ bool Backend::setTextureField(const QList<int> &ids, const QString &field, const
                 if (!sceneimage::isBuiltin(full) && (!texture.isSet() || sceneimage::isBuiltin(texture.image)) && texture.fit == TextureFit::Stretch)
                     texture.fit = TextureFit::Keep;
                 texture.image = full;
+                // Its clear parts are as its own are, and not the last one's.
+                if (texture.opacity.isEmpty()) {
+                    texture.alpha = alphaFor(texture);
+                    texture.cutoff = SceneTexture::defaultCutoff;
+                }
             }
             return true;
         }
-        // An object with no texture has nothing to change but its image.
-        if (!texture.isSet())
+        // An object with no texture has nothing to change but its pictures.
+        if (!texture.isSet() && !(picture && !path.isEmpty()))
             return true;
-        if (field == "normal")
-            texture.normal = full;
-        else if (field == "roughness")
-            texture.roughness = full;
-        else if (field == "size" && ok && std::isfinite(number))
+        if (picture) {
+            if (!texture.isSet())
+                texture.fit = TextureFit::Keep;
+            texture.*picture->path = full;
+            if (field == "opacity") {
+                texture.alpha = alphaFor(texture);
+                texture.cutoff = SceneTexture::defaultCutoff;
+            }
+            if (!texture.isSet())
+                texture = SceneTexture();
+        } else if (field == "alpha") {
+            const QString wanted = value.toString();
+            const auto found = std::find_if(std::begin(alphas), std::end(alphas), [&](TextureAlpha each) { return textureAlphaName(each) == wanted; });
+            if (found == std::end(alphas))
+                return false;
+            // Without a picture that could have any there are no clear parts.
+            if (texture.image.isEmpty() && texture.opacity.isEmpty())
+                return true;
+            // One with a picture of what is clear is for showing that.
+            if (*found == TextureAlpha::Solid)
+                texture.opacity.clear();
+            texture.alpha = *found;
+            if (*found != TextureAlpha::Cut)
+                texture.cutoff = SceneTexture::defaultCutoff;
+        } else if (field == "cutoff" && ok && std::isfinite(number)) {
+            if (texture.alpha == TextureAlpha::Cut)
+                texture.cutoff = float(std::clamp(number, double(SceneTexture::minCutoff), 1.0));
+        } else if (field == "size" && ok && std::isfinite(number))
             texture.size = number <= 0 ? 0 : float(std::clamp(number, double(SceneTexture::minSize), double(SceneTexture::maxSize)));
         else if (field == "rotation" && ok && std::isfinite(number))
             texture.rotation = float(std::clamp(number, -360.0, 360.0));

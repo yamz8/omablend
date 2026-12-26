@@ -17,7 +17,7 @@ Q3D.Repeater3D {
     property string viewMode: "solid"
     property bool glassClear: false
     property bool glowOff: false
-    // False for the views that show no images.
+    // False for the views that show no images, but for the holes in them.
     property bool textured: true
     property bool castsShadows: true
     // A material to draw all of it with in place of its own.
@@ -27,12 +27,13 @@ Q3D.Repeater3D {
     delegate: Q3D.Model {
         id: piece
         required property var modelData
+        readonly property var texture: worn.textured || modelData.texture.alpha ? modelData.texture : ({})
         castsShadows: worn.castsShadows
         geometry: MeshGeometry {
             part: piece.modelData.part
             partCount: piece.modelData.count
             shading: worn.shading
-            texture: worn.textured ? piece.modelData.texture : ({})
+            texture: piece.texture
             kind: worn.kind
             objectScale: worn.objectScale
             mesh: worn.mesh
@@ -50,7 +51,7 @@ Q3D.Repeater3D {
             ior: piece.modelData.ior
             clearcoat: piece.modelData.clearcoat
             clearcoatRoughness: piece.modelData.clearcoatRoughness
-            texture: worn.textured ? piece.modelData.texture : ({})
+            texture: piece.texture
         }
     }
 }

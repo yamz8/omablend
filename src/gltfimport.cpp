@@ -7,6 +7,7 @@
 #include "importimages.h"
 #include "importmotion.h"
 #include "importparts.h"
+#include "sceneimage.h"
 #include "sceneindex.h"
 #include "skin.h"
 #include "texcoords.h"
@@ -227,7 +228,7 @@ private:
     const Accessor *textureCoordinatesOf(const QJsonObject &primitive, int set);
     bool imageBytes(int index, QByteArray *out, QString *why);
     QByteArray textureBytes(const QJsonObject &info, Laying *laying, QString *name);
-    void readTextures(const QJsonObject &material, Surface *surface);
+    void readTextures(const QJsonObject &material, const std::array<double, 3> &glows, Surface *surface);
     bool readMesh(int index, const Model **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
@@ -273,7 +274,7 @@ private:
         QStringList maps;     // Kinds of image a surface here has none of.
         QStringList crowded;  // Objects with more materials than they may have.
         QStringList shadedNear; // Objects with the nearest to their normals.
-        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
+        bool layings = false, unlaid = false, edges = false;
         bool colors = false, skins = false, weights = false, morphs = false, motion = false, longMotion = false, compressed = false,
              lines = false, cameras = false;
         QStringList extensions, clips;
@@ -1113,9 +1114,9 @@ QByteArray Reader::textureBytes(const QJsonObject &info, Laying *laying, QString
     return bytes;
 }
 
-// The material's images, as the texture Omablend has: a colour image, a
-// normal map and a grey roughness map, all lying alike.
-void Reader::readTextures(const QJsonObject &material, Surface *surface) {
+// The material's images, as the texture Omablend has, all lying alike. glows is
+// the light it gives off by an image of its own, none where it has no such.
+void Reader::readTextures(const QJsonObject &material, const std::array<double, 3> &glows, Surface *surface) {
     const QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
     SceneTexture texture;
     bool laid = false;
@@ -1144,26 +1145,31 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
     };
 
     QString name, why;
+    std::array<double, 4> base;
     if (const QByteArray bytes = bytesOf(pbr, "baseColorTexture", &name); !bytes.isEmpty()) {
         texture.image = images.add(name, bytes, &why);
         if (texture.image.isEmpty()) {
             gone(name, why);
         } else if (const QString alpha = material.value("alphaMode").toString(); alpha == "BLEND" || alpha == "MASK") {
-            // Omablend draws an image solid. Leaves cut out of a square are
-            // squares here, which is worth saying.
             const QImage pixels = images.pixels(bytes, &why);
-            bool clear = false;
-            if (pixels.hasAlphaChannel()) {
-                const QImage image = pixels.convertToFormat(QImage::Format_ARGB32);
-                for (int y = 0; y < image.height() && !clear; ++y) {
-                    const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-                    clear = std::any_of(line, line + image.width(), [](QRgb pixel) { return qAlpha(pixel) < 250; });
+            const double factor = readNumbers(pbr.value("baseColorFactor"), &base) ? std::clamp(base[3], 0.0, 1.0) : 1;
+            if (alpha == "BLEND" && sceneimage::clearOf(pixels) != sceneimage::Clear::None) {
+                texture.alpha = TextureAlpha::Soft;
+            } else if (alpha == "MASK" && sceneimage::clearOf(pixels) != sceneimage::Clear::None && factor > 0) {
+                // The colour's own alpha is multiplied in before it is held
+                // against the cutoff. One of 0 cuts nothing.
+                if (const double cutoff = material.value("alphaCutoff").toDouble(0.5) / factor; cutoff > 0) {
+                    texture.alpha = TextureAlpha::Cut;
+                    texture.cutoff = float(std::clamp(cutoff, double(SceneTexture::minCutoff), 1.0));
                 }
             }
-            m_left.cutouts = m_left.cutouts || clear;
         }
     }
 
+    // Most often one picture holds these two and the occlusion, in a colour
+    // each. Here each is a picture of its own.
+    QByteArray joined;
+    QImage joinedPixels;
     if (const QByteArray bytes = bytesOf(pbr, "metallicRoughnessTexture", &name); !bytes.isEmpty()) {
         const QImage pixels = images.pixels(bytes, &why);
         if (pixels.isNull()) {
@@ -1174,8 +1180,13 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
             const auto factor = [&](const char *key) { return std::clamp(pbr.value(QLatin1StringView(key)).toDouble(1), 0.0, 1.0); };
             const double metallic = factor("metallicFactor"), roughness = factor("roughnessFactor");
             const ChannelLook metal = lookAtChannel(pixels, 2), rough = lookAtChannel(pixels, 1);
-            surface->material.metallic = float(metallic * metal.value);
-            m_left.metal = m_left.metal || (metallic > 0 && !metal.even);
+            joined = bytes, joinedPixels = pixels;
+            surface->material.metallic = float(metallic * (metal.even ? metal.value : 1));
+            if (!metal.even && metallic > 0) {
+                texture.metallic = images.add(nameOfChannel(name, "metallic"), greyOf(pixels, 2), &why);
+                if (texture.metallic.isEmpty())
+                    gone(name, why);
+            }
             surface->material.roughness = float(roughness * (rough.even ? rough.value : 1));
             if (!rough.even && roughness > 0) {
                 const QString own = name.contains("rough", Qt::CaseInsensitive) ? name : name.section('.', 0, 0) + "-roughness";
@@ -1198,9 +1209,36 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
             gone(name, why);
     }
 
-    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty()))
-        texture.image = images.white();
-    if (!texture.image.isEmpty())
+    if (const QByteArray bytes = bytesOf(material, "occlusionTexture", &name); !bytes.isEmpty()) {
+        const double strength = std::clamp(material.value("occlusionTexture").toObject().value("strength").toDouble(1), 0.0, 1.0);
+        // Two large ones aren't held at once.
+        if (bytes != joined)
+            joinedPixels = {};
+        const QImage pixels = bytes == joined ? joinedPixels : images.pixels(bytes, &why);
+        if (pixels.isNull()) {
+            gone(name, why);
+        } else if (strength > 0 && !lookAtChannel(pixels, 0).even) {
+            QImage grey = greyOf(pixels, 0);
+            // How much of it counts has no number here, so it is put into the map.
+            for (int y = 0; strength < 1 && y < grey.height(); ++y) {
+                uchar *line = grey.scanLine(y);
+                for (int x = 0; x < grey.width(); ++x)
+                    line[x] = uchar(std::lround(255 - strength * (255 - line[x])));
+            }
+            texture.occlusion = images.add(nameOfChannel(name, "occlusion"), grey, &why);
+            if (texture.occlusion.isEmpty())
+                gone(name, why);
+        }
+    }
+
+    if (glows != std::array<double, 3>{0, 0, 0})
+        if (const QByteArray bytes = bytesOf(material, "emissiveTexture", &name); !bytes.isEmpty()) {
+            texture.emission = glowImage(&images, name, bytes, glows, &surface->material.emission, &why);
+            if (texture.emission.isEmpty())
+                gone(name, why);
+        }
+
+    if (texture.isSet())
         surface->material.texture = texture;
 }
 
@@ -1246,20 +1284,22 @@ const Surface &Reader::surface(int index) {
         const QJsonObject glowImage = entry.value("emissiveTexture").toObject(), colorImage = pbr.value("baseColorTexture").toObject();
         const bool sameImage = glowImage == colorImage;
         Vector glow{0, 0, 0};
-        if (!readNumbers(entry.value("emissiveFactor"), &glow) || (entry.contains("emissiveTexture") && !sameImage))
+        if (!readNumbers(entry.value("emissiveFactor"), &glow))
             glow = {0, 0, 0};
         const double strength = entry.value("extensions").toObject().value("KHR_materials_emissive_strength").toObject()
                                     .value("emissiveStrength").toDouble(1);
         for (double &g : glow)
             g = std::clamp(g * strength, 0.0, double(SurfaceMaterial::maxEmission));
-        takeGlow(glow, &color, &out.material);
+        const bool ownGlow = entry.contains("emissiveTexture") && !sameImage;
+        if (!ownGlow)
+            takeGlow(glow, &color, &out.material);
         out.color = colorOf(color, opacity);
 
-        readTextures(entry, &out);
+        readTextures(entry, ownGlow ? std::array<double, 3>{glow[0], glow[1], glow[2]} : std::array<double, 3>{0, 0, 0}, &out);
         const auto otherMaps = [&](const QJsonObject &object) {
-            static const QStringList held{"baseColorTexture", "normalTexture", "metallicRoughnessTexture"};
+            static const QStringList held{"baseColorTexture", "normalTexture", "metallicRoughnessTexture", "occlusionTexture", "emissiveTexture"};
             for (const QString &key : object.keys())
-                if (key.endsWith("Texture") && !held.contains(key) && !(key == "emissiveTexture" && sameImage))
+                if (key.endsWith("Texture") && !held.contains(key))
                     if (const QString kind = key.chopped(7).left(40); !m_left.maps.contains(kind) && m_left.maps.size() < 12)
                         m_left.maps << kind;
         };
@@ -1920,10 +1960,6 @@ QStringList Reader::leftOut() const {
         out << crowdedObjects(m_left.crowded);
     if (!m_left.shadedNear.isEmpty())
         out << nearestShading(m_left.shadedNear);
-    if (m_left.metal)
-        out << "Images of which parts are metal were left out; each surface is as most of its image is.";
-    if (m_left.cutouts)
-        out << "See-through parts of images are drawn solid.";
     if (m_left.layings)
         out << "Images laid differently from their surface's first one were left out.";
     if (m_left.unlaid)

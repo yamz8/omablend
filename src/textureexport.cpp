@@ -85,6 +85,42 @@ QByteArray gltfRoughnessImage(const QString &path) {
     return png(image);
 }
 
+QByteArray gltfJoinedImage(const SceneTexture &texture) {
+    const QString paths[] = {texture.occlusion, texture.roughnessMap(), texture.metallic};
+    QImage maps[3];
+    QSize size;
+    for (int i = 0; i < 3; ++i) {
+        if (!paths[i].isEmpty())
+            maps[i] = sceneimage::load(paths[i]);
+        size = size.expandedTo(maps[i].size());
+    }
+    if (size.isEmpty())
+        return {};
+    QImage joined(size, QImage::Format_RGBA8888);
+    if (joined.isNull())
+        return {};
+    joined.fill(Qt::white);
+    for (int i = 0; i < 3; ++i) {
+        if (maps[i].isNull())
+            continue;
+        if (maps[i].size() != size)
+            maps[i] = maps[i].scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        maps[i] = maps[i].convertToFormat(QImage::Format_RGBA8888);
+        for (int y = 0; y < size.height(); ++y) {
+            const uchar *from = maps[i].constScanLine(y);
+            uchar *to = joined.scanLine(y);
+            for (int x = 0; x < size.width(); ++x)
+                to[4 * x + i] = from[4 * x];
+        }
+    }
+    return png(joined);
+}
+
+QByteArray colorWithOpacity(const SceneTexture &texture) {
+    const QImage both = sceneimage::withAlpha(texture.image.isEmpty() ? QImage() : sceneimage::load(texture.image), sceneimage::load(texture.opacity), 0);
+    return both.isNull() ? QByteArray() : png(both);
+}
+
 QString placeImage(const QString &path, const QString &folder, QSet<QString> *taken, QString *detail) {
     QString name;
     const QByteArray bytes = placedBytes(path, &name);

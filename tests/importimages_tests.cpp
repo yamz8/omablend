@@ -274,10 +274,9 @@ private slots:
         const QImage grey = pixelsOf(result, material.texture.roughness);
         QCOMPARE(grey.pixelColor(0, 0), QColor(40, 40, 40));
         QCOMPARE(grey.pixelColor(7, 7), QColor(220, 220, 220));
-        // It has no colour image, and a texture always has one: a white one.
-        const QImage white = pixelsOf(result, material.texture.image);
-        QCOMPARE(white.pixelColor(0, 0), QColor(Qt::white));
-        QCOMPARE(result.images.size(), 2);
+        // It has no colour image, and needs none.
+        QVERIFY(material.texture.image.isEmpty() && material.texture.metallic.isEmpty());
+        QCOMPARE(result.images.size(), 1);
     }
 
     void aMapThatIsTheSameAllOverIsANumber() {
@@ -293,7 +292,7 @@ private slots:
         QVERIFY(result.images.isEmpty());
     }
 
-    void metalIsWhatMostOfTheImageIs() {
+    void metalIsWhereTheImageHasIt() {
         QImage image = filled(QColor(0, 100, 255));
         for (int x = 0; x < 8; ++x)
             image.setPixelColor(x, 0, QColor(0, 100, 0));
@@ -302,8 +301,10 @@ private slots:
         QStringList leftOut;
         const ObjImport result = import(model, &leftOut);
         QCOMPARE(result.objects[0].material.metallic, 1.0f);
-        QCOMPARE(leftOut.size(), 1);
-        QVERIFY(leftOut[0].contains("metal"));
+        QCOMPARE(leftOut, QStringList());
+        const QImage metal = pixelsOf(result, result.objects[0].material.texture.metallic);
+        QCOMPARE(metal.pixelColor(3, 0), QColor(Qt::black));
+        QCOMPARE(metal.pixelColor(3, 3), QColor(Qt::white));
         // With a factor of none it says nothing, and nothing is lost.
         model.set("metallicFactor", 0);
         QCOMPARE(import(model, &leftOut).objects[0].material.metallic, 0.0f);
@@ -385,19 +386,18 @@ private slots:
         Model model;
         model.samplers = {QJsonObject{{"wrapS", 33071}, {"wrapT", 10497}}};
         model.put("baseColorTexture", model.embedded(encoded(leaf)));
-        // A glow by the colour's own image is kept, by another is not.
+        // A glow of nothing needs no image.
         model.material.insert("emissiveTexture", QJsonObject{{"index", model.embedded(encoded(quarters()))}});
         model.material.insert("extensions",
                               QJsonObject{{"KHR_materials_clearcoat", QJsonObject{{"clearcoatTexture", QJsonObject{{"index", 0}}}}}});
         QStringList leftOut;
         QVERIFY(import(model, &leftOut).ok());
         QCOMPARE(leftOut.size(), 1);
-        QVERIFY2(leftOut[0].contains("emissive, clearcoat"), qPrintable(leftOut[0]));
+        QVERIFY2(leftOut[0].contains("left out: clearcoat"), qPrintable(leftOut[0]));
         // Its clear pixels matter only where the material heeds them.
         model.material.insert("alphaMode", "MASK");
-        QVERIFY(import(model, &leftOut).ok());
-        QCOMPARE(leftOut.size(), 2);
-        QVERIFY(leftOut[1].contains("See-through"));
+        QCOMPARE(import(model, &leftOut).objects[0].material.texture.alpha, TextureAlpha::Cut);
+        QCOMPARE(leftOut.size(), 1);
         // One held at its edge, on a mesh that reaches past it.
         model.material = {};
         model.textures[0] = QJsonObject{{"source", 0}, {"sampler", 0}};
@@ -464,8 +464,7 @@ private slots:
         QStringList leftOut;
         QVERIFY2(readGltf(folder + "/in/model.glb", &result, nullptr, &leftOut), qPrintable(result.error.args.join(": ")));
         QCOMPARE(result.objects.size(), 1);
-        // The normal map and the white that stands in for the colour.
-        QCOMPARE(result.images.size(), 2);
+        QCOMPARE(result.images.size(), 1);
         QVERIFY(!result.objects[0].material.texture.normal.isEmpty());
         // A roughness nobody could read is the plain one, not chrome.
         QCOMPARE(result.objects[0].material.metallic, 0.0f);

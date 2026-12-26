@@ -18,6 +18,7 @@
 #include "scenefile.h"
 #include "scenemerge.h"
 #include "sceneops.h"
+#include "shownscene.h"
 
 namespace {
 QJsonArray apply(Backend &backend, const char *ops, QString *error = nullptr) {
@@ -223,6 +224,29 @@ private slots:
         QString error;
         apply(scene, "[{'op':'modifier','object':'S','index':0,'apply':true}]", &error);
         QVERIFY2(error.contains("no object is given"), qPrintable(error));
+    }
+
+    // Numbers that others drive may come to nothing for a while, and then nothing
+    // shows, whatever else the object wears. A 0 written by hand is a slip.
+    void nothingYetIsNothing() {
+        Backend scene;
+        apply(scene, row);
+        apply(scene, "[{'op':'modifier','object':'Row','type':'bevel','width':0.1},{'op':'number','object':'Row','numbers':{'some':0}},"
+                     "{'op':'modifier','object':'Row','index':0,'inputs':{'count':'some'}},"
+                     "{'op':'key','object':'Row','channel':'number.some','keys':[{'frame':1,'value':0,'ease':'linear'},{'frame':11,'value':2}]}]");
+        const auto at = [&](int frame) { return named(shownScene(scene.storedObjects(), frame), "Row"); };
+        QCOMPARE(faces(at(1)), 0);
+        QVERIFY(faces(at(11)) > 12);
+        const QString told = describeText(describeScene(scene.storedObjects(), scene.timing(), 1, {}));
+        QVERIFY2(!told.contains("does nothing") && !told.contains("can't be made") && told.contains("count = some, 0"), qPrintable(told));
+        // Nor can nothing be made its mesh for good.
+        QString error;
+        apply(scene, "[{'op':'modifier','object':'Row','index':0,'apply':true}]", &error);
+        QVERIFY2(error.contains("nothing"), qPrintable(error));
+        Backend still;
+        apply(still, row);
+        apply(still, "[{'op':'modifier','object':'Row','index':0,'inputs':{'count':0}}]");
+        QVERIFY(faces(named(still, "Row")) > 0);
     }
 
     void versionsAreMerged() {

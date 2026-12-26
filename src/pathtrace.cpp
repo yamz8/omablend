@@ -41,6 +41,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <thread>
@@ -58,6 +59,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "lightlevel.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
+#include "surfaceopacity.h"
 #include "texcoords.h"
 
 namespace PathTrace {
@@ -74,6 +76,7 @@ public:
         if (!path.isEmpty())
             m_image = sceneimage::load(path).convertToFormat(QImage::Format_RGBA8888);
     }
+    Map(const QImage &image, bool srgb, bool once) : m_image(image.convertToFormat(QImage::Format_RGBA8888)), m_srgb(srgb), m_once(once) {}
     bool isSet() const { return !m_image.isNull(); }
     V3 at(float u, float v) const {
         const int w = m_image.width(), h = m_image.height();
@@ -195,7 +198,16 @@ struct Body : Stance {
     // An open sheet of glass has no inside, so it doesn't bend light.
     bool thin = false;
     Layers layers;
-    Map image, normal, rough;
+    Map image, normal, rough, metal;
+    Map glowing; // What glows in place of the image, where it has a picture of that.
+    SurfaceOpacity opacity;
+    // What a glow is multiplied by at a place of the texture.
+    bool glowVaries() const { return image.isSet() || glowing.isSet() || opacity.isSet(); }
+    V3 glowShare(QVector2D at) const {
+        const Map &map = glowing.isSet() ? glowing : image;
+        const V3 share = map.isSet() ? map.at(at.x(), at.y()) : V3{1, 1, 1};
+        return opacity.isSet() ? share * opacity.at(at) : share;
+    }
     // Its place in the list of what is shown, and its material's number,
     // from 1, for the passes.
     int row = -1, material = 0;
@@ -650,13 +662,38 @@ bool closed(const PolyMesh &mesh) {
     return std::all_of(sides.cbegin(), sides.cend(), [](int count) { return count == 2; });
 }
 
-// A ray that has just gone through one triangle, which it must not meet again.
+// A ray that has just gone through one triangle, which it must not meet again,
+// or that goes through the clear parts of textures.
 struct Passing {
     RTCRayQueryContext context;
-    unsigned body, triangle, grain = 0;
+    unsigned body = RTC_INVALID_GEOMETRY_ID, triangle = 0, grain = 0;
     // Nothing but this body counts, for light inside it.
     bool within = false;
+    // Every body, where some have clear parts. Of a surface that is half there
+    // half of the rays meet it, by a number of the ray's own; or, for a ray that
+    // says how much has to be there, all of them or none.
+    const std::vector<Body> *bodies = nullptr;
+    quint32 number = 0;
+    float least = byChance;
+    static constexpr float byChance = -1;
 };
+// How much of a surface is there at a place of it.
+float thereAt(const Body &body, unsigned triangle, float u, float v) {
+    if (!body.opacity.isSet() || !body.form || body.form->texcoords.empty())
+        return 1;
+    const quint32 *corner = &body.form->indices[3 * size_t(triangle)];
+    const std::vector<QVector2D> &at = body.form->texcoords;
+    return body.opacity.at(at[corner[0]] * (1 - u - v) + at[corner[1]] * u + at[corner[2]] * v);
+}
+// Whether there is nothing at this place of a surface for the ray to meet.
+bool isGone(const Passing &passing, unsigned body, unsigned grain, unsigned triangle, float u, float v) {
+    const float there = thereAt((*passing.bodies)[body], triangle, u, v);
+    if (there <= 0 || there >= 1)
+        return there <= 0;
+    // Embree may ask of one triangle more than once, so the answer goes by
+    // which it is and not by when it is asked.
+    return passing.least >= 0 ? there < passing.least : float(hashed(hashed(passing.number, body * 0x9e3779b9u + grain), triangle) >> 8) * 0x1p-24f >= there;
+}
 void skipPassed(const RTCFilterFunctionNArguments *args) {
     const auto *passing = reinterpret_cast<const Passing *>(args->context);
     const unsigned copy = RTCHitN_instID(args->hit, args->N, 0, 0);
@@ -670,8 +707,20 @@ void skipPassed(const RTCFilterFunctionNArguments *args) {
             args->valid[0] = 0;
         return;
     }
-    if (same && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
+    if ((same && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
+        || (passing->bodies && isGone(*passing, body, copy == RTC_INVALID_GEOMETRY_ID ? 0 : RTCHitN_instPrimID(args->hit, args->N, 0, 0),
+                                      RTCHitN_primID(args->hit, args->N, 0), RTCHitN_u(args->hit, args->N, 0), RTCHitN_v(args->hit, args->N, 0))))
         args->valid[0] = 0;
+}
+// A number for a ray, which no other of the picture is likely to have.
+quint32 numberOf(V3 origin, V3 way, float time) {
+    quint32 number = 0x6d2b79f5u;
+    for (const float part : {origin.x, origin.y, origin.z, way.x, way.y, way.z, time}) {
+        quint32 bits;
+        std::memcpy(&bits, &part, sizeof bits);
+        number = hashed(number, bits);
+    }
+    return number;
 }
 
 // The sheen on the outside of glass: what it reflects, from lights.
@@ -972,7 +1021,7 @@ public:
         const Sight eye = m_sights.empty() ? m_sight : sightAt(theFrame);
         V3 start, way;
         eye.ray(across(eye, x + 0.5f), upwards(eye, y + 0.5f), &start, &way);
-        const Hit hit = meet(start, way, theFrame);
+        const Hit hit = meet(start, way, theFrame, nullptr, -1, infinite, 0, 0.5f);
         if (hit.body < 0)
             return;
         const Body &body = m_bodies[size_t(hit.body)];
@@ -1422,11 +1471,27 @@ private:
 
     // Gives a body what its object is made of.
     void dress(const SceneCopy::Body &object, Form &form, Body *body) {
+        const SceneTexture &texture = object.material.texture;
+        const bool once = liesOnce(texture.fit);
+        if (texture.isSet()) {
+            // The colour under what is clear isn't seen, but for the rim round it.
+            body->image = texture.isClear() && texture.opacity.isEmpty() && !texture.image.isEmpty() ? Map(sceneimage::spread(texture.image), true, once)
+                                                                                                    : Map(texture.image, true, once);
+            body->normal = Map(texture.normalMap(), false, once);
+            body->rough = Map(texture.roughnessMap(), false, once);
+            body->metal = Map(texture.metallic, false, once);
+            body->glowing = Map(texture.emission, true, once);
+            body->opacity = SurfaceOpacity(texture);
+            m_clearParts = m_clearParts || body->opacity.isSet();
+            m_softParts = m_softParts || (body->opacity.isSet() && texture.alpha == TextureAlpha::Soft);
+        }
         body->color = linear(object.color);
-        body->glow = body->color * object.material.emission;
+        // A picture of what glows has its own colours.
+        body->glow = (body->glowing.isSet() ? V3{1, 1, 1} : body->color) * object.material.emission;
         body->metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
         body->roughness = std::clamp(object.material.roughness, 0.0f, 1.0f);
-        body->transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (1 - body->metallic);
+        // Where a picture says what is metal, it is told at each place (see meet()).
+        body->transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (body->metal.isSet() ? 1 : 1 - body->metallic);
         body->ior = std::clamp(object.material.ior, SurfaceMaterial::minIor, SurfaceMaterial::maxIor);
         const MaterialLayers &layers = object.material.layers;
         body->layers.coat = std::clamp(layers.clearcoat, 0.0f, 1.0f);
@@ -1434,7 +1499,7 @@ private:
         body->layers.sheen = linear(layers.sheenColor) * std::clamp(layers.sheen, 0.0f, 1.0f);
         body->layers.sheenRoughness = std::clamp(layers.sheenRoughness, 0.0f, 1.0f);
         const float radius = layers.subsurfaceRadius;
-        const bool wanders = layers.subsurface > 0 && radius > 0 && body->metallic < 1 && body->transmission < 1;
+        const bool wanders = layers.subsurface > 0 && radius > 0 && (body->metallic < 1 || body->metal.isSet()) && body->transmission < 1;
         if ((body->transmission > 0 || wanders) && form.open < 0)
             form.open = !closed(object.mesh);
         if (wanders && !form.open) {
@@ -1448,11 +1513,6 @@ private:
         if (body->transmission > 0) {
             body->thin = form.open;
             m_glass = true;
-        }
-        if (object.material.texture.isSet()) {
-            body->image = Map(object.material.texture.image, true, liesOnce(object.material.texture.fit));
-            body->normal = Map(object.material.texture.normalMap(), false, liesOnce(object.material.texture.fit));
-            body->rough = Map(object.material.texture.roughnessMap(), false, liesOnce(object.material.texture.fit));
         }
     }
 
@@ -1524,7 +1584,7 @@ private:
                 const V3 p = form->points[form->indices[corner]];
                 return once && !moves ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
-            const bool pictured = body.pictured = body.image.isSet() && !form->texcoords.empty();
+            const bool pictured = body.pictured = body.glowVaries() && !form->texcoords.empty();
             if (moves)
                 body.glowSteps = 1;
             if (pictured) {
@@ -1601,7 +1661,7 @@ private:
                 for (int i = 0; i < looks; ++i)
                     for (int j = 0; j < looks - i; ++j) {
                         const QVector2D at = part.at + part.along * ((i + 1 / 3.0f) / looks) + part.up * ((j + 1 / 3.0f) / looks);
-                        sum += body->image.at(at.x(), at.y());
+                        sum += body->glowShare(at);
                     }
                 const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) * share : 0;
                 body->glowDensities.push_back(brightness);
@@ -1626,7 +1686,7 @@ private:
             if (eye->lensRadius <= 0 || eye->focus > 0)
                 return;
             if (focus <= 0) {
-                const Hit middle = meet(m_sight.place, m_sight.ahead, theFrame);
+                const Hit middle = meet(m_sight.place, m_sight.ahead, theFrame, nullptr, -1, infinite, 0, 0.5f);
                 focus = middle.body >= 0 ? std::max(float(minFocus), middle.distance) : 5;
             }
             eye->focus = focus;
@@ -1737,19 +1797,24 @@ private:
 
     // What the ray meets first at that time, but for the triangle of past it went through,
     // or, within a body, where it comes to its surface, no farther than reach.
-    Hit meet(V3 origin, V3 way, float time, const Hit *past = nullptr, int within = -1, float reach = infinite, unsigned withinGrain = 0) const {
+    Hit meet(V3 origin, V3 way, float time, const Hit *past = nullptr, int within = -1, float reach = infinite, unsigned withinGrain = 0,
+             float least = Passing::byChance) const {
         RTCRayHit ray{};
         ray.ray.org_x = origin.x, ray.ray.org_y = origin.y, ray.ray.org_z = origin.z;
         ray.ray.dir_x = way.x, ray.ray.dir_y = way.y, ray.ray.dir_z = way.z;
         ray.ray.tnear = 0, ray.ray.tfar = reach, ray.ray.time = time, ray.ray.mask = unsigned(-1);
         ray.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         ray.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
-        if (past || within >= 0) {
+        if (past || within >= 0 || m_clearParts) {
             Passing passing;
             rtcInitRayQueryContext(&passing.context);
             passing.within = within >= 0;
-            passing.body = unsigned(past ? past->body : within), passing.triangle = past ? past->triangle : 0;
-            passing.grain = past ? past->grain : withinGrain;
+            if (past || within >= 0) {
+                passing.body = unsigned(past ? past->body : within), passing.triangle = past ? past->triangle : 0;
+                passing.grain = past ? past->grain : withinGrain;
+            }
+            if (m_clearParts)
+                passing.bodies = &m_bodies, passing.number = numberOf(origin, way, time), passing.least = least;
             RTCIntersectArguments arguments;
             rtcInitIntersectArguments(&arguments);
             arguments.context = &passing.context;
@@ -1801,7 +1866,7 @@ private:
             const Grains::One &one = body.grains->all[hit.grain];
             if (body.grains->tinted)
                 hit.color = {one.rgb[0], one.rgb[1], one.rgb[2]};
-            hit.glow = hit.color * (body.emission + one.glow);
+            hit.glow = body.glowing.isSet() ? V3{1, 1, 1} * body.emission + hit.color * one.glow : hit.color * (body.emission + one.glow);
         }
         hit.metallic = body.metallic, hit.roughness = body.roughness;
         hit.transmission = body.transmission, hit.ior = body.ior;
@@ -1810,7 +1875,15 @@ private:
             const QVector2D at = form.texcoords[corner[0]] * w + form.texcoords[corner[1]] * u + form.texcoords[corner[2]] * v;
             if (body.image.isSet()) {
                 const V3 image = body.image.at(at.x(), at.y());
-                hit.color *= image, hit.glow *= image;
+                hit.color *= image;
+                if (!body.glowing.isSet())
+                    hit.glow *= image;
+            }
+            if (body.glowing.isSet())
+                hit.glow *= body.glowing.at(at.x(), at.y());
+            if (body.metal.isSet()) {
+                hit.metallic *= body.metal.at(at.x(), at.y()).x;
+                hit.transmission *= 1 - hit.metallic;
             }
             if (body.rough.isSet())
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
@@ -1898,6 +1971,18 @@ private:
         ray.org_x = origin.x, ray.org_y = origin.y, ray.org_z = origin.z;
         ray.dir_x = way.x, ray.dir_y = way.y, ray.dir_z = way.z;
         ray.tnear = 0, ray.tfar = distance, ray.time = time, ray.mask = unsigned(-1);
+        if (m_clearParts) {
+            Passing passing;
+            rtcInitRayQueryContext(&passing.context);
+            passing.bodies = &m_bodies, passing.number = numberOf(origin, way, time);
+            RTCOccludedArguments arguments;
+            rtcInitOccludedArguments(&arguments);
+            arguments.context = &passing.context;
+            arguments.filter = skipPassed;
+            arguments.flags = RTCRayQueryFlags(arguments.flags | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
+            rtcOccluded1(m_embree.scene, &ray, &arguments);
+            return ray.tfar < 0;
+        }
         rtcOccluded1(m_embree.scene, &ray);
         return ray.tfar < 0;
     }
@@ -2224,7 +2309,7 @@ private:
                     V3 glow = body.glow;
                     if (body.pictured) {
                         const QVector2D there = triangle.at + triangle.along * (s * (1 - at.y)) + triangle.up * (s * at.y);
-                        glow *= body.image.at(there.x(), there.y());
+                        glow *= body.glowShare(there);
                     }
                     const V3 light = sent * glow * (trust(chance, sentOn) / chance);
                     if (largest(light) > 0)
@@ -2353,8 +2438,39 @@ private:
         return in;
     }
 
+    // A surface's colour as the denoiser is told of it.
+    static V3 shownBy(const Hit &hit) {
+        const V3 seen = hit.transmission > 0.5f ? V3{1, 1, 1} : hit.color + hit.glow;
+        return {std::min(seen.x, 1.0f), std::min(seen.y, 1.0f), std::min(seen.z, 1.0f)};
+    }
+    // What the denoiser is told of where soft surfaces lie before others: each
+    // by the share of it that is there. Were it told of the one a path happened
+    // to meet, that would be as grainy as the light, and it would take the grain
+    // for something in the picture and keep it. So is how solid the picture is.
+    void tellOfSoft(V3 origin, V3 way, float time, Pixel *pixel) const {
+        float left = 1;
+        Hit hit;
+        for (int layer = 0; layer < 16 && left > 0.01f; ++layer) {
+            const Hit past = hit;
+            hit = meet(origin, way, time, layer > 0 ? &past : nullptr, -1, infinite, 0, 0);
+            if (hit.body < 0) {
+                pixel->alpha += m_backdropShown ? 1 : 1 - left;
+                return;
+            }
+            const float share = left * thereAt(m_bodies[size_t(hit.body)], hit.triangle, hit.u, hit.v);
+            pixel->albedo += shownBy(hit) * share, pixel->normal += hit.normal * share;
+            left -= share;
+            origin = hit.point;
+        }
+        pixel->alpha += 1;
+    }
+
     // All of a path is at one time: light is quicker than any shutter.
     void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel) const {
+        // Smoke is met by chance too, so there it is told of what was met.
+        const bool told = m_softParts && !m_air;
+        if (told)
+            tellOfSoft(origin, way, time, pixel);
         V3 sum, carried{1, 1, 1};
         float density = unfound;
         // The surface scattered from, for as long as the path only goes
@@ -2421,7 +2537,7 @@ private:
                     add(beyond(way, time, density), false);
                 } else if (m_backdropShown) {
                     add(from(m_around->sharp(m_around->table.own(way))) * m_around->strength, true);
-                    pixel->alpha += 1;
+                    pixel->alpha += told ? 0 : 1;
                     pixel->glow += 1;
                 }
                 break;
@@ -2429,12 +2545,12 @@ private:
             const V3 back = -way;
             const bool glows = largest(hit.glow) > 0;
             if (step == 0) {
-                pixel->alpha += 1;
-                pixel->normal += hit.normal;
+                if (!told)
+                    pixel->alpha += 1, pixel->normal += hit.normal;
                 pixel->own += hit.color;
                 pixel->glow += glows ? 1 : 0;
-                const V3 seen = hit.transmission > 0.5f ? V3{1, 1, 1} : hit.color + hit.glow;
-                pixel->albedo += {std::min(seen.x, 1.0f), std::min(seen.y, 1.0f), std::min(seen.z, 1.0f)};
+                if (!told)
+                    pixel->albedo += shownBy(hit);
             }
             if (glows) {
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
@@ -2603,6 +2719,7 @@ private:
     bool m_visible = false, m_backdropShown = false;
     V3 m_background;
     bool m_glass = false;
+    bool m_clearParts = false, m_softParts = false; // Whether a texture leaves some of a surface out.
     float m_lampRadius = 0.05f;
     bool m_panels = false; // Whether there are area lights.
     // What the picture's exposure multiplies light by, and how much brighter

@@ -748,6 +748,9 @@ bool Backend::applyModifier(int id, int index) {
             continue;
         if (troubles.value(i) != ModifierTrouble::None)
             return false;
+        // One whose numbers come to nothing now would leave nothing for good.
+        if (modifier.type == Modifier::Recipe && evaluatedMesh(m_objects[row]).isEmpty())
+            return false;
         if (modifier.type == Modifier::Boolean && !modifier.keep)
             used.insert(modifier.with);
     }

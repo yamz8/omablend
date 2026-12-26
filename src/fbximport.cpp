@@ -154,7 +154,7 @@ public:
 
 private:
     // How a picture is wanted, for the marks to be kept by.
-    enum Use { AsColor, AsNormal, AsRoughness, AsGloss };
+    enum Use { AsColor, AsNormal, AsRoughness, AsGloss, AsMetallic, AsOcclusion, AsOpacity, AsOwnAlpha };
 
     bool refuse(const QString &why) {
         error = {SceneError::ReadFailed, {why}};
@@ -214,7 +214,7 @@ private:
         QStringList maps;
         QStringList crowded; // Objects with more materials than they may have.
         QStringList shadedNear; // Objects with the nearest to their normals.
-        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
+        bool layings = false, cutouts = false, unlaid = false, edges = false, layers = false;
         bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, manyShapes = false, animation = false, longMotion = false, lines = false, curves = false,
              stereo = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
         QStringList clips;
@@ -1182,11 +1182,14 @@ QString Reader::markOf(const Picture &picture, Use use) {
     if (use == AsColor || use == AsNormal) {
         mark = images.add(picture.name, picture.bytes, &why);
     } else if (const QImage pixels = images.pixels(picture.bytes, &why); !pixels.isNull()) {
-        QImage grey = greyOf(pixels, 1);
+        // An image of several things at once has each where glTF has it, and
+        // a grey one everywhere.
+        QImage grey = greyOf(pixels, use == AsMetallic ? 2 : use == AsOcclusion || use == AsOpacity ? 0 : use == AsOwnAlpha ? 3 : 1);
         if (use == AsGloss)
             grey.invertPixels();
-        const bool said = use == AsRoughness && picture.name.contains("rough", Qt::CaseInsensitive);
-        mark = images.add(said ? picture.name : picture.name.section('.', 0, 0) + "-roughness", grey, &why);
+        const QString what = use == AsMetallic ? "metal" : use == AsOcclusion ? "occlusion" : use == AsOpacity || use == AsOwnAlpha ? "opacity" : "rough";
+        const bool said = use != AsGloss && picture.name.contains(what, Qt::CaseInsensitive);
+        mark = images.add(said ? picture.name : nameOfChannel(picture.name, what == "rough" ? "roughness" : what == "metal" ? "metallic" : what), grey, &why);
     }
     if (mark.isEmpty())
         gone(picture.name, why);
@@ -1202,12 +1205,15 @@ void Reader::readTextures(const ufbx_material *material, Surface *surface) {
     SceneTexture texture;
     bool laid = false;
     QString why;
+    QByteArray colorBytes;
     QVector<const ufbx_texture *> known;
 
     if (const ufbx_texture *from = has(material->pbr.base_color)) {
         known << from;
-        if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty())
+        if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty()) {
             texture.image = markOf(image, AsColor);
+            colorBytes = image.bytes;
+        }
     }
 
     // A Phong's shininess has an image of its own scale, which no roughness is.
@@ -1242,8 +1248,11 @@ void Reader::readTextures(const ufbx_material *material, Surface *surface) {
                 gone(image.name, why);
             } else {
                 const ChannelLook metal = lookAtChannel(pixels, 2);
-                surface->material.metallic = metal.value;
-                m_left.metal = m_left.metal || !metal.even;
+                surface->material.metallic = metal.even ? metal.value : 1;
+                if (!metal.even)
+                    texture.metallic = markOf(image, AsMetallic);
+                if (!metal.even && texture.metallic.isEmpty())
+                    surface->material.metallic = metal.value;
             }
         }
     }
@@ -1291,26 +1300,73 @@ void Reader::readTextures(const ufbx_material *material, Surface *surface) {
             known << normals;
     }
 
-    // An image of what shows through is most often the colour's own.
-    for (const ufbx_texture *clear : {has(material->pbr.opacity), has(material->fbx.transparency_color), has(material->fbx.transparency_factor)})
-        if (clear) {
-            known << clear;
-            m_left.cutouts = true;
+    if (const ufbx_texture *from = has(material->pbr.ambient_occlusion)) {
+        known << from;
+        if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty())
+            texture.occlusion = markOf(image, AsOcclusion);
+    }
+
+    if (const ufbx_texture *from = has(material->pbr.emission_color)) {
+        known << from;
+        // The image takes the colour's place, and only the factor is left.
+        const ufbx_material_map &factor = material->pbr.emission_factor;
+        const double much = factor.has_value ? within(factor.value_real, 0, SurfaceMaterial::maxEmission, 1) : 1;
+        if (from == has(material->pbr.base_color) && !texture.image.isEmpty()) {
+            surface->material.emission = float(much);
+        } else if (much > 0) {
+            if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty()) {
+                texture.emission = glowImage(&images, image.name, image.bytes, {much, much, much}, &surface->material.emission, &why);
+                if (texture.emission.isEmpty())
+                    gone(image.name, why);
+            }
         }
+    }
+
+    // An image of what shows through is most often the colour's own, or another
+    // with an alpha. A grey one says it by white being solid where the material
+    // is of a kind with an opacity; older ones have it either way round.
+    const bool old = material->shader_type == UFBX_SHADER_FBX_LAMBERT || material->shader_type == UFBX_SHADER_FBX_PHONG
+        || material->shader_type == UFBX_SHADER_UNKNOWN;
+    for (const ufbx_texture *clear : {has(material->pbr.opacity), has(material->fbx.transparency_color), has(material->fbx.transparency_factor)}) {
+        if (!clear || known.contains(clear)) {
+            if (clear && texture.alpha == TextureAlpha::Unsaid && clear == has(material->pbr.base_color) && !texture.image.isEmpty())
+                if (const Picture image = picture(clear, surface, &laid); !image.bytes.isEmpty())
+                    texture.alpha = alphaOf(images.pixels(image.bytes, &why), false);
+            continue;
+        }
+        known << clear;
+        if (texture.alpha != TextureAlpha::Unsaid)
+            continue;
+        const Picture image = picture(clear, surface, &laid);
+        if (image.bytes.isEmpty())
+            continue;
+        const QImage pixels = images.pixels(image.bytes, &why);
+        if (pixels.isNull()) {
+            gone(image.name, why);
+        } else if (!texture.image.isEmpty() && image.bytes == colorBytes) {
+            texture.alpha = alphaOf(pixels, false);
+        } else if (const TextureAlpha alpha = alphaOf(pixels, false); alpha != TextureAlpha::Unsaid) {
+            texture.opacity = markOf(image, AsOwnAlpha);
+            texture.alpha = texture.opacity.isEmpty() ? TextureAlpha::Unsaid : alpha;
+        } else if (old) {
+            m_left.cutouts = true;
+        } else if (const TextureAlpha alpha = alphaOf(pixels, true); alpha != TextureAlpha::Unsaid) {
+            texture.opacity = markOf(image, AsOpacity);
+            texture.alpha = texture.opacity.isEmpty() ? TextureAlpha::Unsaid : alpha;
+        }
+    }
     for (const ufbx_material_texture &other : material->textures)
         if (!known.contains(other.texture))
             if (const QString kind = text(other.material_prop).section('|', -1).left(40); !m_left.maps.contains(kind) && m_left.maps.size() < 12)
                 m_left.maps << kind;
 
-    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty())) {
-        texture.image = images.white();
-    } else if (!texture.image.isEmpty()) {
+    if (!texture.image.isEmpty()) {
         // An image takes the colour's place; it isn't tinted by it.
         const int alpha = surface->color.alpha();
         surface->color = Qt::white;
         surface->color.setAlpha(alpha);
     }
-    if (!texture.image.isEmpty())
+    if (texture.isSet())
         surface->material.texture = texture;
 }
 
@@ -1399,10 +1455,8 @@ QStringList Reader::leftOut() const {
         out << crowdedObjects(m_left.crowded);
     if (!m_left.shadedNear.isEmpty())
         out << nearestShading(m_left.shadedNear);
-    if (m_left.metal)
-        out << "Images of which parts are metal were left out; each surface is as most of its image is.";
     if (m_left.cutouts)
-        out << "See-through parts of images are drawn solid.";
+        out << "Grey images of what is see-through were left out, as files of this kind have them either way round; those surfaces are solid.";
     if (m_left.layings)
         out << "Images laid differently from their surface's first one were left out.";
     if (m_left.unlaid)

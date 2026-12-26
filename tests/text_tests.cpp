@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QtTest>
 
+#include "attributes.h"
 #include "backend.h"
 #include "describe.h"
 #include "meshes.h"
@@ -97,6 +98,22 @@ private slots:
         const Extent large(textMesh(text));
         QVERIFY(qAbs(large.high.y() - 2 * middle.high.y()) < 1e-3f);
         QCOMPARE(large.high.z(), 0.1f); // As thick as it says, whatever the size.
+    }
+
+    // Every face knows which letter, word and line it is of, counted as they are read.
+    void facesKnowTheirLetters() {
+        const PolyMesh mesh = textMesh(saying("ij ab\nc"));
+        QVERIFY(attributesFit(mesh));
+        const auto values = [&](const char *name) {
+            const Attribute *marks = attributeNamed(mesh, name);
+            return marks ? marks->values : QVector<float>();
+        };
+        const QVector<float> letters = values("letter"), words = values("word"), lines = values("line");
+        QCOMPARE(letters.size(), mesh.faces.size());
+        QMap<int, std::pair<int, int>> found;
+        for (qsizetype f = 0; f < letters.size(); ++f)
+            found.insert(int(letters[f]), {int(words[f]), int(lines[f])});
+        QCOMPARE(found, (QMap<int, std::pair<int, int>>{{1, {1, 1}}, {2, {1, 1}}, {3, {2, 1}}, {4, {2, 1}}, {5, {3, 2}}}));
     }
 
     void linesGoDown() {
