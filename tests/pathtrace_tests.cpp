@@ -197,6 +197,18 @@ private slots:
         QVERIFY2(light > 0.8f * straight && light < straight, qPrintable(QString::number(light)));
     }
 
+    // A drinking glass in even light can't be told from it, shaded smooth over
+    // its rim and its foot as well: no light is lost in its wall.
+    void aThinGlassShadedSmoothIsClear() {
+        for (const char *shading : {"auto", "smooth"}) {
+            Backend backend;
+            QVERIFY(apply(backend, QString("[{'op': 'lathe', 'name': 'Glass', 'profile': [[0, 0], [0.32, 0], [0.36, 1.1]], 'thickness': 0.025, 'segments': 40, 'position': [0, -0.55, 0],"
+                                           "'color': '#ffffff', 'transmission': 1, 'roughness': 0, 'shading': '%1'}, %2]").arg(shading, eye).toUtf8()));
+            const float light = middle(draw(backend, grey(), 256).image), all = linear(greyByte);
+            QVERIFY2(std::abs(light - all) < 0.05f * all, qPrintable(QString("%1: %2 of %3").arg(shading).arg(light).arg(all)));
+        }
+    }
+
     // A ball of eight sides and five rings, shaded smooth unless told not to.
     static QByteArray coarseBall(const QByteArray &rest = "'shading': 'smooth'") {
         return "{'op': 'lathe', 'name': 'Ball', 'segments': 8, 'color': '#ffffff', 'roughness': 1, "
