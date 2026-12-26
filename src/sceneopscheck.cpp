@@ -311,8 +311,11 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     }
     case Type::Made:
     case Type::Speeds:
+    case Type::Fabric:
+    case Type::Holder:
     case Type::Pins: {
-        const QString problem = field.type == Type::Made ? madeProblem(value) : field.type == Type::Speeds ? speedProblem(value) : pinsProblem(value);
+        const QString problem = field.type == Type::Made ? madeProblem(value) : field.type == Type::Speeds ? speedProblem(value)
+            : field.type == Type::Fabric ? fabricProblem(value) : field.type == Type::Holder ? holderProblem(value) : pinsProblem(value);
         *why = field.name + ": " + problem;
         return problem.isEmpty();
     }

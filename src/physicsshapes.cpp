@@ -38,10 +38,6 @@ void Box::add(const Box &b) { add(b.low), add(b.high); }
 
 void Box::grow(double by) { low -= {by, by, by}, high += {by, by, by}; }
 
-bool Box::meets(const Box &b) const {
-    return low.x <= b.high.x && b.low.x <= high.x && low.y <= b.high.y && b.low.y <= high.y && low.z <= b.high.z && b.low.z <= high.z;
-}
-
 void Tree::build(const std::vector<Box> &boxes) {
     m_boxes = boxes;
     m_order.resize(boxes.size());

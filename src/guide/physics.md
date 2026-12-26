@@ -37,8 +37,11 @@ keeps that shape as its mesh. It is no animation:
   finer by itself (`detail`). It takes some 10 seconds, more with a high detail.
 - `pins` keep points where they are: `[[-0.5, 2, 0], [0.5, 2, 0]]` hangs a
   curtain or a flag by its corners.
-- `throughOthers` or `throughItself` in the result mean it isn't clean: look
-  closely there, and try a higher `detail` or `thickness`.
+- `throughOthers`, `throughCloth` or `throughItself` in the result mean it isn't
+  clean: look closely there, and try a higher `detail` or `thickness`.
+- Several `objects` fall together and lie on each other, a napkin on a
+  tablecloth: begin with one above the other. What was draped by an operation
+  before lies there like any other thing.
 - A pin can be a line, `[[-0.5, 2, 0], [0.5, 2, 0]]` inside the list, and holds
   every point along it: `"pins": [[[-0.5, 2, 0], [0.5, 2, 0]]]`.
 - Drape after `simulate`, with `frame` the last one, to lay cloth on what fell.
@@ -52,8 +55,13 @@ curtain something goes through, a sheet that falls off a table. A flag on a pole
 ```
 
 - What it hits may move, by keys, by bones or because it was simulated: do
-  that first, and `cloth` last. Two cloths don't push each other: the second
-  gives way to the first.
+  that first, and `cloth` last.
+- Name cloths that touch in one operation, `"objects": ["Skirt", "Cape"]`, and
+  they push each other; in operations of their own, the later gives way to the
+  earlier, which is quicker and enough where that one wouldn't yield. `pins`,
+  `made` and `pinnedTo` can say something for each: `{"Skirt": "silk",
+  "Cape": "wool"}`. A cape and a skirt that touch take some twice as long as
+  one by one, sheets that lie on each other all over three to six times.
 - Pins go with the cloth object. A cape's go with who wears it:
   `"pinnedTo": "Chest"`, a bone or any other object.
 - A cape is a `mesh` made round its wearer: the top edge close about the neck,
@@ -66,6 +74,10 @@ curtain something goes through, a sheet that falls off a table. A flag on a pole
 - Do it again after changing anything it hangs from or hits: it replaces what
   it did, and begins as its mesh was. It says at which frame it goes through
   something or is stretched: look at that one.
+- Cloth that begins or gets in itself, in another cloth or in a closed body
+  works its way out over some frames. `throughItself`, `throughCloth` and
+  `throughOthers` say `from` which frame it was so and in how many places it
+  still is `atEnd`: what pins or a tight body hold there stays there.
 - It is kept as a shape for every frame, `cloth 2` and so on. glTF carries them,
   and USD has the cloth's points at every frame. A long scene with a high
   detail makes a large file.
