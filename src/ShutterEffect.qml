@@ -9,12 +9,13 @@ import QtQuick3D as Q3D
 //
 // The sum is kept from one frame to the next in 32 bits a channel. A frame that
 // isn't a moment, as a window draws one now and then, has a share of 0 and adds
-// nothing.
+// nothing. Once here it stays, and what isn't blurred goes through it whole, as
+// the first and only moment there is.
 Q3D.Effect {
     id: shutter
 
     // How much of the picture this frame is, and whether it is the first of it.
-    property real share: 0
+    property real share: 1
     property bool first: true
 
     readonly property Q3D.TextureInput held: Q3D.TextureInput { texture: Q3D.Texture {} }

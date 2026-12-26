@@ -58,9 +58,10 @@ Q3D.View3D {
     property real lensFocus: 5
     property vector2d lensShift: Qt.vector2d(0, 0)
     // Motion blur: LensRender draws the frame at many moments while the shutter
-    // is open, each a share of the picture (see ShutterEffect.qml).
+    // is open, each a share of the picture (see ShutterEffect.qml), which is on
+    // from the first such frame.
     property bool shutterOn: false
-    property real shutterShare: 0
+    property real shutterShare: 1
     property bool shutterFirst: true
     // The part of the picture drawn, all of it by default, as shares of it from
     // its top left corner (see pictureregion.h): the view is then that part's

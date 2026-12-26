@@ -3,6 +3,7 @@
 // against what it stands for, the mean of the light of its moments, each drawn
 // as a still, and against the traced one of the same frame.
 
+#include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -327,6 +328,35 @@ private slots:
         QCOMPARE(drawn(renderer), blurred);
         backend.setCurrentFrame(40);
         QCOMPARE(drawn(renderer), open);
+    }
+
+    // A video holds no more after forty frames than after ten. Quick 3D and the
+    // driver kept some 5 MB with each while the effect came and went.
+    void aVideoStaysLevel() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("no GPU to draw with");
+        const auto held = [] {
+            QFile status("/proc/self/status");
+            if (!status.open(QIODevice::ReadOnly))
+                return 0;
+            const QByteArray all = status.readAll();
+            return all.mid(all.indexOf("RssAnon:") + 8, 20).trimmed().split(' ').first().toInt() / 1000;
+        };
+        Backend backend;
+        QVERIFY(apply(backend, room + ", {'op':'add','kind':'cube','name':'Spoke','scale':[2.8,0.2,0.2]}, {'op':'key','object':'Spoke','channel':'rotation','keys':"
+                                      "[{'frame':1,'value':[0,0,0],'ease':'linear'},{'frame':48,'value':[0,0,1410]}]}]"));
+        OffscreenRenderer renderer(&backend);
+        int early = 0;
+        for (int frame = 2; frame <= 40; ++frame) {
+            backend.setCurrentFrame(frame);
+            QVERIFY(!drawn(renderer).isNull());
+            QVERIFY(renderer.moments() > 0);
+            if (frame == 10)
+                early = held();
+        }
+        const int late = held();
+        qInfo("%d MB after 9 frames, %d after 39", early, late);
+        QVERIFY2(late - early < 60, qPrintable(QString::number(late - early)));
     }
 
     // What is brighter than white is added up as it shines, not as it is

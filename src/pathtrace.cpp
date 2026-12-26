@@ -2560,8 +2560,11 @@ private:
             }
             // Sparks and their like have none, here as there: only copies do.
             if (const Body &shines = m_bodies[size_t(hit.body)]; glows && seeing && (!shines.grains || shines.grains->shape == Grains::Copies)) {
-                pixel->shining += carried * hit.glow;
-                pixel->pictured += shines.image.isSet() ? 1 : 0;
+                // Where a picture says what glows, only what is brighter than
+                // a lit surface has a halo, as in glowdownsample.frag.
+                const float over = std::clamp((largest(hit.glow) - 0.9f) / 0.6f, 0.0f, 1.0f);
+                pixel->shining += carried * hit.glow * (shines.glowing.isSet() ? over * over * (3 - 2 * over) : 1);
+                pixel->pictured += shines.image.isSet() && !shines.glowing.isSet() ? 1 : 0;
             }
             Frame frame(hit.normal);
             // A strand's goes along it, as pathfibres.h has it.

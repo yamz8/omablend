@@ -211,8 +211,13 @@ void LensRender::stop() {
     if (m_moments) {
         if (m_view && m_view->window())
             disconnect(m_view->window(), nullptr, this, nullptr);
-        if (m_view)
-            m_view->setProperty("shutterOn", false);
+        // It stays where it is, for a frame to go through as it comes: Quick 3D
+        // makes its pipelines anew whenever an effect comes or goes and keeps
+        // the old ones, some 10 MB with each frame of a video.
+        if (m_view) {
+            m_view->setProperty("shutterFirst", true);
+            m_view->setProperty("shutterShare", 1);
+        }
         if (m_scene)
             m_scene->endMoments();
         m_moments.reset();
