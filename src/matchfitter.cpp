@@ -7,7 +7,9 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <utility>
 
+#include "blend.h"
 #include "parallel.h"
 #include "picking.h"
 #include "sceneops.h"
@@ -19,6 +21,7 @@
 namespace Match {
 namespace {
 constexpr double lost = 0.02; // What losing an edge costs, beside what it cost before.
+constexpr double roughest = 6; // How much coarser a blend's skin is where it is only about as large.
 } // namespace
 
 double talkedFor() {
@@ -80,6 +83,9 @@ bool Fitter::begin(Values *start, QString *error) {
     if (!apply(*start, &objects, error))
         return false;
     m_named = Match::named(objects);
+    for (const SceneObject &object : std::as_const(objects))
+        if (object.hasMesh())
+            m_held << drawnMesh(object), m_there.insert(m_held.last().vertices.constData());
     const Scene scene(PathTrace::SceneCopy::of(objects, m_scratch.environment()), m_shapes);
     if (!scene.problem().isEmpty()) {
         *error = scene.problem();
@@ -108,7 +114,7 @@ bool Fitter::begin(Values *start, QString *error) {
         m_sides.push_back(side);
     }
     m_steps.assign(size_t(m_numbers.size()), 0);
-    sort(*start, objects);
+    sort(*start);
     for (const Pin &pin : m_open.pins()) {
         int which = -1;
         for (size_t v = 0; v < m_sights.size(); ++v)
@@ -202,13 +208,40 @@ double Fitter::pinsOff(const Values &values) {
     return middleOf(each);
 }
 
-Try Fitter::attempt(const Values &values) {
+void Fitter::addMade(const PathTrace::SceneCopy &copy) {
+    // A blend that keeps its skin is only told what it is made of now.
+    double faces = 0;
+    for (const PathTrace::SceneCopy::Body &body : copy.bodies)
+        if (!RoughBlends::keepSkin() && body.part <= 0 && !m_there.contains(body.mesh.vertices.constData()))
+            faces += double(body.mesh.faces.size());
+    add(8000 + 5 * faces);
+}
+
+void Fitter::say(double on) {
+    if (on >= 0)
+        m_on = on, m_onFirst = m_onFirst < 0 ? on : m_onFirst;
+    const double since = double(m_since.elapsed()) / 1000;
+    if (!tell || since < 3 || since < m_said + 4)
+        return;
+    m_said = since;
+    QString line = QString("%1 s: fitting %2 numbers").arg(since, 0, 'f', 0).arg(own());
+    if (m_on >= 0)
+        line += QString(", %1% of the edges in place (%2% at first)").arg(m_on * 100, 0, 'f', 0).arg(m_onFirst * 100, 0, 'f', 0);
+    if (const double left = since * (mostWork / std::max(m_work, 1.0) - 1); m_work > 0.02 * mostWork)
+        line += QString(", at most about %1 s more").arg(std::ceil(std::max(left, 1.0) / 5) * 5, 0, 'f', 0);
+    tell(line);
+}
+
+Try Fitter::attempt(const Values &values, double rough) {
+    const RoughBlends coarser(rough);
     Try made;
     QVector<SceneObject> objects;
     QString error;
     if (!apply(values, &objects, &error))
         return made;
-    made.scene = std::make_shared<const Scene>(PathTrace::SceneCopy::of(objects, m_scratch.environment()), m_shapes);
+    const PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, m_scratch.environment());
+    addMade(copy);
+    made.scene = std::make_shared<const Scene>(copy, m_shapes);
     for (size_t v = 0; v < m_sights.size(); ++v) {
         View view;
         if (!eyeAt(objects, values, v, &view))
@@ -219,67 +252,134 @@ Try Fitter::attempt(const Values &values) {
     return made;
 }
 
+std::vector<Try> Fitter::attempts(size_t most, const std::function<Values(size_t)> &which, double rough) {
+    std::vector<Try> made(std::min(most, size_t(mostRuns())));
+    std::vector<PathTrace::SceneCopy> copies(made.size());
+    {
+        const RoughBlends coarser(rough);
+        for (size_t i = 0; i < made.size(); ++i) {
+            const Values values = which(i);
+            QVector<SceneObject> objects;
+            QString error;
+            if (!apply(values, &objects, &error))
+                continue;
+            made[i].views.resize(m_sights.size());
+            made[i].good = true;
+            for (size_t v = 0; v < m_sights.size(); ++v)
+                made[i].good = made[i].good && eyeAt(objects, values, v, &made[i].views[v]);
+            copies[i] = PathTrace::SceneCopy::of(objects, m_scratch.environment());
+            addMade(copies[i]);
+        }
+    }
+    std::atomic<size_t> next{0};
+    inRuns(qsizetype(made.size()), 1, [&](qsizetype, qsizetype, int) {
+        for (size_t i = next++; i < made.size(); i = next++)
+            if (made[i].good)
+                made[i].scene = std::make_shared<const Scene>(copies[i], m_shapes);
+    });
+    return made;
+}
+
+bool Fitter::lay(const Values &values, Laying *laying) {
+    QVector<SceneObject> objects;
+    QString error;
+    if (!apply(values, &objects, &error))
+        return false;
+    std::vector<View> views(m_sights.size());
+    for (size_t v = 0; v < m_sights.size(); ++v)
+        if (!eyeAt(objects, values, v, &views[v]))
+            return false;
+    *laying = Laying(objects, PathTrace::SceneCopy::of(objects, m_scratch.environment()), std::move(views));
+    addMade(laying->copy);
+    return true;
+}
+
 Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) {
-    Asked asked;
+    // The edges of each view, and which are of one object: where the picture has
+    // those is looked for together.
+    struct Group {
+        size_t view;
+        bool shadow;
+        QVector<int> places;
+        ObjectMatch match;
+        std::vector<Pull> pulls;
+    };
+    std::vector<Scene::Seen> seen;
+    std::vector<QVector<int>> every(m_sights.size());
+    std::vector<Group> groups;
     for (size_t v = 0; v < m_sights.size(); ++v) {
         const View &view = now.views[v];
-        const Picture &picture = m_sights[v].picture;
-        const int grid = std::max(1, view.size.width() / (reach > 0 || coarsest > 1 ? 420 : 640));
+        const int grid = view.every(reach > 0 || coarsest > 1 ? 420 : 640);
         const int each = std::clamp(int(9000 / (std::max<qsizetype>(m_named.size(), 1) * qsizetype(m_sights.size()))), 40, 200);
-        const Scene::Seen seen = now.scene->look(view, int(v), grid, each);
-        QMap<QPair<int, bool>, QVector<int>> groups;
-        QVector<int> every;
-        for (int i = 0; i < int(seen.edges.size()); ++i) {
-            const bool shadow = seen.edges[i].kind == Edge::Shadow;
-            if ((shadow ? !part.shadows : !part.outlines) || part.without.contains(seen.edges[i].owner))
+        seen.push_back(now.scene->look(view, int(v), grid, each));
+        const QVector<Edge> &edges = std::as_const(seen.back().edges);
+        QMap<QPair<int, bool>, QVector<int>> own;
+        for (int i = 0; i < int(edges.size()); ++i) {
+            const bool shadow = edges[i].kind == Edge::Shadow;
+            if ((shadow ? !part.shadows : !part.outlines) || part.without.contains(edges[i].owner))
                 continue;
-            groups[{seen.edges[i].owner, shadow}] << i;
-            every << i;
+            own[{edges[i].owner, shadow}] << i;
+            every[v] << i;
         }
-        std::vector<Pull> pulls(size_t(seen.edges.size()));
-        ObjectMatch all;
-        if (reach > 0) {
-            std::vector<Pull> ignored(pulls.size());
-            place(picture, seen.edges, every, reach, &all, &ignored, nullptr, coarsest);
-        }
-        const QList<QVector<int>> lists = groups.values();
-        std::vector<ObjectMatch> matches(size_t(lists.size()));
-        std::atomic<int> next{0};
-        inRuns(mostRuns(), 1, [&](qsizetype, qsizetype, int) {
-            for (int k = next++; k < lists.size(); k = next++) {
-                std::vector<Pull> found(pulls.size());
-                place(picture, seen.edges, lists[k], reach, &matches[size_t(k)], &found, reach > 0 ? &all.laid : nullptr, coarsest);
-                for (const int i : lists[k])
-                    pulls[size_t(i)] = found[size_t(i)];
-            }
+        for (auto it = own.cbegin(); it != own.cend(); ++it)
+            groups.push_back({v, it.key().second, it.value(), {}, {}});
+        add(double(seen.back().hits.size()) * 0.15 + double(edges.size()) * (reach > 0 ? 130 : 5));
+    }
+    const auto share = [](size_t count, const auto &work) {
+        std::atomic<size_t> next{0};
+        inRuns(qsizetype(count), 1, [&](qsizetype, qsizetype, int) {
+            for (size_t i = next++; i < count; i = next++)
+                work(i);
         });
+    };
+    // Where all of a view goes together says where to look for each of its things.
+    std::vector<ObjectMatch> all(m_sights.size());
+    if (reach > 0)
+        share(m_sights.size(), [&](size_t v) {
+            if (std::count_if(groups.cbegin(), groups.cend(), [&](const Group &group) { return group.view == v; }) < 2)
+                return;
+            std::vector<Pull> ignored(size_t(seen[v].edges.size()));
+            place(m_sights[v].picture, std::as_const(seen)[v].edges, every[v], reach, &all[v], &ignored, nullptr, coarsest);
+        });
+    share(groups.size(), [&](size_t k) {
+        Group &group = groups[k];
+        group.pulls.resize(size_t(seen[group.view].edges.size()));
+        place(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, group.places, reach, &group.match, &group.pulls, reach > 0 ? &all[group.view].laid : nullptr, coarsest);
+    });
+
+    Asked asked;
+    size_t next = 0;
+    for (size_t v = 0; v < m_sights.size(); ++v) {
+        const Picture &picture = m_sights[v].picture;
+        const QVector<Edge> &edges = std::as_const(seen)[v].edges;
         std::vector<double> everyOff;
         const size_t first = asked.scale.size();
-        for (int k = 0; k < lists.size(); ++k) {
-            const ObjectMatch &match = matches[size_t(k)];
-            double trust = lists[k].size() < 4 ? 0 : match.edges && match.verdict != ObjectMatch::Little
+        for (; next < groups.size() && groups[next].view == v; ++next) {
+            const Group &group = groups[next];
+            const ObjectMatch &match = group.match;
+            double trust = group.places.size() < 4 ? 0 : match.edges && match.verdict != ObjectMatch::Little
                                      ? std::clamp((match.found - match.byChance) / std::max(0.2, 1 - match.byChance) * 1.3, 0.03, 1.0) : 0.1;
-            if (groups.keys()[k].second && !part.farShadows) {
+            if (group.shadow && !part.farShadows) {
                 double chance = 0;
-                const double share = shareFound(picture, seen.edges, lists[k], Laid{}, 4, &chance);
+                const double share = shareFound(picture, edges, group.places, Laid{}, 4, &chance);
                 trust *= isFound(share, chance) ? 0.5 : 0;
             }
             std::vector<double> off;
-            for (const int i : lists[k])
-                if (pulls[size_t(i)].found)
-                    off.push_back(std::abs(pulls[size_t(i)].at));
+            for (const int i : group.places)
+                if (group.pulls[size_t(i)].found)
+                    off.push_back(std::abs(group.pulls[size_t(i)].at));
             // One that is far off as a whole counts as a whole.
             const double scale = std::max(1.0, 2 * middleOf(off, 0.6));
             everyOff.insert(everyOff.end(), off.begin(), off.end());
             QHash<QPair<int, int>, int> squares;
-            for (const int i : lists[k]) {
-                const Edge &edge = seen.edges[i];
+            for (const int i : group.places) {
+                const Edge &edge = edges[i];
                 const auto square = qMakePair(int(edge.x / 40), int(edge.y / 40));
                 if (!squares.contains(square))
                     squares.insert(square, asked.clusters++);
                 asked.edges << edge;
-                asked.wanted.push_back(pulls[size_t(i)].at);
-                asked.trusted.push_back(pulls[size_t(i)].found ? trust : 0);
+                asked.wanted.push_back(group.pulls[size_t(i)].at);
+                asked.trusted.push_back(group.pulls[size_t(i)].found ? trust : 0);
                 asked.cluster.push_back(squares.value(square));
                 asked.scale.push_back(scale);
             }
@@ -295,21 +395,114 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
         if (asked.trusted[i] > 0.2)
             off.push_back(std::abs(asked.wanted[i]));
     asked.typical = middleOf(off), asked.far = middleOf(off, 0.85);
+    if (tell) {
+        double on = 0, count = 0;
+        for (size_t v = 0; v < m_sights.size(); ++v)
+            on += shareFound(m_sights[v].picture, std::as_const(seen)[v].edges, every[v], Laid{}, onPixels, nullptr) * double(every[v].size()), count += double(every[v].size());
+        asked.on = on / std::max(count, 1.0);
+    }
     return asked;
 }
 
-std::vector<float> Fitter::slopes(const Values &values, const Asked &asked, bool bothWays, const Part &part) {
+std::vector<float> Fitter::slopes(const Try &now, const Values &values, const Asked &asked, bool bothWays, const Part &part) {
     const size_t count = size_t(asked.edges.size()), n = values.size();
     std::vector<float> rows(count * n, 0);
-    const double wish = std::clamp(asked.typical / 3, 1.0, 5.0);
-    std::vector<char> done(n, 0);
+    std::vector<char> done(n, 0); // Those not asked, and those told.
     for (size_t k = 0; k < n; ++k)
         done[k] = !part.open[k];
+    // Skins are only made where something else may go by them: a dish that
+    // stands on one. A number that changes nothing but a skin does without.
+    Laying at, kept;
+    bool good;
+    {
+        const RoughBlends coarser(roughest);
+        good = lay(values, &at);
+    }
+    if (std::find(m_skins.cbegin(), m_skins.cend(), 1) != m_skins.cend()) {
+        const RoughBlends none(0);
+        good = good && lay(values, &kept);
+    }
+    if (good) {
+        const Moves moves(*now.scene, now.views, at, asked.edges, asked.trusted);
+        add(double(count) * 2);
+        const double wish = std::clamp(asked.typical / 3, 1.0, 5.0);
+        struct Job {
+            size_t number;
+            double step = 0;
+            Laying other;
+            std::vector<float> off;
+            bool told = false;
+        };
+        // Each is changed by so little that things go half a pixel, which takes
+        // another go for one of which that isn't known yet.
+        std::vector<size_t> left;
+        for (size_t k = 0; k < n; ++k)
+            if (!done[k])
+                left.push_back(k);
+        for (int round = 0; round < 4 && !left.empty(); ++round) {
+            std::vector<size_t> again;
+            for (size_t begin = 0; begin < left.size(); begin += size_t(mostRuns())) {
+                std::vector<Job> jobs;
+                for (size_t i = begin; i < std::min(left.size(), begin + size_t(mostRuns())); ++i) {
+                    const size_t k = left[i];
+                    const OpenNumber &number = m_numbers[qsizetype(k)];
+                    const double range = number.most - number.least;
+                    if (m_steps[k] <= 0)
+                        m_steps[k] = range / 400 * wish;
+                    Job job;
+                    job.number = k;
+                    const double step = std::clamp(m_steps[k] / wish / 2, range * 1e-7, range / 20);
+                    Values other = values;
+                    other[k] += values[k] + step > number.most ? -step : step;
+                    job.step = other[k] - values[k];
+                    const RoughBlends coarser(m_skins[k] ? 0 : roughest);
+                    if (lay(other, &job.other))
+                        jobs.push_back(std::move(job));
+                }
+                std::atomic<size_t> next{0};
+                inRuns(qsizetype(jobs.size()), 1, [&](qsizetype, qsizetype, int) {
+                    for (size_t j = next++; j < jobs.size(); j = next++) {
+                        jobs[j].off.resize(count);
+                        jobs[j].told = moves.to(m_skins[jobs[j].number] ? kept : at, jobs[j].other, jobs[j].off.data());
+                    }
+                });
+                for (const Job &job : jobs) {
+                    add(double(count) * 0.5);
+                    if (!job.told)
+                        continue;
+                    const size_t k = job.number;
+                    std::vector<double> far;
+                    for (const float off : job.off)
+                        if (std::abs(off) > 1e-4f)
+                            far.push_back(double(std::abs(off)));
+                    const double typical = middleOf(far, 0.8), range = m_numbers[qsizetype(k)].most - m_numbers[qsizetype(k)].least;
+                    const double was = m_steps[k];
+                    m_steps[k] = std::clamp(typical > 0 ? was * std::clamp(0.5 / typical, 0.01, 100.0) : was * 20, range * 1e-6, range / 5);
+                    if (round < 3 && (typical > 2.5 || typical < 0.05) && std::abs(m_steps[k] / was - 1) > 0.2) {
+                        again.push_back(k);
+                        continue;
+                    }
+                    done[k] = 1;
+                    for (size_t i = 0; i < count; ++i)
+                        rows[i * n + k] = float(double(job.off[i]) / job.step);
+                }
+            }
+            left = std::move(again);
+        }
+    }
+    if (std::find(done.cbegin(), done.cend(), 0) != done.cend())
+        madeSlopes(values, asked, bothWays, std::move(done), &rows);
+    return rows;
+}
+
+void Fitter::madeSlopes(const Values &values, const Asked &asked, bool bothWays, std::vector<char> done, std::vector<float> *rows) {
+    const size_t count = size_t(asked.edges.size()), n = values.size();
+    const double wish = std::clamp(asked.typical / 3, 1.0, 5.0);
     for (int round = 0; round < 5; ++round) {
         struct Side {
             size_t number;
             double step;
-            Try made;
+            Values values;
         };
         std::vector<Side> sides;
         for (size_t k = 0; k < n; ++k) {
@@ -326,10 +519,7 @@ std::vector<float> Fitter::slopes(const Values &values, const Asked &asked, bool
                     continue;
                 Values other = values;
                 other[k] = to;
-                Try made = attempt(other);
-                if (!made.good)
-                    continue;
-                sides.push_back({k, to - values[k], std::move(made)});
+                sides.push_back({k, to - values[k], std::move(other)});
                 if (!bothWays)
                     break;
             }
@@ -338,20 +528,27 @@ std::vector<float> Fitter::slopes(const Values &values, const Asked &asked, bool
             break;
         std::vector<float> moved(sides.size() * count, NAN);
         const double step = std::max(0.5, wish / 3);
-        std::atomic<size_t> next{0};
-        constexpr size_t atOnce = 64;
-        inRuns(mostRuns(), 1, [&](qsizetype, qsizetype, int) {
-            for (size_t job = next++; job * atOnce < moved.size(); job = next++)
-                for (size_t j = job * atOnce; j < std::min(moved.size(), (job + 1) * atOnce); ++j) {
-                    const size_t i = j % count;
-                    if (asked.trusted[i] <= 0)
-                        continue;
-                    const Side &side = sides[j / count];
-                    double at;
-                    if (side.made.scene->follow(side.made.views[size_t(asked.edges[qsizetype(i)].view)], asked.edges[qsizetype(i)], 0, step, 8, &at))
-                        moved[j] = float(at);
-                }
-        });
+        // As many scenes side by side as there are threads and no more, for
+        // each holds all of its shapes.
+        for (size_t begin = 0; begin < sides.size(); begin += size_t(mostRuns())) {
+            const std::vector<Try> made = attempts(sides.size() - begin, [&](size_t i) { return sides[begin + i].values; });
+            std::atomic<size_t> next{0};
+            constexpr size_t atOnce = 64;
+            add(double(made.size() * count) * 2);
+            const size_t first = begin * count, last = first + made.size() * count;
+            inRuns(mostRuns(), 1, [&](qsizetype, qsizetype, int) {
+                for (size_t job = next++; first + job * atOnce < last; job = next++)
+                    for (size_t j = first + job * atOnce; j < std::min(last, first + (job + 1) * atOnce); ++j) {
+                        const size_t i = j % count;
+                        const Try &one = made[j / count - begin];
+                        if (asked.trusted[i] <= 0 || !one.good)
+                            continue;
+                        double at;
+                        if (one.scene->follow(one.views[size_t(asked.edges[qsizetype(i)].view)], asked.edges[qsizetype(i)], 0, step, 8, &at))
+                            moved[j] = float(at);
+                    }
+            });
+        }
         for (size_t k = 0; k < n; ++k) {
             if (done[k])
                 continue;
@@ -392,16 +589,16 @@ std::vector<float> Fitter::slopes(const Values &values, const Asked &asked, bool
                     if (const float at = moved[s * count + i]; !std::isnan(at))
                         (sides[s].step > 0 ? high : low) = sides[s].step, (sides[s].step > 0 ? highAt : lowAt) = at;
                 if (high > low)
-                    rows[i * n + k] = float((highAt - lowAt) / (high - low));
+                    (*rows)[i * n + k] = float((highAt - lowAt) / (high - low));
             }
             m_steps[k] = next;
         }
     }
-    return rows;
 }
 
-std::vector<double> Fitter::follow(const Try &made, const Asked &asked, const std::vector<double> &expected, double step) const {
+std::vector<double> Fitter::follow(const Try &made, const Asked &asked, const std::vector<double> &expected, double step) {
     std::vector<double> at(size_t(asked.edges.size()), NAN);
+    m_work += double(at.size()) * 10;
     inRuns(qsizetype(at.size()), 32, [&](qsizetype from, qsizetype to, int) {
         for (qsizetype i = from; i < to; ++i)
             if (double found; asked.trusted[size_t(i)] > 0
@@ -411,7 +608,7 @@ std::vector<double> Fitter::follow(const Try &made, const Asked &asked, const st
     return at;
 }
 
-bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved) {
+bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved, double rough, Try *there) {
     const size_t count = size_t(asked.edges.size()), n = values->size();
     std::vector<double> normal(n * n, 0), against(n, 0);
     double before = 0;
@@ -492,7 +689,7 @@ bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float
         Values to = *values;
         for (size_t a = 0; a < n; ++a)
             to[a] += step[a];
-        const Try made = attempt(to);
+        Try made = attempt(to, rough);
         if (!made.good)
             continue;
         const std::vector<double> at = follow(made, asked, expected, std::max(0.5, asked.typical / 6));
@@ -511,6 +708,7 @@ bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float
         if (after < before) {
             *values = to;
             *moved = std::min(shift, most);
+            *there = std::move(made);
             return true;
         }
     }
@@ -523,16 +721,21 @@ int Fitter::settle(Values *values, const Part &part, double enough, double reach
     const double farthest = reach;
     int round = 0, still = 0, settled = 0, coarsest = 8;
     bool fine = false;
-    for (; round < 40; ++round) {
-        const Try now = attempt(*values);
+    Try now;
+    double roughly = 0;
+    for (; round < 40 && !spent(); ++round) {
+        // The scene the last step led to, but for one that is too coarse by now.
+        if (const double rough = reach >= 16 ? 2 : 1; rough != std::exchange(roughly, rough) || !now.good)
+            now = attempt(*values, rough);
         if (!now.good)
             break;
         const Asked asked = ask(now, reach, coarsest, part);
-        const std::vector<float> rows = slopes(*values, asked, fine, part);
+        say(asked.on);
+        const std::vector<float> rows = slopes(now, *values, asked, fine, part);
         double moved = 0;
-        const bool better = improve(values, asked, rows, &moved);
-        talk("round %d reach %.0f coarsest %d edges %d typical %.2f far %.2f moved %.3f %s", round, reach, coarsest, int(asked.edges.size()), asked.typical,
-                    asked.far, moved, better ? "" : "no better");
+        const bool better = improve(values, asked, rows, &moved, roughly, &now);
+        talk("%.0f M done, round %d reach %.0f coarsest %d edges %d typical %.2f far %.2f on %.3f moved %.3f %s", m_work / 1e6, round, reach, coarsest, int(asked.edges.size()), asked.typical,
+                    asked.far, asked.on, moved, better ? "" : "no better");
         if (fine) {
             still = better && moved > enough ? 0 : still + 1;
             if (still >= (enough > 0.1 ? 1 : 2) || ++settled >= 12)
@@ -552,17 +755,37 @@ int Fitter::settle(Values *values, const Part &part, double enough, double reach
     return round;
 }
 
-double Fitter::roughly(const Values &values, const Part &part) {
-    const Try now = attempt(values);
-    if (!now.good)
-        return 1e9;
+std::vector<double> Fitter::roughly(const std::vector<Values> &all, const Part &part) {
+    std::vector<double> costs(all.size(), 1e9);
+    // Whether there is work left for more is asked after as many of them
+    // however many threads there are, so that it ends at the same one.
+    size_t made = 0;
+    for (size_t begin = 0; begin < all.size() && (begin % together > 0 || begin == 0 || !spent(0.7)); begin += made) {
+        say();
+        const std::vector<Try> batch = attempts(std::min(all.size() - begin, together - begin % together), [&](size_t i) { return all[begin + i]; }, 3);
+        made = batch.size();
+        std::atomic<size_t> next{0};
+        inRuns(qsizetype(batch.size()), 1, [&](qsizetype, qsizetype, int) {
+            for (size_t i = next++; i < batch.size(); i = next++)
+                if (batch[i].good)
+                    costs[begin + i] = roughlyOf(batch[i], part);
+        });
+        for (const Sight &sight : m_sights) {
+            const QSize size = sight.picture.size();
+            add(double(batch.size()) * (240.0 * 240 * size.height() / size.width() * 0.15 + 60 * 60));
+        }
+    }
+    return costs;
+}
+
+double Fitter::roughlyOf(const Try &now, const Part &part) const {
     double sum = 0;
     int count = 0;
     for (size_t v = 0; v < m_sights.size(); ++v) {
         const View &view = now.views[v];
         const Picture &picture = m_sights[v].picture;
-        const int grid = std::max(1, view.size.width() / 240);
-        const Scene::Seen seen = now.scene->look(view, int(v), grid, 60, false);
+        const int grid = view.every(240);
+        const Scene::Seen seen = now.scene->look(view, int(v), grid, 60, false, true);
         const int scale = std::max(2, 4 * view.size.width() / 1280);
         const float most = view.size.width() / 50.0f;
         QHash<int, QPair<double, int>> each;
@@ -598,7 +821,7 @@ Fitter::Share Fitter::finely(const Values &values, const Part &part) {
     Share sum{0, 0};
     int count = 0;
     for (size_t v = 0; v < m_sights.size(); ++v) {
-        const Scene::Seen seen = now.scene->look(now.views[v], int(v), std::max(1, now.views[v].size.width() / 640), 80, part.shadows);
+        const Scene::Seen seen = now.scene->look(now.views[v], int(v), now.views[v].every(640), 80, part.shadows);
         QMap<int, QVector<int>> each;
         for (int i = 0; i < int(seen.edges.size()); ++i)
             if (!part.without.contains(seen.edges[i].owner) && (seen.edges[i].kind == Edge::Shadow ? part.shadows : part.outlines))
@@ -633,7 +856,7 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
     const size_t n = values.size();
     const Try now = attempt(values);
     const Asked asked = ask(now, 0, 1, everything());
-    const std::vector<float> rows = slopes(values, asked, true, everything());
+    const std::vector<float> rows = slopes(now, values, asked, true, everything());
     const size_t count = size_t(asked.edges.size());
     std::vector<double> normal(n * n, 0), scores(size_t(asked.clusters) * n, 0);
     double squares = 0, weights = 0;
@@ -789,36 +1012,80 @@ Scene Fitter::without(const Values &values, const QSet<int> &rows) {
     return Scene(PathTrace::SceneCopy::of(objects, m_scratch.environment()), m_shapes);
 }
 
-void Fitter::sort(const Values &start, const QVector<SceneObject> &objects) {
-    for (size_t k = 0; k < start.size(); ++k) {
+void Fitter::sort(const Values &start) {
+    const RoughBlends coarser(roughest);
+    const size_t n = start.size();
+    QVector<SceneObject> objects;
+    QString why;
+    apply(start, &objects, &why);
+    m_of.assign(n, Things), m_skins.assign(n, 0), m_changes.assign(n, {});
+    const auto changed = [&](size_t k) {
         const OpenNumber &number = m_numbers[qsizetype(k)];
-        Of of = number.op < 0 ? Eyes : Things;
-        QSet<int> moved;
-        Values other = start;
         const double room = (number.most - number.least) * 0.1;
-        other[k] += other[k] + room > number.most ? -room : room;
-        QVector<SceneObject> then;
-        QString error;
-        if (number.op >= 0 && apply(other, &then, &error) && then.size() == objects.size()) {
-            bool things = false, lights = false, eyes = false;
-            for (qsizetype row = 0; row < then.size(); ++row) {
-                const SceneObject &a = objects[row], &b = then[row];
-                // Shapes made anew are never the same data, so one that is told apart by its points.
-                const bool same = a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.fieldOfView == b.fieldOfView && a.visible == b.visible
-                               && (!a.hasMesh() || drawnMesh(a).vertices == drawnMesh(b).vertices);
-                if (same)
-                    continue;
-                if (b.hasMesh())
-                    things = true, moved.insert(int(row));
-                else
-                    (b.isCamera() ? eyes : lights) = true;
-            }
-            of = things ? Things : eyes ? Eyes : lights ? Lights : Things;
+        return start[k] + room > number.most ? start[k] - room : start[k] + room;
+    };
+    // What another scene differs in. Shapes made anew are never the same data,
+    // so one that is told apart by its points.
+    struct Differs {
+        QSet<int> things;
+        bool lights = false, eyes = false, moves = false;
+    };
+    const auto differs = [&](const QVector<SceneObject> &then) {
+        Differs found;
+        for (qsizetype row = 0; row < then.size(); ++row) {
+            const SceneObject &a = objects[row], &b = then[row];
+            const bool still = a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.visible == b.visible;
+            if (still && a.fieldOfView == b.fieldOfView && (!a.hasMesh() || drawnMesh(a).vertices == drawnMesh(b).vertices))
+                continue;
+            if (b.hasMesh())
+                found.things.insert(int(row)), found.moves |= !still;
+            else
+                (b.isCamera() ? found.eyes : found.lights) = true;
         }
-        m_of.push_back(of);
-        m_changing += moved;
-        m_changes.push_back(moved);
+        return found;
+    };
+    // The numbers of a blend's parts, all of one blend changed together: where
+    // nothing else goes by its skin, each of them changes that and no more, and
+    // needn't be tried.
+    const QJsonArray ops = m_open.with(ownOf(start));
+    QMap<QString, QVector<size_t>> blends;
+    for (size_t k = 0; k < n; ++k)
+        if (const QJsonObject op = ops.at(m_numbers[qsizetype(k)].op).toObject(); m_numbers[qsizetype(k)].op >= 0 && op.value("op").toString() == "blend" && op.contains("part"))
+            blends[op.value("object").toVariant().toString()] << k;
+    std::vector<char> known(n, 0);
+    for (const QVector<size_t> &those : std::as_const(blends)) {
+        Values other = start;
+        for (const size_t k : those)
+            other[k] = changed(k);
+        QVector<SceneObject> then;
+        if (!apply(other, &then, &why) || then.size() != objects.size())
+            continue;
+        const Differs all = differs(then);
+        if (all.things.size() != 1 || all.moves || all.eyes || all.lights)
+            continue;
+        const SceneObject &object = then[*all.things.cbegin()];
+        if (!object.mesh.blend || !object.modifiers.isEmpty())
+            continue;
+        for (const size_t k : those)
+            known[k] = 1, m_skins[k] = 1, m_changes[k] = all.things;
     }
+    for (size_t k = 0; k < n; ++k) {
+        const OpenNumber &number = m_numbers[qsizetype(k)];
+        if (number.op < 0)
+            m_of[k] = Eyes;
+        if (known[k] || number.op < 0)
+            continue;
+        Values other = start;
+        other[k] = changed(k);
+        QVector<SceneObject> then;
+        if (!apply(other, &then, &why) || then.size() != objects.size())
+            continue;
+        const Differs found = differs(then);
+        m_changes[k] = found.things;
+        m_of[k] = !found.things.isEmpty() ? Things : found.eyes ? Eyes : found.lights ? Lights : Things;
+    }
+    for (const QSet<int> &rows : m_changes)
+        m_changing += rows;
 }
 
 bool Fitter::apply(const Values &values, QVector<SceneObject> *objects, QString *error) {

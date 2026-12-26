@@ -1,14 +1,17 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QSet>
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <vector>
 
 #include "backend.h"
 #include "matchfit.h"
+#include "matchmoves.h"
 
 // The insides of a fit (see matchfit.h): one scene in many sets of numbers, how
 // far the edges of each are from the pictures', and the ways from one set to a
@@ -37,6 +40,9 @@ double halton(int i, int base);
 
 using Values = std::vector<double>;
 
+// So many sets of numbers are tried between two looks at how much work is left.
+constexpr size_t together = 16;
+
 // Which numbers may change for now, and which of the scene's edges are heeded.
 struct Part {
     std::vector<char> open;
@@ -62,6 +68,7 @@ struct Asked {
     std::vector<int> cluster;    // Edges that err together, as neighbours on one thing do.
     int clusters = 0;
     double typical = 0, far = 0; // The middle one of what is wanted, and the larger ones.
+    double on = -1;              // The share of them that lies on the picture's, if anybody is told.
     std::vector<double> scale;   // From about here on an edge counts for less, by how far off its own object is.
     double cost(size_t i, double off) const {
         const double squared = off * off;
@@ -78,9 +85,20 @@ class Fitter {
 public:
     Fitter(const Backend &backend, double frame, const OpenOps &open, std::vector<Sight> &sights) : m_base(backend), m_frame(frame), m_open(open), m_sights(sights) {
         m_scratch.keepNoHistory();
+        m_since.start();
         for (const OpenNumber &number : open.numbers())
             m_numbers << number;
     }
+
+    // What it has done so far, in about microseconds of a laptop of 2026. It is
+    // counted by what is made and looked at and not by the clock, so that a fit
+    // that ends for it ends with the same numbers wherever it is done.
+    double work() const { return m_work; }
+    // Whether it has done this share of all it may.
+    bool spent(double share = 1) const { return m_work >= share * mostWork; }
+    double mostWork = 60e6;
+    // Is told every few seconds how it goes.
+    std::function<void(const QString &)> tell;
 
     const QVector<OpenNumber> &numbers() const { return m_numbers; }
     qsizetype own() const { return m_open.numbers().size(); }
@@ -121,22 +139,32 @@ public:
     // Whether enough of them say where that picture is taken from.
     bool isPinned(size_t v) const { return std::count(m_pinned.cbegin(), m_pinned.cend(), int(v)) >= 4; }
 
-    Try attempt(const Values &values);
+    // `rough`: how many times coarser the skins of blends are, for where a
+    // pixel more or less doesn't matter yet.
+    Try attempt(const Values &values, double rough = 1);
+
+    // The first of these, as many as there are threads, made side by side.
+    std::vector<Try> attempts(size_t most, const std::function<Values(size_t)> &which, double rough = 1);
 
     // The scene's edges and where the picture has them, looked for up to
     // `reach` pixels away.
     Asked ask(const Try &now, double reach, int coarsest, const Part &part);
 
     // How far each edge goes for each number, in pixels for one of it: a row
-    // for each edge. The numbers' own steps are such that things move a pixel
-    // or so, and are kept for the next time.
-    std::vector<float> slopes(const Values &values, const Asked &asked, bool bothWays, const Part &part);
+    // for each edge. Most of it is told by where each point of a shape goes (see
+    // matchmoves.h). A number that has a shape made of other faces is asked by
+    // making the scene again, with steps such that things move a pixel or so,
+    // which are kept for the next time.
+    std::vector<float> slopes(const Try &now, const Values &values, const Asked &asked, bool bothWays, const Part &part);
+    // Those of these numbers alone, all of them by making the scene again.
+    void madeSlopes(const Values &values, const Asked &asked, bool bothWays, std::vector<char> done, std::vector<float> *rows);
 
     // Where the edges are with other numbers, those lost as NAN.
-    std::vector<double> follow(const Try &made, const Asked &asked, const std::vector<double> &expected, double step) const;
+    std::vector<double> follow(const Try &made, const Asked &asked, const std::vector<double> &expected, double step);
 
-    // One step from these numbers toward what is asked. False when none is better.
-    bool improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved);
+    // One step from these numbers toward what is asked, and the scene there.
+    // False when none is better.
+    bool improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved, double rough, Try *there);
 
     // From these numbers to the best near them, the edges looked for from far
     // off at first and nearer each time.
@@ -144,7 +172,9 @@ public:
 
     // How badly the scene's edges lie, seen small and quickly, to choose among
     // many sets of numbers: 0 to 1, each object as much as another.
-    double roughly(const Values &values, const Part &part);
+    double roughly(const Values &values, const Part &part) { return roughly(std::vector<Values>{values}, part)[0]; }
+    // The same of many, side by side; those there is no more work for are the worst.
+    std::vector<double> roughly(const std::vector<Values> &all, const Part &part);
 
     // Of the scene's edges, the share that lies on the picture's as it is, each
     // object as much as another.
@@ -190,7 +220,7 @@ private:
     Scene without(const Values &values, const QSet<int> &rows);
 
     // Says of each number what it changes, by changing it.
-    void sort(const Values &start, const QVector<SceneObject> &objects);
+    void sort(const Values &start);
 
     struct Side {
         View view;
@@ -198,6 +228,15 @@ private:
     };
 
     bool apply(const Values &values, QVector<SceneObject> *objects, QString *error);
+    // The same with nothing made to throw rays at. False when it can't be.
+    bool lay(const Values &values, Laying *laying);
+
+    void add(double work) { m_work += work; }
+    // The same for what shapes of the scene had to be made anew.
+    void addMade(const PathTrace::SceneCopy &copy);
+    // Says how it goes, if it is time to: what share of the edges is in place, if that is known.
+    void say(double on = -1);
+    double roughlyOf(const Try &now, const Part &part) const;
 
     const Backend &m_base;
     double m_frame;
@@ -209,7 +248,12 @@ private:
     QVector<OpenNumber> m_numbers; // The operations', then the sides' own.
     std::vector<Side> m_sides;
     std::vector<double> m_steps;
+    QVector<PolyMesh> m_held; // The shapes the scene had when the fit began,
+    QSet<const void *> m_there; // and where their points are.
+    double m_work = 0, m_said = 0, m_on = -1, m_onFirst = -1;
+    QElapsedTimer m_since;
     std::vector<Of> m_of;
+    std::vector<char> m_skins; // Whether it changes the skin of a blend and nothing else.
     QVector<int> m_pinned; // The view of each pin.
     QSet<int> m_changing; // Objects that some number changes.
     std::vector<QSet<int>> m_changes; // The same for each number.

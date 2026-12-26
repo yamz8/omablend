@@ -102,12 +102,15 @@ struct Fitted {
     QStringList astray;   // The objects that don't, though,
     QStringList doubtful; // and those of which only a part is found.
     int rounds = 0, starts = 0;
+    bool early = false; // Whether it had done all it may before it was through.
 };
 
 // False with *error a sentence, and *failedAt the operation it is about, or -1.
 // A picture whose plain rim the scene has things behind is no longer taken for
-// one of things on nothing.
-bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vector<Sight> &sights, Fitted *fitted, QString *error, int *failedAt);
+// one of things on nothing. After some seconds `tell` is told now and then how
+// it goes. `effort` is how much work it may do, 1 being the usual.
+bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vector<Sight> &sights, Fitted *fitted, QString *error, int *failedAt,
+         const std::function<void(const QString &)> &tell = {}, double effort = 1);
 
 QString stateName(FittedNumber::State state);
 QJsonObject toJson(const Fitted &fitted);
