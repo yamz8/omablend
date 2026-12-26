@@ -1176,7 +1176,17 @@ public:
     Q_INVOKABLE bool moveKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool copyKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool deleteKeys(const QList<int> &frames);
+    // An ease is said as keyEase() says it: a name, or "[0.3, 0, 0.1, 1]".
     Q_INVOKABLE bool setKeyEase(const QList<int> &frames, const QString &ease);
+    // A curve being pulled about, as previewTransform() for a transform: shown
+    // live, any number of times, then made one step or put back.
+    Q_INVOKABLE void previewKeyEase(const QList<int> &frames, const QString &ease);
+    Q_INVOKABLE void commitKeyEase();
+    Q_INVOKABLE void cancelKeyEase();
+    // What an ease looks like: "points" from (0, 0) to (1, 1), the share of the
+    // way over the share of the time, and "handles", the four numbers it is
+    // shaped from (see curveNear()). Smooth's for "" and for what is no ease.
+    Q_INVOKABLE QVariantMap easeCurve(const QString &ease) const;
     // The ease the selected objects' keys at these frames share, or "" when
     // they differ or there are none: the timeline's `ease`. One of a key's own
     // is given by its four numbers, "[0.3, 0, 0.1, 1]".
