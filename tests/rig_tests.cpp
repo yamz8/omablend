@@ -698,7 +698,7 @@ private slots:
         scene.cancelTransform(lead.id);
         QCOMPARE(named(scene.objects(), "Dog").position.x(), 2.0f);
 
-        apply(scene, "[{'op':'key','object':'Lead','channel':'position','keys':[{'frame':1,'value':[3,0,0],'ease':'linear'},{'frame':9,'value':[11,0,0]}]},{'op':'timing','first':1,'last':9}]");
+        apply(scene, "[{'op':'key','object':'Lead','channel':'position','keys':[{'frame':1,'value':[3,0,0],'ease':'linear'},{'frame':9,'value':[11,0,0]}]},{'op':'scene','first':1,'last':9}]");
         const QVector<SceneObject> objects = scene.storedObjects();
         int row = 0;
         while (objects[row].name != "Dog")
