@@ -11,6 +11,7 @@
 
 #include "attributes.h"
 #include "bevelcore.h"
+#include "parallel.h"
 
 namespace {
 
@@ -58,16 +59,27 @@ public:
             first.push_back(int(from.size()));
         }
         twin.assign(from.size(), -1);
-        std::vector<int> order(from.size());
-        std::iota(order.begin(), order.end(), 0);
         const auto ends = [&](int side) {
             const int a = from[size_t(side)], b = to(side);
             return std::pair<int, int>(std::min(a, b), std::max(a, b));
         };
-        std::sort(order.begin(), order.end(), [&](int a, int b) {
-            const std::pair<int, int> x = ends(a), y = ends(b);
-            return x != y ? x < y : a < b;
-        });
+        // In order of the lower end, the other end and the side. The first is by
+        // counting, as a mesh whose points move has this done at every frame.
+        int points = 0;
+        for (int corner : from)
+            points = std::max(points, corner + 1);
+        std::vector<int> begin(size_t(points) + 1, 0), order(from.size());
+        for (int side = 0; side < count(); ++side)
+            ++begin[size_t(ends(side).first) + 1];
+        std::partial_sum(begin.begin(), begin.end(), begin.begin());
+        std::vector<int> next(begin.begin(), begin.end() - 1);
+        for (int side = 0; side < count(); ++side)
+            order[size_t(next[size_t(ends(side).first)]++)] = side;
+        for (int point = 0; point < points; ++point)
+            std::sort(order.begin() + begin[size_t(point)], order.begin() + begin[size_t(point) + 1], [&](int a, int b) {
+                const int x = ends(a).second, y = ends(b).second;
+                return x != y ? x < y : a < b;
+            });
         for (size_t i = 0; i < order.size();) {
             size_t end = i + 1;
             const std::pair<int, int> edge = ends(order[i]);
@@ -956,9 +968,10 @@ namespace {
 // Which way a corner goes to be a unit from each of the planes beside it,
 // each a normal and a weight: as near as there is, and no further along the
 // planes than it has to.
-Vec cornerWay(const std::vector<std::pair<Vec, double>> &planes) {
+Vec cornerWay(const std::pair<Vec, double> *planes, int count) {
     double m[3][3] = {}, turn[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, right[3] = {}, whole = 0;
-    for (const auto &[n, weight] : planes) {
+    for (int plane = 0; plane < count; ++plane) {
+        const auto &[n, weight] = planes[plane];
         const double c[3] = {n.x, n.y, n.z};
         for (int i = 0; i < 3; ++i) {
             right[i] += weight * c[i];
@@ -1018,33 +1031,50 @@ EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options) {
         areas.push_back(areaOf(mesh, weave, f));
     const std::vector<char> slivers = sliversOf(mesh, weave, areas);
 
-    std::vector<std::vector<std::pair<Vec, double>>> planes(static_cast<size_t>(points));
-    for (int s = 0; s < weave.count(); ++s) {
-        const int f = weave.faceOf[size_t(s)], v = weave.from[size_t(s)];
-        if (slivers[size_t(f)])
-            continue;
-        const Vec here(mesh.vertices[v]);
-        const Vec out = Vec(mesh.vertices[weave.to(s)]) - here, in = Vec(mesh.vertices[weave.from[size_t(weave.previous(s))]]) - here;
-        const Vec normal = unit(areas[size_t(f)]);
-        double angle = std::atan2(dot(cross(out, in), normal), dot(out, in));
-        if (angle < 0)
-            angle += 2 * 3.14159265358979323846;
-        planes[size_t(v)].push_back({normal, angle});
-    }
+    // The planes beside each corner, one after the other: those of corner v from
+    // begin[v] on. Where each side's goes is told first, so that all can be worked
+    // out at once.
+    std::vector<int> begin(size_t(points) + 1, 0), placeOf(size_t(weave.count()), -1);
+    for (int s = 0; s < weave.count(); ++s)
+        if (!slivers[size_t(weave.faceOf[size_t(s)])])
+            ++begin[size_t(weave.from[size_t(s)]) + 1];
+    std::partial_sum(begin.begin(), begin.end(), begin.begin());
+    std::vector<int> next(begin.begin(), begin.end() - 1);
+    for (int s = 0; s < weave.count(); ++s)
+        if (!slivers[size_t(weave.faceOf[size_t(s)])])
+            placeOf[size_t(s)] = next[size_t(weave.from[size_t(s)])]++;
+    std::vector<std::pair<Vec, double>> planes(static_cast<size_t>(begin.back()));
+    inRuns(weave.count(), 8000, [&](qsizetype from, qsizetype to, int) {
+        for (int s = int(from); s < int(to); ++s) {
+            if (placeOf[size_t(s)] < 0)
+                continue;
+            const Vec here(mesh.vertices[weave.from[size_t(s)]]);
+            const Vec out = Vec(mesh.vertices[weave.to(s)]) - here, in = Vec(mesh.vertices[weave.from[size_t(weave.previous(s))]]) - here;
+            const Vec normal = unit(areas[size_t(weave.faceOf[size_t(s)])]);
+            double angle = std::atan2(dot(cross(out, in), normal), dot(out, in));
+            if (angle < 0)
+                angle += 2 * 3.14159265358979323846;
+            planes[size_t(placeOf[size_t(s)])] = {normal, angle};
+        }
+    });
     std::vector<Vec> ways(static_cast<size_t>(points));
-    for (int v = 0; v < points; ++v) {
-        Vec mean;
-        for (const auto &[normal, weight] : planes[size_t(v)])
-            mean = mean + normal * weight;
-        ways[size_t(v)] = unit(mean);
-        if (!options.even)
-            continue;
-        Vec way = cornerWay(planes[size_t(v)]);
-        if (const double l = length(way); l > furthestCorner)
-            way = way * (furthestCorner / l);
-        if (length(way) > 0)
-            ways[size_t(v)] = way;
-    }
+    inRuns(points, 2000, [&](qsizetype from, qsizetype to, int) {
+        for (int v = int(from); v < int(to); ++v) {
+            const std::pair<Vec, double> *beside = planes.data() + begin[size_t(v)];
+            const int count = begin[size_t(v) + 1] - begin[size_t(v)];
+            Vec mean;
+            for (int plane = 0; plane < count; ++plane)
+                mean = mean + beside[plane].first * beside[plane].second;
+            ways[size_t(v)] = unit(mean);
+            if (!options.even)
+                continue;
+            Vec way = cornerWay(beside, count);
+            if (const double l = length(way); l > furthestCorner)
+                way = way * (furthestCorner / l);
+            if (length(way) > 0)
+                ways[size_t(v)] = way;
+        }
+    });
 
     // Nothing may move so far that a side of a face turns round, or the face
     // turns over. Where the two ends of a side go nearly the same way, as
@@ -1057,7 +1087,7 @@ EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options) {
     struct Wall {
         double far;
         std::vector<int> up;                   // Which corners are together,
-        std::vector<std::vector<int>> members; // and all of each lot by one of them.
+        std::vector<std::vector<int>> members; // and all of each lot by one of them, or none where it is alone.
         std::vector<Vec> place;
         std::vector<char> moved;
         int of(int v) {
@@ -1074,13 +1104,13 @@ EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options) {
         }
         Wall wall{far, std::vector<int>(size_t(points)), {}, {}, {}};
         std::iota(wall.up.begin(), wall.up.end(), 0);
-        for (int v = 0; v < points; ++v) {
-            wall.members.push_back({v});
+        wall.members.resize(size_t(points));
+        wall.place.reserve(size_t(points));
+        for (int v = 0; v < points; ++v)
             wall.place.push_back(Vec(mesh.vertices[v]) + ways[size_t(v)] * far);
-        }
         const auto giveWay = [&](int v, double by) {
             v = wall.of(v);
-            Vec home;
+            Vec home = wall.members[size_t(v)].empty() ? Vec() + Vec(mesh.vertices[v]) : Vec();
             for (int one : wall.members[size_t(v)])
                 home = home + Vec(mesh.vertices[one]) * (1.0 / double(wall.members[size_t(v)].size()));
             wall.place[size_t(v)] = home + (wall.place[size_t(v)] - home) * by;
@@ -1105,6 +1135,9 @@ EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options) {
                         continue;
                     turned = true;
                     if (dot(unit(ways[size_t(a)]), unit(ways[size_t(b)])) > 0.8 || l2 < thickness * thickness) {
+                        for (int one : {x, y})
+                            if (wall.members[size_t(one)].empty())
+                                wall.members[size_t(one)].push_back(one);
                         std::vector<int> &more = wall.members[size_t(x)], &less = wall.members[size_t(y)];
                         const double share = double(more.size()) / double(more.size() + less.size());
                         const Vec middle = wall.place[size_t(x)] * share + wall.place[size_t(y)] * (1 - share);
