@@ -9,9 +9,11 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QQuickItemGrabResult>
+#include <QSemaphore>
 #include <QSignalSpy>
 
 #include "builtinrecipes.h"
+#include "falljob.h"
 #include "gpu.h"
 #include "offscreenrender.h"
 #include "recipe.h"
@@ -66,6 +68,25 @@ struct CurveScene {
         return QTest::qWaitFor([&] { return editor()->property("opened").toBool(); });
     }
 };
+
+// Keeps a picture of the window, where they are asked for. Of the items, as an
+// offscreen window's own surface never grows past the size it began with; its
+// ground is no item.
+bool picture(const Flow &w, const QString &name) {
+    if (s_out.isEmpty())
+        return true;
+    const auto grab = w.window->contentItem()->grabToImage();
+    QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);
+    if (!grab || !ready.wait())
+        return false;
+    QImage whole(grab->image().size(), QImage::Format_RGB32);
+    whole.fill(w.window->color());
+    QPainter(&whole).drawImage(0, 0, grab->image());
+    return whole.save(s_out + "/" + name + ".png");
+}
+
+// Whether it has any keys.
+bool keyed(const Backend &backend, int id) { return !backend.storedObjects()[backend.rowOf(id)].tracks.isEmpty(); }
 } // namespace
 
 class WindowTests : public QObject {
@@ -463,7 +484,7 @@ private slots:
                     sequences << bound.toString();
             QVERIFY2(sequences.contains(entry.value("key").toString()), qPrintable(entry.value("name").toString() + sequences.join(' ')));
         }
-        QCOMPARE(named, 13);
+        QCOMPARE(named, 14);
         const auto open = [&] {
             // Until it, or another menu, has faded it takes the clicks.
             if (!QTest::qWaitFor([&] { return w.idle() && !menu->property("visible").toBool(); }))
@@ -862,18 +883,7 @@ private slots:
                 w.window->resize(size);
                 QTRY_VERIFY(inside());
                 QTest::qWait(300);
-                if (s_out.isEmpty())
-                    continue;
-                // Of the items, as an offscreen window's own surface never
-                // grows past the size it began with; its ground is no item.
-                const auto grab = w.window->contentItem()->grabToImage();
-                QVERIFY(grab);
-                QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);
-                QVERIFY(ready.wait());
-                QImage whole(grab->image().size(), QImage::Format_RGB32);
-                whole.fill(w.window->color());
-                QPainter(&whole).drawImage(0, 0, grab->image());
-                QVERIFY(whole.save(QString("%1/curve-%2-%3.png").arg(s_out, mode).arg(size.width())));
+                QVERIFY(picture(w, QString("curve-%1-%2").arg(mode).arg(size.width())));
             }
             QGuiApplication::setLayoutDirection(Qt::RightToLeft);
             QTRY_VERIFY(inside());
@@ -881,6 +891,204 @@ private slots:
             QVERIFY(w.center(w.item("curveHandle1")).x() > w.center(w.item("curveHandle2")).x());
             w.backend.setKeyEase({1}, "easeIn");
             QTRY_VERIFY(w.center(w.item("curveHandle1")).x() < w.center(w.item("curveHandle2")).x());
+            QVERIFY(w.clean());
+        }
+    }
+
+    // Letting the selection fall from the window: asked by key, worked out while
+    // the window goes on, and laid in as one step.
+    void thingsFallBesideTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1400, 900);
+        auto *job = w.window->findChild<FallJob *>("fallJob");
+        QVERIFY(job);
+        const int floor = w.backend.add("cube", {0, -0.5f, 0});
+        w.backend.setTransform(floor, {0, -0.5f, 0}, {}, {10, 1, 10});
+        w.backend.setLastFrame(40);
+        const int ball = w.backend.add("sphere", {0, 3, 0});
+        const int lamp = w.backend.add("point", {4, 4, 0});
+        QObject *dialog = w.window->findChild<QObject *>("fallDialog");
+        const auto open = [&] { return dialog->property("active").toBool(); };
+        const auto shut = [&] { return !dialog->property("visible").toBool(); };
+
+        // Nothing selected, nothing to let fall; and Escape goes back.
+        w.backend.select(-1);
+        w.viewport()->forceActiveFocus();
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QVERIFY(!open());
+        w.backend.select(ball);
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(w.text("fallNames"), w.backend.get(ball).value("name").toString());
+        QCOMPARE(w.text("fallFrom"), QString("1"));
+        QCOMPARE(w.text("fallTo"), QString("40"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(shut());
+        QCOMPARE(job->state(), QString());
+
+        // Frames that can't be stay in the dialog, which says so.
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        w.item("fallTo")->setProperty("text", "1");
+        w.key(Qt::Key_Return);
+        QVERIFY(open());
+        QVERIFY(!w.text("fallProblem").isEmpty());
+        w.item("fallTo")->setProperty("text", "40");
+
+        // It goes on while the person plays and changes other things.
+        QSemaphore begun, go;
+        job->onStep = [&, steps = std::make_shared<int>(0)](double) {
+            if (++*steps == 3)
+                begun.release(), go.acquire();
+        };
+        const auto letGo = qScopeGuard([&] { go.release(100); });
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(shut());
+        QVERIFY(begun.tryAcquire(1, 60000));
+        QTRY_VERIFY(w.item("fallCard")->isVisible());
+        QVERIFY(w.item("fallStop")->isVisible());
+        QTRY_VERIFY(w.idle());
+        w.key(Qt::Key_P);
+        QVERIFY(w.backend.playing());
+        QTRY_VERIFY(w.backend.currentFrame() > 2);
+        w.key(Qt::Key_P);
+        w.backend.setTransform(lamp, {5, 4, 0}, {}, {1, 1, 1});
+        // A second one waits for the first.
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QVERIFY(!open());
+        // Held in the middle of a move, it goes in when that is done.
+        w.backend.select(lamp);
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        go.release(100);
+        QTRY_COMPARE_WITH_TIMEOUT(job->state(), QString("waiting"), 60000);
+        QVERIFY(!keyed(w.backend, ball));
+        w.key(Qt::Key_Escape);
+        QTRY_COMPARE(job->state(), QString("done"));
+        QVERIFY(keyed(w.backend, ball));
+        QCOMPARE(position(w.backend, lamp), QVector3D(5, 4, 0));
+        QVERIFY(w.text("fallHeading").contains("rest"));
+        QVERIFY(!w.item("changeCard")->isVisible());
+        w.click(w.item("fallDismiss"));
+        QTRY_VERIFY(!w.item("fallCard")->isVisible());
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(!keyed(w.backend, ball));
+        QCOMPARE(position(w.backend, lamp), QVector3D(5, 4, 0));
+
+        // Stopped with the button, the scene is as it was.
+        job->onStep = [](double) { QThread::msleep(50); };
+        w.backend.select(ball);
+        const auto before = w.backend.storedObjects();
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(shut());
+        QTRY_VERIFY(w.item("fallStop")->isVisible());
+        w.click(w.item("fallStop"));
+        QCOMPARE(job->state(), QString());
+        QTest::qWait(300);
+        QCOMPARE(w.backend.storedObjects(), before);
+        QVERIFY(w.clean());
+    }
+
+    // The points selected while editing hold the cloth, and what can't be is said
+    // in the window's language.
+    void aClothFromTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1400, 900);
+        auto *job = w.window->findChild<FallJob *>("fallJob");
+        QObject *dialog = w.window->findChild<QObject *>("fallDialog");
+        w.backend.setLastFrame(6);
+        const int cloth = w.backend.add("plane", {0, 3, 0});
+        w.backend.setEditing(true);
+        w.backend.selectAllElements();
+        w.viewport()->forceActiveFocus();
+        w.key(Qt::Key_G, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(dialog->property("cloth").toBool());
+        QCOMPARE(w.item("fallPins")->property("currentIndex").toInt(), 3);
+        w.item("fallMoves")->setProperty("kept", 1);
+        w.item("fallDetail")->setProperty("kept", 0);
+        w.item("fallWind")->setProperty("kept", 2);
+        w.key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(job->state(), QString("done"), 60000);
+        QVERIFY(!w.backend.editing());
+        QCOMPARE(job->result().value("cloth").toList().value(0).toMap().value("pinned").toInt(), 4);
+        QVERIFY(!w.backend.storedObjects()[w.backend.rowOf(cloth)].mesh.shapes.isEmpty());
+
+        QVERIFY(write(w.path("language"), "da\n"));
+        QTRY_COMPARE(w.translator.language(), QString("da"));
+        const int lamp = w.backend.add("point", {0, 5, 0});
+        QVERIFY(job->begin({{"kind", "simulate"}, {"ids", QVariantList{lamp}}, {"made", "wood"}}));
+        QTRY_COMPARE(job->state(), QString("failed"));
+        QVERIFY2(w.text("fallTrouble").contains("intet net"), qPrintable(w.text("fallTrouble")));
+        // What was chosen in the lists is chosen in the other language too.
+        auto *asked = dialog->property("contentItem").value<QQuickItem *>();
+        QCOMPARE(item(asked, "fallWind")->property("currentText").toString(), QString("frisk"));
+        QCOMPARE(item(asked, "fallMoves")->property("currentIndex").toInt(), 1);
+        QVERIFY(w.clean());
+    }
+
+    void theFallingFitsTheWindow() {
+        for (const QByteArray mode : {"dark", "light", "da"}) {
+            Flow w(mode == "light" ? "mode = \"light\"\naccent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nselection = \"#ccd0da\"\n"
+                                   : "mode = \"dark\"\naccent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\nselection = \"#33467c\"\n");
+            QVERIFY(w.load());
+            if (mode == "da") {
+                QVERIFY(write(w.path("language"), "da\n"));
+                QTRY_COMPARE(w.translator.language(), QString("da"));
+            }
+            auto *job = w.window->findChild<FallJob *>("fallJob");
+            QObject *dialog = w.window->findChild<QObject *>("fallDialog");
+            const int floor = w.backend.add("cube", {0, -0.5f, 0});
+            w.backend.setTransform(floor, {0, -0.5f, 0}, {}, {4, 1, 4});
+            QVariantList balls;
+            for (int i = 0; i < 4; ++i)
+                balls << w.backend.add("sphere", {float(i) * 1.5f, 3, 0});
+            const auto inside = [&](QQuickItem *of) {
+                const QRectF at = of->mapRectToScene(QRectF(0, 0, of->width(), of->height()));
+                return QRectF(QPointF(), QSizeF(w.window->size())).contains(at);
+            };
+            for (const QSize &size : {QSize(1400, 900), w.window->minimumSize()}) {
+                w.window->resize(size);
+                for (const bool cloth : {false, true}) {
+                    QMetaObject::invokeMethod(dialog, "openFor", Q_ARG(QVariant, cloth));
+                    w.item("fallMoves")->setProperty("kept", 1);
+                    // At its longest, with a list and something wrong.
+                    w.item("fallOnly")->setProperty("checked", true);
+                    w.item("fallTo")->setProperty("text", "0");
+                    QMetaObject::invokeMethod(dialog, "apply");
+                    QTest::qWait(400);
+                    auto *content = dialog->property("contentItem").value<QQuickItem *>();
+                    QVERIFY2(inside(content), qPrintable(QString("%1 high in %2").arg(content->height()).arg(size.height())));
+                    QVERIFY(content->width() >= content->implicitWidth() - 0.5);
+                    QVERIFY(inside(w.item("fallStart")));
+                    auto *form = w.item("fallScroller");
+                    QVERIFY(form->height() > 100);
+                    // The whole of it, where there is room.
+                    QVERIFY(size.height() < 900 || form->height() >= form->property("contentHeight").toDouble() - 0.5);
+                    // The things to choose from are named.
+                    QVERIFY(w.item("fallOther0")->property("contentItem").value<QQuickItem *>()->height() > 14);
+                    QVERIFY(picture(w, QString("fall-%1-%2-%3").arg(mode).arg(size.width()).arg(cloth ? "cloth" : "solid")));
+                    QMetaObject::invokeMethod(dialog, "close");
+                    QTRY_VERIFY(!dialog->property("visible").toBool());
+                }
+                job->dismiss();
+                job->onStep = [](double share) { QThread::msleep(share > 0.4 && share < 0.5 ? 200 : 0); };
+                QVERIFY(job->begin({{"kind", "simulate"}, {"ids", balls}, {"made", "rubber"}, {"from", 1}, {"to", 30}}));
+                QTRY_VERIFY_WITH_TIMEOUT(job->progress() > 0.4, 60000);
+                QTest::qWait(100);
+                QVERIFY(inside(w.item("fallCard")));
+                QVERIFY(picture(w, QString("fall-%1-%2-working").arg(mode).arg(size.width())));
+                QTRY_COMPARE_WITH_TIMEOUT(job->state(), QString("done"), 60000);
+                QTest::qWait(100);
+                QVERIFY(inside(w.item("fallCard")));
+                QVERIFY(picture(w, QString("fall-%1-%2-done").arg(mode).arg(size.width())));
+                w.backend.undo();
+            }
             QVERIFY(w.clean());
         }
     }

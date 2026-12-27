@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <functional>
 
 class Backend;
 struct SceneObject;
@@ -34,7 +36,17 @@ struct SceneObject;
 // a channel with no keys is refused, as only the "key" operation starts
 // animation. lookAt and restOn measure other objects as shown at the
 // operation's frame, or the first.
-bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt);
+//
+// Operations that take long (simulate, drape and cloth) tell `work` how far
+// they are, if it is given, and stop when it says so; and where the window can bring
+// about what they refuse, it gets to know why in other than words.
+struct OpsWork {
+    // From 0 to 1; false stops it, which fails as a refusal does.
+    std::function<bool(double)> going;
+    // {"kind": "carried", "names": ["Ball", "Cart"]}, or empty.
+    QJsonObject trouble;
+};
+bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt, OpsWork *work = nullptr);
 
 // A sentence for each object whose modifiers were stopped by the limits in
 // modifiers.h, which would otherwise look like an edit that did nothing.

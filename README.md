@@ -283,6 +283,15 @@ camera's ◆ beside "Renders come from this camera" cuts to it there. Moving thr
 or its undo; every key change is one step to undo. The timeline is off in
 edit mode, which holds the frame still.
 
+`Shift+G` lets the selection fall: as solid things of wood, rubber and so on,
+which become ordinary keys, or as cloth, which falls and stays so or moves over
+the frames, held by an edge, its corners or the points selected in edit mode.
+It is worked out beside the window, on a copy, with a card that says how far it
+is and stops it. What you or an agent change meanwhile stays, and the result
+goes in as one step to undo. If what falls was itself changed, nothing goes in
+and the card says so; if only what it lands on was, it goes in and the card
+offers to do it again.
+
 ## Keys
 
 `?` shows all of these in the window.
@@ -358,6 +367,7 @@ edit mode, which holds the frame still.
 | `I` | Key the selection's position, rotation and scale |
 | `Alt+I` | Remove the selection's keys at this frame |
 | `Shift+I` | Retime: move, slow or speed up keys |
+| `Shift+G` | Let the selection fall, or be cloth |
 | `P` | Play or pause |
 | `←` / `→` | The frame before / after |
 | `Shift+←` / `Shift+→` | The key before / after |
