@@ -23,6 +23,9 @@ omablend variant drop room.omablend cosy                   # to the trash
 - Where both changed one thing nothing is done, and `conflicts` lists each
   `{"id", "name", "field"}`. Ask the person whose to go by, then add
   `--prefer variant` or `--prefer scene`.
+- Of a walk put on the `ground`, what it was before goes with its keys. Where the
+  merged keys are some of one version and some of the other it is forgotten, and
+  `ungrounded` lists whose: take that object whole from one of them instead.
 - A take that would break a rule that must hold is refused, as an edit is.
 - `--only` takes those objects, their collections and the rules about them, not
   the scene's settings. Name an object as the variant has it, or, for one the

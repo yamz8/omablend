@@ -97,7 +97,10 @@ bool Backend::editRigs(const QList<int> &ids, const std::function<bool(SceneObje
         if (row < 0)
             continue;
         SceneObject object = std::as_const(m_objects)[row];
-        if (edit(object) && !object.sameContent(std::as_const(m_objects)[row]))
+        if (!edit(object))
+            continue;
+        forgetGround(&object);
+        if (!object.sameContent(std::as_const(m_objects)[row]))
             made.insert(row, object);
     }
     if (made.isEmpty())

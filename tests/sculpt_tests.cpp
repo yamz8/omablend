@@ -596,15 +596,15 @@ private slots:
                               "{'brush': 'flatten', 'at': ['toward', 1, 1, 0], 'radius': 0.4}, {'brush': 'grab', 'at': ['top', 0, 0], 'radius': 0.3, 'move': [0, 0.2, 0]},"
                               "{'brush': 'mask', 'at': ['left', 0, 0], 'radius': 0.3, 'falloff': 'flat'}]}]"), QString());
         QVERIFY(meshOf(backend, "Rock") != before);
-        QVERIFY(attributeNamed(meshOf(backend, "Rock"), "mask"));
+        QVERIFY(attributeNamed(meshOf(backend, "Rock"), "sculpt mask"));
         backend.undo();
         QVERIFY(meshOf(backend, "Rock") == before);
         backend.redo();
         // A mask holds in the operations that follow, until it is taken off.
         const PolyMesh masked = meshOf(backend, "Rock");
         QCOMPARE(run(backend, "[{'op': 'sculpt', 'object': 'Rock', 'strokes': [{'brush': 'inflate', 'at': 'all', 'radius': 0.1, 'amount': 0.1}, {'brush': 'mask', 'at': 'all', 'radius': 1, 'amount': -1}]}]"), QString());
-        QVERIFY(!attributeNamed(meshOf(backend, "Rock"), "mask"));
-        const Attribute *mask = attributeNamed(masked, "mask");
+        QVERIFY(!attributeNamed(meshOf(backend, "Rock"), "sculpt mask"));
+        const Attribute *mask = attributeNamed(masked, "sculpt mask");
         int held = 0;
         for (qsizetype i = 0; i < masked.vertices.size(); ++i)
             if (mask->values[i] == 1) {
@@ -612,6 +612,25 @@ private slots:
                 ++held;
             }
         QVERIFY(held > 0);
+    }
+
+    // A value that somebody named "mask" is theirs, on whatever it is, and holds nothing still.
+    void anAttributeNamedMaskIsLeftAlone() {
+        for (const char *on : {"face", "point"}) {
+            Backend backend;
+            QCOMPARE(run(backend, QByteArray("[{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}, {'op': 'attribute', 'object': 'Ball', 'name': 'mask', 'on': '") + on
+                                      + "', 'type': 'number', 'value': 1}]"), QString());
+            const PolyMesh before = meshOf(backend, "Ball");
+            QCOMPARE(run(backend, "[{'op': 'sculpt', 'object': 'Ball', 'strokes': [{'brush': 'mask', 'at': ['left', 0, 0], 'radius': 0.3},"
+                                  "{'brush': 'draw', 'at': ['top', 0, 0], 'radius': 0.4, 'amount': 0.1}]}]"), QString());
+            const PolyMesh after = meshOf(backend, "Ball");
+            QVERIFY(after.vertices != before.vertices);
+            QVERIFY(attributeNamed(after, "mask") && *attributeNamed(after, "mask") == *attributeNamed(before, "mask"));
+            QVERIFY(attributeNamed(after, "sculpt mask"));
+        }
+        Backend backend;
+        QVERIFY(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'attribute', 'object': 'Box', 'name': 'sculpt mask', 'on': 'point', 'type': 'number', 'value': 1}]")
+                    .contains("another name"));
     }
 
     // Each refusal says what would do instead.
