@@ -128,6 +128,11 @@ add_test(NAME scenefile_tests COMMAND scenefile_tests)
 set_tests_properties(scenefile_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Formulas: what they come to, and what is said of one that can't be read.
+add_executable(sceneroom_tests tests/sceneroom_tests.cpp)
+target_link_libraries(sceneroom_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(sceneroom_tests omablend)
+add_test(NAME sceneroom_tests COMMAND sceneroom_tests)
+set_tests_properties(sceneroom_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 add_executable(formula_tests tests/formula_tests.cpp)
 target_link_libraries(formula_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME formula_tests COMMAND formula_tests)
@@ -397,6 +402,10 @@ set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=of
 # The modelling operations: insets, bevels, loop cuts, lathes, extruded
 # outlines, sweeps, and solids cut by one another, checked for closing up and
 # for the volume they hold over many sizes, turns and seeds. No window.
+add_executable(faceplace_tests tests/faceplace_tests.cpp)
+target_link_libraries(faceplace_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME faceplace_tests COMMAND faceplace_tests)
+set_tests_properties(faceplace_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(meshshape_tests tests/meshshape_tests.cpp)
 target_link_libraries(meshshape_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME meshshape_tests COMMAND meshshape_tests)

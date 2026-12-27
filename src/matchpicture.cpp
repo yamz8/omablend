@@ -243,6 +243,13 @@ float Relief::away(int scale, double x, double y, double nx, double ny, float mo
     return std::min(most, level.far[size_t(way)][size_t(py * level.wide + px)] * Level::away);
 }
 
+static bool fits(const QSize &size, QString *error) {
+    if (std::min(size.width(), size.height()) >= leastPicture && std::max(size.width(), size.height()) <= mostPicture)
+        return true;
+    *error = QString("is %1 × %2; a picture to match is %3 to %4 pixels a side.").arg(size.width()).arg(size.height()).arg(leastPicture).arg(mostPicture);
+    return false;
+}
+
 bool Picture::read(const QString &path, QString *error) {
     const QString name = QFileInfo(path).fileName();
     if (!QFileInfo::exists(path)) {
@@ -251,6 +258,11 @@ bool Picture::read(const QString &path, QString *error) {
     }
     QImageReader reader(path);
     reader.setAutoTransform(true);
+    // Refused by what its header says, before all of it is unpacked.
+    if (const QSize size = reader.size(); size.isValid() && !fits(size, error)) {
+        *error = name + ' ' + *error;
+        return false;
+    }
     const QImage picture = reader.read();
     if (picture.isNull()) {
         *error = QString("%1 can't be read as a picture: %2.").arg(name, reader.errorString());
@@ -263,10 +275,8 @@ bool Picture::read(const QString &path, QString *error) {
 }
 
 bool Picture::take(const QImage &picture, QString *error) {
-    if (std::min(picture.width(), picture.height()) < leastPicture || std::max(picture.width(), picture.height()) > mostPicture) {
-        *error = QString("is %1 × %2; a picture to match is %3 to %4 pixels a side.").arg(picture.width()).arg(picture.height()).arg(leastPicture).arg(mostPicture);
+    if (!fits(picture.size(), error))
         return false;
-    }
     whole = picture.size();
     const bool large = std::max(whole.width(), whole.height()) > mostMatched;
     image = (large ? picture.scaled(mostMatched, mostMatched, Qt::KeepAspectRatio, Qt::SmoothTransformation) : picture).convertToFormat(QImage::Format_RGBA8888);

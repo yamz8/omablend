@@ -152,7 +152,7 @@ bool changeBlend(Backend &backend, const SceneObject &object, const QJsonObject 
     if (!blendFromJson(json, &blend, &why))
         return fail(why);
     PolyMesh mesh;
-    if (RoughBlends::keepSkin() && object.mesh.shapes.isEmpty()) {
+    if (RoughBlends::keepSkin() && object.mesh.shapes.isEmpty() && !object.unmade) {
         if (blendRefused(blend, &why))
             return fail(why);
         mesh.vertices = object.mesh.vertices, mesh.faces = object.mesh.faces;

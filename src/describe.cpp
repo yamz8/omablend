@@ -20,6 +20,7 @@
 #include "modifiers.h"
 #include "particlescene.h"
 #include "parallel.h"
+#include "sceneroom.h"
 #include "scenefile.h"
 #include "shownscene.h"
 #include "studiokey.h"
@@ -555,6 +556,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("partsTruncated", int(shape.parts.size()) - describeMaxParts);
         if (shape.cut)
             entry.insert("cut", true);
+        if (isLeftOut(object))
+            entry.insert("noRoom", true);
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
         rigReport(shown, row, rigged.value(row), &entry);
@@ -911,6 +914,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         const Shape &shape = shapes[row];
         if (!shape.mesh)
             continue;
+        const bool roomless = isLeftOut(shown[row]);
+        if (roomless)
+            warnings << warning("no-room", noRoomText(shown[row], refPlain(stored, row)), QJsonArray{ref(stored, row)});
+        if (stored[row].unmade)
+            continue;
         if (!shape.box.valid()) {
             // A text or a curve is only empty when it would be too large.
             QString why;
@@ -956,7 +964,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (stored[row].mesh.text)
             if (const QString wrong = textWarning(*stored[row].mesh.text); !wrong.isEmpty())
                 warnings << warning("text", QString("%1's text: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
-        const QStringList edges = edgeTroubles(shown[row]);
+        const QStringList edges = roomless ? QStringList() : edgeTroubles(shown[row]);
         for (qsizetype i = 0; i < edges.size(); ++i)
             if (!edges[i].isEmpty() && didNothing(modifierTroubles(shown[row]).value(i)))
                 warnings << warning("modifier", QString("%1's modifier %2, a %3, does nothing: %4.")
@@ -969,7 +977,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                     QString("%1's modifier %2, the recipe \"%3\", can't be made: %4.")
                                         .arg(refPlain(stored, row)).arg(i).arg(stored[row].modifiers[i].recipe->name, said[i]),
                                     QJsonArray{ref(stored, row)});
-        if (!cutBy(stored[row]).isEmpty()) {
+        if (!roomless && !cutBy(stored[row]).isEmpty()) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {
                 const Modifier &modifier = stored[row].modifiers[i];
@@ -993,7 +1001,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         for (qsizetype i = 0; i < hairs.size(); ++i)
             if (!hairs[i].isEmpty())
                 warnings << warning("hair", QString("%1's %2: %3.").arg(refPlain(stored, row), stored[row].hairs[i].name, hairs[i]), QJsonArray{ref(stored, row)});
-        if (shape.cut)
+        if (shape.cut && !roomless)
             warnings << warning("cut-short",
                                 QString("%1's modifiers were cut short at the limit of %2 faces.").arg(refPlain(stored, row)).arg(maxEvaluatedFaces),
                                 QJsonArray{ref(stored, row)});

@@ -1,5 +1,7 @@
 #include "sceneops.h"
 
+#include "sceneroom.h"
+
 #include <QColor>
 #include <QHash>
 #include <QJsonObject>
@@ -28,6 +30,7 @@
 #include "rig.h"
 #include "sceneindex.h"
 #include "sceneopsparts.h"
+#include "sceneopsplace.h"
 #include "shapeops.h"
 #include "shownscene.h"
 
@@ -973,20 +976,56 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const CurveWatch watch(run, ids, outcome);
     if (name == "sculpt" || name == "remesh" || name == "simplify")
         return applySculpting(run, ids, op, outcome, error);
-    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "blend" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "sharpen" || name == "unwrap" || name == "paint") {
+    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "blend" || name == "inset" || name == "extrudeFaces" || name == "divide" || name == "boolean" || name == "attribute" || name == "sharpen" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
                 return false;
             }
+        // Faces chosen by place are looked up on each object as it stands,
+        // before any of them is changed. Of several some may have none there.
+        QHash<int, QJsonObject> own;
+        QJsonArray notes;
+        const auto opFor = [&](int id) { return own.value(id, op); };
+        if (op.value("faces").isObject() || op.value("edges").isObject()) {
+            QVector<int> some;
+            QSet<QString> seen;
+            for (int id : std::as_const(ids)) {
+                // The first with a mesh speaks for all that share it.
+                if (name != "paint" && seen.contains(run.object(id).meshId)) {
+                    some << id;
+                    continue;
+                }
+                QJsonObject found = op;
+                QString note;
+                bool none = false;
+                if (!withPlaceFound(run, id, &found, &note, &none, error)) {
+                    if (!none)
+                        return false;
+                    notes << nameOf(run.object(id)) + ": none of its faces is there, so it stays as it was";
+                    continue;
+                }
+                own.insert(id, found);
+                seen.insert(run.object(id).meshId);
+                some << id;
+                notes << note;
+            }
+            if (some.isEmpty())
+                return false;
+            ids = some;
+        }
         outcome->ids = ids;
+        const auto tell = qScopeGuard([&] {
+            if (!notes.isEmpty())
+                outcome->extra.insert("notes", notes);
+        });
         // Objects that share a mesh are changed together by the first of them.
         // Each on its own: they may share a mesh and not their materials.
         if (name == "paint") {
             QJsonArray parted;
             for (int id : std::as_const(ids)) {
                 const QString mesh = run.object(id).meshId;
-                if (!paintObject(backend, run.object(id), op, error))
+                if (!paintObject(backend, run.object(id), opFor(id), error))
                     return false;
                 if (run.object(id).meshId != mesh)
                     parted << run.object(id).name;
@@ -1018,7 +1057,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                 const SceneObject object = run.object(id);
                 if (!marked.contains(object.meshId)) {
                     int count = 0;
-                    if (!sharpenObject(backend, object, op, &count, error))
+                    if (!sharpenObject(backend, object, opFor(id), &count, error))
                         return false;
                     marked.insert(object.meshId, count);
                 }
@@ -1031,12 +1070,55 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                 outcome->extra.insert("trouble", troubles);
             return true;
         }
+        if (name == "divide") {
+            for (int id : std::as_const(ids)) {
+                const SceneObject object = run.object(id);
+                if (!std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty())
+                    continue;
+                QString note;
+                if (!divideObject(backend, object, opFor(id), &note, error))
+                    return false;
+                notes << note;
+            }
+            return true;
+        }
         if (name != "boolean") {
+            const bool wears = (name == "inset" || name == "extrudeFaces") && op.contains("material");
+            if (wears) {
+                // By their numbers, as what is round them may face that way too.
+                QHash<QString, QJsonObject> ofMesh;
+                for (int id : std::as_const(ids)) {
+                    const QString mesh = run.object(id).meshId;
+                    if (!ofMesh.contains(mesh)) {
+                        QJsonObject numbered = opFor(id);
+                        if (!numberFaces(run.object(id), &numbered, error))
+                            return false;
+                        ofMesh.insert(mesh, numbered);
+                    }
+                    own.insert(id, ofMesh.value(mesh));
+                }
+            }
             for (int id : std::as_const(ids)) {
                 const SceneObject object = run.object(id);
                 if (std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty()
-                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : name == "blend" ? changeBlend : changeShape)(backend, object, op, error))
+                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : name == "blend" ? changeBlend : changeShape)(backend, object, opFor(id), error))
                     return false;
+            }
+            if (wears) {
+                const QString material = op.value("material").toString();
+                QJsonArray parted;
+                for (int id : std::as_const(ids)) {
+                    const SceneObject before = run.object(id);
+                    const QVector<MaterialPart> had = shownParts(before);
+                    if (!material.isEmpty() && std::none_of(had.cbegin(), had.cend(), [&](const MaterialPart &part) { return part.name == material; }))
+                        notes << QString("%1: %2 is a new material and starts plain: give it its color and the rest with paint").arg(nameOf(before), quoted(material));
+                    if (!paintObject(backend, before, {{"material", op.value("material")}, {"faces", opFor(id).value("faces")}}, error))
+                        return false;
+                    if (run.object(id).meshId != before.meshId)
+                        parted << before.name;
+                }
+                if (!parted.isEmpty())
+                    outcome->extra.insert("noLongerShares", parted);
             }
             if (name == "editText" || (name == "blend" && !RoughBlends::keepSkin()))
                 reportTroubles(run, ids, outcome);
@@ -1178,7 +1260,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "sharpen", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "divide", "boolean", "attribute", "sharpen", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
@@ -1225,7 +1307,9 @@ QStringList cutShort(const QVector<SceneObject> &objects) {
     QStringList sentences;
     for (const SceneObject &object : objects) {
         bool cut = false;
-        if (!object.modifiers.isEmpty())
+        if (isLeftOut(object))
+            sentences << noRoomText(object, object.name);
+        else if (!object.modifiers.isEmpty())
             evaluatedMesh(object, &cut);
         if (cut)
             sentences << QString("%1's modifiers stop short: they would make more than %2 faces. Use fewer levels or copies, or a lighter mesh.")

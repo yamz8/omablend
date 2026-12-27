@@ -546,7 +546,14 @@ Panorama readHdr(const QByteArray &data, QString *error, int widest) {
         factor *= 2;
     result.width = std::max(1, width / factor);
     result.height = std::max(1, height / factor);
-    result.pixels.fill(QVector3D(), qsizetype(result.width) * result.height);
+    // No row takes less than a pixel, and a size alone is no reason to set memory
+    // aside: the whole is once a sixteenth of the rows is really there.
+    if (data.size() - at < qsizetype(height) * 4) {
+        *error = "its pixels are cut short";
+        return {};
+    }
+    const int begun = result.height / 16 + 1;
+    result.pixels.resize(qsizetype(result.width) * begun);
     QByteArray line(qsizetype(width) * 4, '\0');
     auto *bytes = reinterpret_cast<uchar *>(line.data());
     for (int y = 0; y < height; ++y) {
@@ -555,6 +562,8 @@ Panorama readHdr(const QByteArray &data, QString *error, int widest) {
             return {};
         }
         const int row = std::min(y / factor, result.height - 1);
+        if (row == begun && result.pixels.size() == qsizetype(result.width) * begun)
+            result.pixels.resize(qsizetype(result.width) * result.height);
         for (int x = 0; x < width; ++x) {
             const int column = std::min(x / factor, result.width - 1);
             result.pixels[row * result.width + column] += fromRgbe(bytes + x * 4) / float(factor * factor);

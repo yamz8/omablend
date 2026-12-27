@@ -133,6 +133,8 @@ Mesh triangulate(const PolyMesh &mesh, Shading shading = Shading::Auto);
 // normal and coordinate at its vertex, and each gets its tangent and
 // binormal.
 Mesh triangulate(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> &texcoords);
+// Works out the tangents and binormals of one with texture coordinates anew.
+void layTangents(Mesh *mesh);
 
 // triangulate(makePrimitive(kind)).
 Mesh makeMesh(const QString &kind);

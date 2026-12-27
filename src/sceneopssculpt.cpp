@@ -138,7 +138,8 @@ bool layStroke(const Sculptor &sculptor, const Shown &shown, const Surroundings 
 
 bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, QStringList *notes, QString *error) {
     const SceneObject object = run.object(id);
-    const Shown shown(object);
+    // Places are where they are seen, so its keys count.
+    const Shown shown(run.shownObject(id));
     // Into a shape, it is the mesh with all of that and nothing of the others.
     const QString into = op.value("shape").toString();
     PolyMesh start = object.mesh;
@@ -316,7 +317,7 @@ bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             *error = QString("%1 is %2, which has no shape to change").arg(nameOf(object), kindOf(object));
             return false;
         }
-        if (Shown(object).flat()) {
+        if (Shown(object).flat() || (op.value("op").toString() == "sculpt" && Shown(run.shownObject(id)).flat())) {
             *error = QString("%1 has a scale of 0 along an axis, which leaves it no shape to work on").arg(nameOf(object));
             return false;
         }

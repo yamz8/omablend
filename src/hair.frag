@@ -8,6 +8,7 @@
 VARYING vec3 outward;
 VARYING vec3 lengthwise;
 VARYING vec2 strand;
+VARYING float other;
 
 float cone(vec3 toLight, vec3 toEye, float sharp, float shift)
 {
@@ -61,7 +62,8 @@ void SPECULAR_LIGHT()
 
 void MAIN()
 {
-    vec3 color = mix(rootColor.rgb, tipColor.rgb, strand.x) * (0.72 + 0.5 * strand.y);
+    vec3 color = mix(mix(rootColor.rgb, tipColor.rgb, strand.x), mix(otherRoot.rgb, otherTip.rgb, strand.x), other);
+    color *= shades.y + shades.z * strand.y;
     BASE_COLOR = vec4(min(color, vec3(1.0)), 1.0);
     METALNESS = 0.0;
     ROUGHNESS = dullness;

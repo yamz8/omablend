@@ -672,7 +672,8 @@ ColumnLayout {
         wrapMode: Text.Wrap
         font.pixelSize: 12
         color: section.selected.modifiersCut ? theme.colors.yellow : section.muted
-        text: section.selected.modifiersCut
+        text: section.selected.overRoom ? qsTr("Left out: the whole scene has no more room for it.")
+            : section.selected.modifiersCut
             ? qsTr("Cut short at %1 faces, to stay within %2, the most one object can have.")
                   .arg(section.format(section.selected.evaluatedFaces, 0, translator.language))
                   .arg(section.format(section.selected.evaluatedFaceLimit, 0, translator.language))

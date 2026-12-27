@@ -636,6 +636,48 @@ private slots:
         QVERIFY(why("[{'op': 'drape', 'object': 'Box', 'over': ['Box']}]").contains("the cloth itself"));
     }
 
+    // One that lands flat doesn't turn, so it gets no new keys to turn by. Without its old ones
+    // it stood as it does without keys, and not as it fell.
+    void whatDoesNotTurnKeepsTheTurnItHad() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [10, 1, 10]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 2, 0]},
+            {'op': 'key', 'object': 'Box', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 45, 0]}, {'frame': 30, 'value': [0, 90, 0]}]},
+            {'op': 'simulate', 'object': 'Box', 'from': 1, 'to': 40}])");
+        for (int frame : {1, 20, 40}) {
+            const SceneObject box = named(shownScene(backend.storedObjects(), frame), "Box");
+            const QVector3D way = QQuaternion::fromEulerAngles(box.rotation).rotatedVector({1, 0, 0});
+            QVERIFY2(std::abs(std::abs(way.x()) - std::sqrt(0.5f)) < 0.02f, qPrintable(QString("%1: %2").arg(frame).arg(box.rotation.y())));
+        }
+    }
+
+    // Numbers for all, as the operation's help has it.
+    void whatThingsAreMadeOfInNumbers() {
+        const char *scene = R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [10, 1, 10]},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 3, 0]}, {'op': 'simulate', 'object': 'Ball', 'from': 1, 'to': 40, 'made': %1}])";
+        QVector<Track> tracks[3];
+        const char *made[]{"{'density': 600, 'friction': 0.5, 'bounce': 0.9}", "{'all': {'density': 600, 'friction': 0.5, 'bounce': 0.9}}", "'wood'"};
+        for (int i = 0; i < 3; ++i) {
+            Backend backend;
+            apply(backend, QString(scene).arg(made[i]));
+            tracks[i] = named(backend.storedObjects(), "Ball").tracks;
+            QVERIFY(!tracks[i].isEmpty());
+        }
+        QVERIFY(tracks[0] == tracks[1] && !(tracks[0] == tracks[2]));
+    }
+
+    // Its pins lie on the pole: the threads beside them were thrown farther with every push.
+    void aFlagOnItsPole() {
+        Backend backend;
+        const QJsonObject said = flowed(apply(backend, R"([{'op': 'add', 'kind': 'cylinder', 'name': 'Pole', 'position': [0, 1.5, 0], 'scale': [0.06, 3, 0.06]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0.78, 2.5, 0], 'rotation': [90, 0, 0], 'scale': [1.5, 1, 0.9]},
+            {'op': 'cloth', 'object': 'Flag', 'pins': [[[0.03, 2.05, 0], [0.03, 2.95, 0]]], 'wind': [7, 0, 1.5], 'made': 'silk', 'from': 1, 'to': 13}])"));
+        const QJsonArray low = said.value("min").toArray(), high = said.value("max").toArray();
+        for (int axis = 0; axis < 3; ++axis)
+            QVERIFY2(high[axis].toDouble() - low[axis].toDouble() < 2, QJsonDocument(said).toJson().constData());
+        QVERIFY2(said.value("stretched").toDouble() < 0.1, QJsonDocument(said).toJson().constData());
+    }
+
     // Linked copies would all have the last one's shape.
     void linkedClothsFallByThemselves() {
         for (const char *way : {"'drape'", "'cloth', 'from': 1, 'to': 8"}) {
@@ -1178,6 +1220,7 @@ private slots:
         QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': {'Sheet': 'top'}}]").contains("Sheet: a list of points"));
         QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': {'Sun': [1]}}]").contains("none of the cloths"));
         QVERIFY(why("[{'op': 'add', 'kind': 'plane', 'name': 'Other'}, {'op': 'cloth', 'objects': ['Sheet', 'Other'], 'detail': 200, 'to': 200}]").contains("too much to work out"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'detail': 200, 'to': 1900}]").contains("too much to work out"));
         // So thick that each point touches half of the other cloth: that ends, and says where.
         const QString thick = why("[{'op': 'add', 'kind': 'plane', 'name': 'Upper', 'position': [0, 3, 0]}, {'op': 'add', 'kind': 'plane', 'name': 'Under', 'position': [0, 2.9, 0]}, {'op': 'cloth', 'objects': ['Upper', 'Under'], 'detail': 60, 'to': 3, 'thickness': 0.8}]");
         QVERIFY2(thick.contains("more places than can be followed, by frame ") && (thick.contains("Upper") || thick.contains("Under")), qPrintable(thick));

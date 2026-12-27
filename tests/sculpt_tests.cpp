@@ -614,6 +614,24 @@ private slots:
         QVERIFY(held > 0);
     }
 
+    // A place is where a look shows it, so keys that turn, move and size it count.
+    void aStrokeIsWhereItsKeysShowIt() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}, {'op': 'remesh', 'object': 'Ball', 'size': 0.05},"
+                              "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'frame': 1, 'value': [5, 0, 0]},"
+                              "{'op': 'key', 'object': 'Ball', 'channel': 'rotation', 'frame': 1, 'value': [0, 0, 90]},"
+                              "{'op': 'key', 'object': 'Ball', 'channel': 'scale', 'frame': 1, 'value': [2, 2, 2]}]"), QString());
+        const PolyMesh before = meshOf(backend, "Ball");
+        QCOMPARE(run(backend, "[{'op': 'sculpt', 'object': 'Ball', 'strokes': [{'brush': 'draw', 'at': [5, 1, 0], 'radius': 0.4, 'amount': 0.2}]}]"), QString());
+        const PolyMesh after = meshOf(backend, "Ball");
+        QVector3D most;
+        for (qsizetype i = 0; i < after.vertices.size(); ++i)
+            if (const QVector3D by = after.vertices[i] - before.vertices[i]; by.length() > most.length())
+                most = by;
+        // Turned a quarter about Z, what is up in the scene is its own +X; at twice the size, 0.2 is 0.1.
+        QVERIFY2((most - QVector3D(0.1f, 0, 0)).length() < 0.02f, qPrintable(QString("%1 %2 %3").arg(most.x()).arg(most.y()).arg(most.z())));
+    }
+
     // A value that somebody named "mask" is theirs, on whatever it is, and holds nothing still.
     void anAttributeNamedMaskIsLeftAlone() {
         for (const char *on : {"face", "point"}) {

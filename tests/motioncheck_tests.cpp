@@ -345,6 +345,64 @@ private slots:
         QVERIFY2(reportOf(walker(), loop)["faults"].toArray().isEmpty(), said(reportOf(walker(), loop)));
     }
 
+    // A key on what is one number.
+    static QString one(int frame, const QString &value, const QString &ease = "smooth") { return key(frame, value, ease).remove('[').remove(']'); }
+    // A camera at z = 10 that looks at Near, 4 ahead of it, with Far beside it 12 ahead.
+    static QString filmed(const QString &more = {}) {
+        return cube("Near", "0, 0.3, 6", ", 'scale': 0.6") + cube("Far", "1.5, 0.3, -2", ", 'scale': 0.6")
+            + ", {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0.3, 10], 'rotation': [0, 0, 0], 'fov': 40, 'active': true" + more + "}";
+    }
+
+    void aLensUsedWellIsNotAFault_data() {
+        QTest::addColumn<QString>("list");
+        QTest::newRow("zoom") << filmed() + keys("Eye", "fov", one(1, "50") + "," + one(48, "20"));
+        QTest::newRow("quick zoom") << filmed() + keys("Eye", "fov", one(20, "50") + "," + one(26, "20"));
+        QTest::newRow("cut zoom") << filmed() + keys("Eye", "fov", one(1, "50", "constant") + "," + one(20, "20"));
+        QTest::newRow("rack focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(10, "3.7") + "," + one(30, "12"));
+        QTest::newRow("opens out of focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(1, "1") + "," + one(30, "3.7"));
+        QTest::newRow("follows it") << filmed(", 'focus': 3.7, 'blur': 0.6") + keys("Near", "position", key(1, "0, 0.3, 6", "linear") + "," + key(48, "0, 0.3, 2"))
+                + keys("Eye", "focus", one(1, "3.7", "linear") + "," + one(48, "7.7"));
+        QTest::newRow("no blur") << filmed(", 'focus': 3.7") + keys("Near", "position", key(1, "0, 0.3, 6") + "," + key(48, "0, 0.3, -10"));
+        QTest::newRow("of the far one all along") << filmed(", 'focus': 12, 'blur': 0.6") + keys("Far", "position", key(1, "1.5, 0.3, -2") + "," + key(48, "2, 0.3, -2"));
+    }
+    void aLensUsedWellIsNotAFault() {
+        QFETCH(QString, list);
+        const QJsonObject report = reportOf(list);
+        QVERIFY2(kindsIn(report).filter(QRegularExpression("focus|zoom")).isEmpty(), said(report));
+    }
+
+    void whatTheLensDoesIsTold() {
+        QJsonObject report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "fov", one(1, "50", "linear") + "," + one(41, "30")));
+        const QJsonObject fov = report["lens"][0]["fov"].toObject();
+        QCOMPARE(fov["from"].toDouble(), 50.0);
+        QCOMPARE(fov["to"].toDouble(), 30.0);
+        QCOMPARE(fov["frames"].toArray(), (QJsonArray{1, 41}));
+        QVERIFY(std::abs(fov["fastest"]["perFrame"].toDouble() - 0.5) < 1e-3);
+        QVERIFY2(said(report).contains("Eye [3]: fov 50 to 30 in 1-41"), said(report));
+
+        // Twenty degrees in a frame, among steps of none.
+        report = reportOf(filmed() + keys("Eye", "fov", one(1, "50", "linear") + "," + one(20, "50", "linear") + "," + one(21, "30", "linear") + "," + one(48, "30")));
+        QCOMPARE(kindsIn(report), QStringList{"jumps:zoom"});
+        QCOMPARE(faultIn(report, "jumps")["worst"].toInt(), 21);
+        report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(1, "3.7", "linear") + "," + one(20, "3.7", "linear") + "," + one(21, "12", "linear") + "," + one(48, "12")));
+        QCOMPARE(kindsIn(report), QStringList{"jumps:focus"});
+    }
+
+    void aFocusLeftBehindIsTold() {
+        // It walks away from where the focus was put.
+        const QString walks = filmed(", 'focus': 3.7, 'blur': 0.6") + keys("Near", "position", key(1, "0, 0.3, 6", "linear") + "," + key(48, "0, 0.3, -3"));
+        QJsonObject report = reportOf(walks);
+        const QJsonObject fault = faultIn(report, "focus");
+        QCOMPARE(fault["object"]["name"].toString(), QString("Eye"));
+        QVERIFY2(fault["worst"].toInt() == 48 && said(report).contains("Near [1] is what it looks at"), said(report));
+        // Where another camera is looked through there is nothing to see.
+        report = reportOf(walks + ", {'op': 'add', 'kind': 'camera', 'name': 'Other', 'position': [0, 3, 10], 'lookAt': [0, 0, 0], 'active': true}");
+        QVERIFY2(faultIn(report, "focus").isEmpty(), said(report));
+        // It can be meant.
+        report = reportOf(walks + ", {'op': 'rule', 'rule': 'accept', 'object': 'Eye', 'what': 'focus'}");
+        QVERIFY2(faultIn(report, "focus").isEmpty(), said(report));
+    }
+
     void whatIsMeantIsQuietUntilItIsWorse() {
         const auto slid = [](const QString &by) { return QString("{'op': 'pose', 'frame': 13, 'bones': {'Step.L': {'move': [0, 0, %1]}}}").arg(by); };
         Backend backend;

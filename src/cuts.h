@@ -26,8 +26,12 @@ bool hasCuts(const QVector<SceneObject> &objects);
 
 // Settles the list, and says in which rows anything came of it. rowOf finds
 // an object by its lasting id, -1 for none; without one the list is looked
-// through.
-QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(const QString &)> &rowOf = {});
+// through. It leaves out the modifiers the scene has no room for, too (see
+// sceneroom.h): for a scene as it is at a frame, those that are left
+// out of the scene at rest stay so, and in the midst of many changes none are
+// asked about.
+enum class RoomFor { Scene, Frame, Unasked };
+QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(const QString &)> &rowOf = {}, RoomFor asked = RoomFor::Scene);
 
 // Whether `object` naming `with` would have a shape depend on itself, by way
 // of any number of others. Both are lasting ids.

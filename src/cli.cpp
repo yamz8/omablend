@@ -3,6 +3,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <cmath>
+#include <functional>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -30,6 +31,7 @@
 #include "livesession.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "sceneroom.h"
 #include "shownscene.h"
 #include "shuttermoments.h"
 #include "stlexport.h"
@@ -41,6 +43,7 @@
 #include "offscreenrender.h"
 #include "pathtrace.h"
 #include "pictureregion.h"
+#include "tracetime.h"
 
 // The command line speaks English, as the tools agents drive do: what it
 // prints is read by scripts, not shown in the window.
@@ -378,7 +381,7 @@ int check(const QStringList &arguments) {
                {"objects", objects},
                {"collections", collectionsToJson(backend.collections())},
                {"rules", rulesReport(SceneState::of(backend))},
-               {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))},
+               {"warnings", QJsonArray::fromStringList(leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
@@ -459,7 +462,7 @@ int check(const QStringList &arguments) {
                             .arg(modifiersText(object.modifiers))
                             .arg(evaluated.vertices.size())
                             .arg(evaluated.faces.size())
-                            .arg(cut ? " (cut short at the limit)" : "");
+                            .arg(object.overRoom ? " (left out, see below)" : cut ? " (cut short at the limit)" : "");
             }
             for (const Hair &hair : object.hairs)
                 line += QString("  hair \"%1\"").arg(hair.name);
@@ -502,7 +505,7 @@ int check(const QStringList &arguments) {
     // is drawn without it.
     for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))
         print(stdout, "  warning: " + missing + "; it is drawn without it.");
-    for (const QString &unknown : unknownFields(backend.storedObjects(), backend.extraFields()))
+    for (const QString &unknown : leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()))
         print(stdout, "  warning: " + unknown);
     return 0;
 }
@@ -777,16 +780,6 @@ int importModel(const QStringList &arguments) {
     return 0;
 }
 
-// A time as a person says it: "40 s", "3 min 20 s", "1 h 5 min".
-QString durationText(double seconds) {
-    const int whole = int(std::ceil(seconds));
-    if (whole < 60)
-        return QString("%1 s").arg(whole);
-    if (whole < 3600)
-        return QString("%1 min %2 s").arg(whole / 60).arg(whole % 60);
-    return QString("%1 h %2 min").arg(whole / 3600).arg(whole % 3600 / 60);
-}
-
 QString objectName(const Backend &backend, int id) {
     for (const SceneObject &object : backend.objects())
         if (object.id == id)
@@ -846,6 +839,7 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
     command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
     command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
+    command.parser.addOption({"estimate", "Write nothing, and say about how long the traced render would take"});
     command.parser.addOption({"no-denoise", "Leave a traced render's grain as it is"});
     command.parser.addOption({"passes", "Write a traced render's depth, normals, colours and ids beside it, as .exr"});
     command.parser.process(withFramesValue(arguments));
@@ -888,7 +882,7 @@ int render(const QStringList &arguments) {
         return fail(regionAdvice());
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
-    for (const char *option : {"samples", "seconds", "no-denoise", "passes"})
+    for (const char *option : {"samples", "seconds", "no-denoise", "passes", "estimate"})
         if (!traced && command.parser.isSet(option))
             return fail(QString("--%1 is for a traced render; add --traced.").arg(option));
     if (command.parser.isSet("samples")) {
@@ -969,7 +963,8 @@ int render(const QStringList &arguments) {
         return refuse("Rendering a video needs ffmpeg, and there is none on PATH. Install ffmpeg, or render the "
                       "frames with --frames.");
     const QString folder = QFileInfo(output).absolutePath();
-    if (!QDir().mkpath(folder) || !QFileInfo(folder).isWritable())
+    const bool estimate = command.parser.isSet("estimate");
+    if (!estimate && (!QDir().mkpath(folder) || !QFileInfo(folder).isWritable()))
         return refuse("Can't write to " + folder + ".");
     const auto gpuMessage = [](const QString &detail) {
         return "Rendering needs a GPU, and Qt found no GPU renderer here"
@@ -1002,6 +997,7 @@ int render(const QStringList &arguments) {
     // What the raster render's view is given (see RenderScene.qml). It keeps
     // what it was given last, so all of it is said each time.
     int mostDrawn = 0;
+    bool coarseBends = false; // Of a traced one.
     double farthest = 0;
     const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
         const QImage image = renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
@@ -1031,6 +1027,9 @@ int render(const QStringList &arguments) {
                                     .arg(several ? QString("up to %1").arg(mostDrawn) : QString::number(mostDrawn), several ? "drawn for each frame" : "drawn and added up")
                                     .arg(backend.shutter());
     };
+    const auto bendsNote = [&] {
+        return coarseBends ? QString("What bends or grows here goes in fewer straight ways while the shutter is open than it should, as more would fill the memory: fewer strands, or a coarser mesh, would blur more smoothly.") : QString();
+    };
     // A file from before the setting has a halo drawn and none traced, which
     // would else be found by laying the two beside each other.
     const auto haloNote = [&] {
@@ -1047,22 +1046,27 @@ int render(const QStringList &arguments) {
                      : QString();
     };
     const auto blurJson = [&] { return QJsonObject{{"shutter", backend.shutter()}, {"moments", mostDrawn}, {"pixels", std::round(farthest * 10) / 10}}; };
+    // What the scene has no room for is missing from every picture.
+    const QStringList roomless = leftOutForRoom(backend.storedObjects());
     // Of the frame that was drawn last.
     const auto fewerNote = [&] { return traced ? QString() : ShownParticles::notAllDrawn(backend); };
-    // The scene as it shows now, traced.
-    const auto drawTraced = [&](bool tell) {
+    // How long it takes and what is left are for whoever waits, so on stderr.
+    QElapsedTimer clock;
+    clock.start();
+    const auto now = [&] { return double(clock.nsecsElapsed()) / 1e9; };
+    TraceTelling telling(frames || video ? int(wanted.size()) : 1, trace.samples, trace.seconds, trace.denoise && PathTrace::canDenoise());
+    // The scene as it shows now, traced. sampled is told how many samples are done.
+    const auto drawTraced = [&](const std::function<void(int)> &sampled) {
         const QVector<SceneObject> objects = backend.objects();
         SceneObject eye;
         int eyeRow = -1;
         for (int row = 0; row < objects.size(); ++row)
             if (objects[row].id == backend.activeCameraId())
                 eye = objects[row], eyeRow = row;
-        QElapsedTimer sinceTold, all;
-        sinceTold.start();
-        all.start();
         PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
         PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
         PathTrace::addMotion(&copy, &from, stored, eyeRow, backend.currentFrame(), backend.shutter());
+        coarseBends = coarseBends || copy.coarseBends;
         PathTrace::addParticles(&copy, stored, objects, backend.timing(), backend.currentFrame(), backend.shutter());
         if (trace.autoExposure && inPart) {
             // What suits the whole picture, or its parts would not go
@@ -1074,19 +1078,77 @@ int render(const QStringList &arguments) {
             trace.autoExposure = false;
         }
         from.region = region;
-        return PathTrace::render(copy, from, trace, [&](int done, int total) {
-            if (tell && sinceTold.elapsed() > 5000) {
-                sinceTold.restart();
-                // Every sample takes about as long, so what is left is known.
-                const double spent = all.elapsed() / 1000.0;
-                const double left = trace.seconds > 0 ? std::max(0.0, trace.seconds - spent) : spent / std::max(1, done) * (total - done);
-                const QString samples = trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
-                                                          : QString("Traced %1 of %2 samples").arg(done).arg(total);
-                print(stderr, samples + QString(", about %1 left").arg(durationText(left)));
-            }
+        return PathTrace::render(copy, from, trace, [&](int done, int) {
+            sampled(done);
             return true;
         });
     };
+    const auto drawTold = [&] {
+        telling.begins(now());
+        const PathTrace::Result result = drawTraced([&](int done) {
+            if (const QString line = telling.sampled(done, now()); !line.isEmpty())
+                print(stderr, line);
+        });
+        telling.ends(now());
+        return result;
+    };
+
+    if (estimate) {
+        // A few samples of a few pictures, each all the way to the end, so that
+        // making the scene ready and denoising are timed and not guessed.
+        const PathTrace::Settings asked = trace;
+        QList<int> tried;
+        if (frames || video)
+            for (int at : {first, wanted[wanted.size() / 2], last})
+                tried << (tried.contains(at) ? QList<int>() : QList<int>{at});
+        else
+            tried << (one ? frame : backend.currentFrame());
+        TraceCost cost;
+        for (int at : std::as_const(tried)) {
+            if (frames || video || one)
+                backend.setCurrentFrame(at);
+            trace = asked;
+            trace.samples = PathTrace::maxSamples, trace.seconds = asked.seconds > 0 ? std::min(3.0, asked.seconds) : 3;
+            const double begun = now();
+            double from = -1, until = 0;
+            int done = 0;
+            const PathTrace::Result result = drawTraced([&](int samples) {
+                until = now(), done = samples;
+                from = from < 0 ? until : from;
+            });
+            if (result.image.isNull())
+                return refuse(result.problem.isEmpty() ? QString("The render failed.") : result.problem);
+            // Of one stopped by its time the last samples are always told.
+            const double sample = done > 0 ? (until - from) / done : (now() - begun) / std::max(1, result.samples);
+            cost.sample += sample / tried.size();
+            cost.besides += std::max(0.0, now() - begun - sample * result.samples) / tried.size();
+        }
+        const int pictures = frames || video ? int(wanted.size()) : 1;
+        const double each = cost.picture(asked.samples, asked.seconds), all = each * pictures;
+        // What a limit in seconds leaves time for.
+        const int samples = asked.seconds > 0 && cost.sample > 0 ? int(std::clamp(asked.seconds / cost.sample, 1.0, double(asked.samples))) : asked.samples;
+        const auto rounded = [](double seconds) { return std::round(seconds * 100) / 100; };
+        if (json) {
+            QJsonArray from;
+            for (int at : std::as_const(tried))
+                from << at;
+            print(QJsonObject{{"ok", true},
+                              {"file", backend.filePath()},
+                              {"estimate", QJsonObject{{"seconds", rounded(all)}, {"pictures", pictures}, {"eachPicture", rounded(each)}, {"samples", samples},
+                                                       {"eachSample", cost.sample}, {"besides", rounded(cost.besides)}, {"fromFrames", from}}},
+                              {"width", pictureSize.width()},
+                              {"height", pictureSize.height()},
+                              {"written", QJsonArray()}});
+        } else {
+            print(stdout, QString("About %1%2 at %3x%4 with %5 samples: an estimate from a few samples%6, with %7 a picture for all but the samples. Nothing is written.")
+                              .arg(durationText(all), pictures > 1 ? QString(" for %1 pictures, %2 each,").arg(pictures).arg(durationText(each)) : QString())
+                              .arg(pictureSize.width())
+                              .arg(pictureSize.height())
+                              .arg(samples)
+                              .arg(tried.size() > 1 ? " of frames " + framesText(tried) : QString(), durationText(cost.besides)));
+        }
+        return 0;
+    }
 
     // The exposure that suits the scene as it shows now, by the plain render:
     // a frame of drawing, several stops darker so that what is too bright in
@@ -1136,7 +1198,7 @@ int render(const QStringList &arguments) {
             QString detail;
             QImage image;
             if (traced) {
-                const PathTrace::Result result = drawTraced(false);
+                const PathTrace::Result result = drawTold();
                 // The first frame's serves for all, or the picture would
                 // pulse as things move.
                 trace.view.exposure = result.exposure;
@@ -1164,7 +1226,9 @@ int render(const QStringList &arguments) {
                 return;
             }
             animation.submitFrame(at, QVariant::fromValue(image));
-            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(wanted.indexOf(at) + 1).arg(total));
+            const int done = int(wanted.indexOf(at)) + 1;
+            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(done).arg(total)
+                              + (traced && done < total ? QString(", about %1 left").arg(durationText(telling.left(now()))) : QString()));
         });
         QObject::connect(&animation, &AnimationRender::encodingChanged, &animation, [&] {
             if (animation.encoding())
@@ -1228,7 +1292,7 @@ int render(const QStringList &arguments) {
             if (mostDrawn > 0)
                 result.insert("motionBlur", blurJson());
             QJsonArray warnings;
-            for (const QString &note : {layersNote, shutterNote(), haloNote(), fewerNote()})
+            for (const QString &note : QStringList{layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
                 if (!note.isEmpty())
                     warnings << note;
             if (!warnings.isEmpty())
@@ -1260,7 +1324,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), haloNote(), fewerNote()})
+        for (const QString &note : QStringList{partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1283,7 +1347,7 @@ int render(const QStringList &arguments) {
     PathTrace::Result tracedResult;
     QImage image;
     if (traced) {
-        tracedResult = drawTraced(true);
+        tracedResult = drawTold();
         image = tracedResult.image;
         detail = tracedResult.problem;
         trace.view.exposure = tracedResult.exposure;
@@ -1379,7 +1443,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote(), haloNote(), fewerNote()})
+        for (const QString &note : QStringList{environmentNote, roomNote, layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1418,6 +1482,8 @@ int render(const QStringList &arguments) {
             print(stdout, note);
         if (const QString fewer = fewerNote(); !fewer.isEmpty())
             print(stdout, fewer);
+        for (const QString &one : roomless)
+            print(stdout, one);
     }
     return 0;
 }

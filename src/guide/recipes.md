@@ -15,7 +15,7 @@ to a mesh worked out in a script.
 - `omablend recipe` lists those Omablend comes with: a sofa or
   armchair, table, bed, lamp, plant, bookcase, books, cushions, curtain,
   kitchen, door, window, stairs, spiral stairs, fences, bricks, a softbox on
-  its stand, gears and knurls, copies in a circle, marks round a dial, things
+  its stand, panels (windows, tiles, keys) on any shape, gears and knurls, copies in a circle, marks round a dial, things
   scattered over a surface (or round an area of it) or set along a curve, a
   text's letters arriving one after another.
   `omablend recipe stairs sofa` says what the inputs of those are, and
@@ -36,7 +36,7 @@ to a mesh worked out in a script.
   follows. It stays visible; hide it with `"visible": false` if it is only a
   guide.
 - A recipe can name `materials` and paint its parts with them (a node
-  `paint`): the window's panes are in its `Glass`, the bookcase's books in its
+  `paint`, or `raise` for panels): the window's panes are in its `Glass`, the bookcase's books in its
   `Books`, a staircase's rail in its `Rail`, and the rest in the object's own.
   `{"op": "paint", "object": "Stairs", "material": "Rail", "color": "#b08d57"}`
   changes one on that object alone.

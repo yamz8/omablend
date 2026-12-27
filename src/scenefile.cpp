@@ -1,5 +1,7 @@
 #include "scenefile.h"
 
+#include "sceneroom.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -70,7 +72,10 @@ QJsonObject groundToJson(const GroundMemory &ground) {
 
 // A mesh as the file has it, or false, with why in English, for one that
 // isn't whole. Vertices no face uses are dropped, as a mesh has none.
-bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
+// `made` counts what curves, texts and blends came to: once there is no room for
+// more (see sceneroom.h) the rest are only read, and settleMade() says which of
+// all are made.
+bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why, qint64 *made) {
     const auto fail = [&](const QString &what) {
         *why = what;
         return false;
@@ -80,12 +85,19 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         if (object.size() > 1)
             return fail("a curve makes its own mesh, so it stands alone, with no vertices or faces");
         Curve curve;
-        // One of too many points is there with nothing to draw, so that the
-        // rest of the scene opens and it can be mended or removed.
-        bool tooLarge = false;
-        if (!curveFromJson(object.value("curve"), &curve, why, &tooLarge))
+        if (!curveFieldsFromJson(object.value("curve"), &curve, why))
             return false;
-        *mesh = curveMesh(curve);
+        // One of too many points is there with nothing to draw, so that the
+        // rest of the scene opens and it can be mended or removed. One that no
+        // shape comes of is refused, where there was room to try.
+        if (mesh->curve = std::make_shared<const Curve>(curve); *made <= sceneRoom) {
+            *mesh = curveMesh(curve);
+            if (!mesh->curve) {
+                *why = curveProblem(curve);
+                return false;
+            }
+        }
+        *made += roomOf(*mesh);
         return true;
     }
     if (object.contains("text")) {
@@ -94,7 +106,9 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         Text text;
         if (!textFromJson(object.value("text"), &text, why))
             return false;
-        *mesh = textMesh(text, why);
+        if (mesh->text = std::make_shared<const Text>(text); *made <= sceneRoom)
+            *mesh = textMesh(text, why);
+        *made += roomOf(*mesh);
         return !mesh->isEmpty() || mesh->text;
     }
     if (object.contains("blend")) {
@@ -103,7 +117,12 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         Blend blend;
         if (!blendFromJson(object.value("blend"), &blend, why))
             return false;
+        if (*made > sceneRoom) {
+            mesh->blend = std::make_shared<const Blend>(blend);
+            return true;
+        }
         *mesh = blendMesh(blend, why);
+        *made += roomOf(*mesh);
         return !mesh->isEmpty();
     }
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
@@ -264,16 +283,20 @@ public:
                 return false;
             }
             *mesh = makePrimitive(kind);
-        } else if (!meshFromJson(entry, mesh, why)) {
+        } else if (!meshFromJson(entry, mesh, why, &m_made)) {
             return false;
         }
         m_read.insert(id, *mesh);
         return true;
     }
 
+    // What curves, texts and blends came to, those of the objects too.
+    qint64 *made() { return &m_made; }
+
 private:
     QJsonObject m_table;
     QHash<QString, PolyMesh> m_read;
+    qint64 m_made = 0;
 };
 
 // All that objects share as their material.
@@ -599,7 +622,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             }
             if (mesh.isString())
                 object.meshId = id;
-        } else if (QString why; !meshFromJson(entry.value("mesh"), &object.mesh, &why)) {
+        } else if (QString why; !meshFromJson(entry.value("mesh"), &object.mesh, &why, meshes.made())) {
             *error = {SceneError::BadMesh, {number, why}};
             return false;
         }
@@ -656,6 +679,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         // After the numbers, which can have keys.
         if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
             return false;
+        object.unmade = object.mesh.isEmpty() && isMadeMesh(object.mesh) && *meshes.made() > sceneRoom;
         if (const QJsonObject ground = entry.value("ground").toObject(); entry.contains("ground")) {
             if (!entry.value("ground").isObject() || !ground.contains("flat") || !ground.contains("made"))
                 return bad("ground");
@@ -703,6 +727,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         return false;
     withhold(&read, groups);
     settleRigs(&read);
+    settleMade(&read);
     settleCuts(&read);
     *objects = read;
     if (collections)

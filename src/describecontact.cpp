@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <unordered_map>
 
 #include "backend.h"
@@ -101,17 +102,29 @@ float leastOverlap(const Placed::Piece &a, const Placed::Piece &b, float tol, do
 
 namespace describing {
 
+// The parts of a shape that may be within that of the box, in their order.
+static void partsNear(const Shape &shape, const Box &box, float within, std::vector<int> *found) {
+    if (shape.byPlace)
+        return shape.byPlace->near(box, within, found);
+    found->resize(size_t(shape.parts.size()));
+    std::iota(found->begin(), found->end(), 0);
+}
+
 // How many pairs of parts of the two lie within the tolerance by their boxes.
-int candidatePairs(const Shape &a, const Shape &b) {
+double candidatePairs(const Shape &a, const Shape &b, double most) {
     const float tol = toleranceOf(a, b);
-    int pairs = 0;
+    double pairs = 0;
+    std::vector<int> close;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return 0;
     for (const Part &pa : a.parts) {
+        if (pairs >= most)
+            break;
         if (pa.wall || boxGap(pa.box, b.box) > tol)
             continue;
-        for (const Part &pb : b.parts)
-            pairs += !pb.wall && boxGap(pa.box, pb.box) <= tol;
+        partsNear(b, pa.box, tol, &close);
+        for (const int j : close)
+            pairs += !b.parts[j].wall && boxGap(pa.box, b.parts[j].box) <= tol;
     }
     return pairs;
 }
@@ -179,18 +192,24 @@ PairResult compareParts(const Shape &a, int i, const Shape &b, int j, float tol,
 
 } // namespace
 
-PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
+PairResult compare(const Shape &a, const Shape &b, double pairBudget, double mostParts) {
     const float tol = toleranceOf(a, b);
     PairResult result;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return result;
+    std::vector<int> close;
     for (int i = 0; i < a.parts.size(); ++i) {
         const Part &pa = a.parts[i];
         if (pa.wall || boxGap(pa.box, b.box) > tol)
             continue;
-        for (int j = 0; j < b.parts.size(); ++j) {
+        partsNear(b, pa.box, tol, &close);
+        for (const int j : close) {
             if (b.parts[j].wall || boxGap(pa.box, b.parts[j].box) > tol)
                 continue;
+            if (--mostParts < 0) {
+                result.sampled = true;
+                return result;
+            }
             const PairResult one = compareParts(a, i, b, j, tol, pairBudget);
             result.sampled = result.sampled || one.sampled;
             result.byHull = result.byHull || one.byHull;
@@ -211,15 +230,20 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
     return result;
 }
 
-Stand restsOn(const Shape &a, const Shape &b, Contact contact) {
+Stand restsOn(const Shape &a, const Shape &b, Contact contact, double mostParts) {
     const float tol = toleranceOf(a, b);
     Stand stand = Stand::None;
+    std::vector<int> close;
     for (int i = 0; i < a.parts.size(); ++i) {
         const Part &pa = a.parts[i];
-        for (int j = 0; j < b.parts.size(); ++j) {
+        // A hair more than what counts as near, which patchesMeet() allows.
+        partsNear(b, pa.box, tol + 2e-5f, &close);
+        for (const int j : close) {
             const Part &pb = b.parts[j];
             if (pa.wall || pb.wall)
                 continue;
+            if (--mostParts < 0)
+                return stand;
             // By their levels, where neither is hollow.
             const bool hulls = pa.convex && pb.convex;
             const bool level = std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top, tol);
@@ -249,6 +273,13 @@ Stand restsOn(const Shape &a, const Shape &b, Contact contact) {
 
 namespace {
 
+// All that is over and under the box, too.
+Box upright(Box box) {
+    box.min.setY(-1e30f);
+    box.max.setY(1e30f);
+    return box;
+}
+
 // See fallsOnto().
 void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, Support *support) {
     const Shape &shape = shapes[row];
@@ -260,6 +291,7 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
         int row, part;
     };
     std::vector<Candidate> candidates;
+    std::vector<int> close;
     for (int other : others) {
         if (other == row)
             continue;
@@ -267,7 +299,8 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
         // What is within it would come along.
         if (isIn(shapes[other].box, shape.box, tol) || shapes[other].box.min.y() > shape.box.max.y() || !patchesMeet(mine, groundOf(shapes[other].box), tol))
             continue;
-        for (int p = 0; p < shapes[other].parts.size(); ++p) {
+        partsNear(shapes[other], upright(shape.box), 2e-5f, &close);
+        for (const int p : close) {
             const Part &part = shapes[other].parts[p];
             const float away = std::max(0.0f, shape.box.min.y() - part.box.max.y());
             if (!part.wall && away < support->belowGap && part.box.min.y() <= shape.box.max.y() && patchesMeet(mine, groundOf(part.box), tol))
@@ -276,6 +309,8 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
     }
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.least < b.least; });
     for (const Candidate &one : candidates) {
+        if (one.least >= std::abs(support->belowGap))
+            break;
         const Shape &other = shapes[one.row];
         const Part &part = other.parts[one.part];
         const float tol = toleranceOf(shape, other);
@@ -285,7 +320,8 @@ void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, S
                 support->below = one.row;
             }
         };
-        for (int p = 0; p < shape.parts.size(); ++p) {
+        partsNear(shape, upright(part.box), 2e-5f, &close);
+        for (const int p : close) {
             const Part &own = shape.parts[p];
             const float away = own.box.min.y() - part.box.max.y(), nearest = std::abs(support->belowGap);
             if (own.wall || away >= nearest || own.box.max.y() < part.box.min.y() || !patchesMeet(groundOf(own.box), groundOf(part.box), tol))
@@ -336,11 +372,16 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
             int row, part;
         };
         std::vector<Candidate> candidates;
+        std::vector<int> close;
         for (int other : others) {
             if (other == row)
                 continue;
             const float tol = toleranceOf(shape, shapes[other]);
-            for (int p = 0; p < shapes[other].parts.size(); ++p) {
+            const Box column{{patch.x0, -1e30f, patch.z0}, {patch.x1, 1e30f, patch.z1}};
+            if (boxGap(shapes[other].box, column) > 2e-5f)
+                continue;
+            partsNear(shapes[other], column, 2e-5f, &close);
+            for (const int p : close) {
                 const Part &part = shapes[other].parts[p];
                 if (part.wall)
                     continue;
@@ -382,7 +423,11 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
                     consider(upwards ? part.box.min.y() - top : bottom - part.box.max.y());
                 continue;
             }
+            // Only what is over it can come down on it, and there may be thousands of each.
+            partsNear(shape, upright(part.box), 2e-5f, &close);
             for (int own : mine) {
+                if (!std::binary_search(close.cbegin(), close.cend(), own))
+                    continue;
                 float drop = 0;
                 if (const auto tree = surfaceOf(shape, own); tree && dropOnto(*tree, *its, tol, &drop, upwards))
                     consider(drop);
@@ -463,7 +508,9 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
     // --object as without.
     double candidates = 0;
     for (const auto &[a, b] : pairs)
-        candidates += candidatePairs(shapes[a], shapes[b]);
+        if (candidates += candidatePairs(shapes[a], shapes[b], mostPartPairs - candidates); candidates >= mostPartPairs)
+            break;
+    const double mostParts = candidates < mostPartPairs ? inf : std::max(fewestPartPairs, mostPartPairs / double(pairs.size()));
     const double budget = std::clamp(sceneBudget / std::max(1.0, candidates), minPairBudget, maxPairBudget);
     constexpr qsizetype stretch = 1 << 16;
     std::vector<PairContact> contacts(size_t(std::min(stretch, pairs.size())));
@@ -493,11 +540,11 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
                 const qsizetype i = distinct[size_t(at)];
                 const auto [a, b] = pairs[from + i];
                 PairContact &one = contacts[size_t(i)];
-                one.result = compare(shapes[a], shapes[b], budget);
+                one.result = compare(shapes[a], shapes[b], budget, mostParts);
                 if (!resting)
                     continue;
-                one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact);
-                one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact);
+                one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact, mostParts);
+                one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact, mostParts);
             }
         });
         for (qsizetype i = 0; i < count; ++i)

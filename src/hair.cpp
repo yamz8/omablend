@@ -42,6 +42,8 @@ const HairNumber hairNumbers[] = {
     {"turns", &Hair::turns, 0.25f, 12},
     {"random", &Hair::random, 0, 1},
     {"roughness", &Hair::roughness, 0, 1},
+    {"shades", &Hair::shades, 0, 3},
+    {"otherShare", &Hair::otherShare, 0, 1},
 };
 struct HairWhole {
     const char *name;
@@ -895,7 +897,20 @@ bool colorFrom(const QJsonValue &value, QColor *color) {
 bool Hair::sameShape(const Hair &other) const {
     Hair alike = other;
     alike.name = name, alike.color = color, alike.tipColor = tipColor, alike.roughness = roughness;
+    alike.shades = shades, alike.otherShare = otherShare, alike.otherColor = otherColor, alike.otherTip = otherTip;
     return *this == alike;
+}
+
+HairColors Hair::colors() const {
+    HairColors all{color, tip(), otherColor, otherTip.isValid() ? otherTip : otherColor};
+    if (otherColor.isValid())
+        all.otherShare = otherShare;
+    else
+        all.otherRoot = all.root, all.otherTip = all.tip;
+    // Those as light as the mean of all stay so, however much the rest differ.
+    if (shades != 1)
+        all.low = 1 - 0.28f * shades, all.range = 0.5f * shades;
+    return all;
 }
 
 float HairStrands::shade(int i) const { return chance(quint64(seed), quint64(i), 8); }
@@ -974,6 +989,10 @@ QJsonObject hairToJson(const Hair &hair) {
     json["color"] = hair.color.name();
     if (hair.tipColor.isValid())
         json["tipColor"] = hair.tipColor.name();
+    if (hair.otherColor.isValid())
+        json["otherColor"] = hair.otherColor.name();
+    if (hair.otherTip.isValid())
+        json["otherTip"] = hair.otherTip.name();
     return json;
 }
 
@@ -1013,8 +1032,8 @@ bool hairFromJson(const QJsonObject &json, Hair *hair, QString *why) {
             hair->comb = way;
             continue;
         }
-        if (field == "color" || field == "tipColor") {
-            QColor &color = field == "color" ? hair->color : hair->tipColor;
+        if (field == "color" || field == "tipColor" || field == "otherColor" || field == "otherTip") {
+            QColor &color = field == "color" ? hair->color : field == "tipColor" ? hair->tipColor : field == "otherColor" ? hair->otherColor : hair->otherTip;
             if (none)
                 color = field == "color" ? usual.color : QColor();
             else if (!colorFrom(value, &color))

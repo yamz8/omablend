@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <cmath>
 
 #include "backend.h"
@@ -103,6 +104,55 @@ private slots:
         ExrFile::Image again;
         QVERIFY2(ExrFile::read(path, &again, &error), qPrintable(error));
         same(image, again);
+    }
+
+    // A header is no reason to set memory aside: this one says 8192 x 8192 with
+    // eight channels, two gigabytes, and has strips of nothing.
+    void aHeaderAloneTakesNoMemory() {
+        ExrFile::Image small = numbered({8, 8});
+        const auto claiming = [&](int side, qsizetype channels, bool strips) {
+            ExrFile::Image image;
+            image.size = {1, 1};
+            for (qsizetype c = 0; c < channels; ++c)
+                image.channels << ExrFile::Channel{"c" + QByteArray::number(c), false, {0.0f}};
+            QByteArray bytes = ExrFile::toBytes(image);
+            // Up to the end of the header, whose last is one number.
+            bytes.truncate(bytes.indexOf("screenWindowWidth") + 18 + 6 + 4 + 4 + 1);
+            // The data window and the display window, both 0 0 0 0.
+            for (const char *name : {"dataWindow", "displayWindow"}) {
+                const qsizetype at = bytes.indexOf(name) + qstrlen(name) + 1 + 6 + 4;
+                for (int i = 0; i < 2; ++i)
+                    qToLittleEndian(qint32(side - 1), bytes.data() + at + 8 + 4 * i);
+            }
+            const int count = (side + 15) / 16;
+            bytes += QByteArray(8 * count, '\0');
+            if (!strips)
+                return bytes + QByteArray(2000000, '\0');
+            for (int i = 0; i < count; ++i) {
+                char head[8];
+                qToLittleEndian(qint32(i * 16), head);
+                qToLittleEndian(qint32(100), head + 4);
+                bytes += QByteArray(head, 8) + QByteArray(100, '\0');
+            }
+            return bytes + QByteArray(2000000, '\0');
+        };
+        const auto peak = [] {
+            QFile status("/proc/self/status");
+            if (!status.open(QIODevice::ReadOnly))
+                return qint64(0);
+            const QByteArray all = status.readAll();
+            return all.mid(all.indexOf("VmHWM:") + 6, 20).trimmed().split(' ').first().toLongLong() / 1024;
+        };
+        const qint64 before = peak();
+        for (const bool strips : {false, true}) {
+            QString error;
+            QVERIFY(!ExrFile::fromBytes(claiming(8192, 4, strips), &small, &error));
+            QCOMPARE(error, QString("The file is cut short or damaged."));
+        }
+        QString error;
+        QVERIFY(!ExrFile::fromBytes(claiming(8192, 8, true), &small, &error));
+        QVERIFY2(error.startsWith("It is 8192 x 8192 pixels with 8 channels"), qPrintable(error));
+        QVERIFY2(peak() - before < 300, qPrintable(QString::number(peak() - before)));
     }
 
     // Cut anywhere, or with any one byte wrong, it is refused or read, and

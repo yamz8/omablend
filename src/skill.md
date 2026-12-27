@@ -89,7 +89,10 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   `builtin:letters` as a modifier (guide `recipes`).
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
 - Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
-- Two colours on one thing: `paint` gives some faces a material of their own.
+- Two colours on one thing: `paint` gives some faces a material of their own, by
+  side, number or place (`{"where": "y > 2 and up > 0.7"}`, `near`, `inside`).
+- Panels, tiles, keys, rows of windows: `divide`, then `inset` with `each` and `depth`,
+  or the recipe `builtin:panels`.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
   `drive`. What goes by where another object is (a piston, a door, a needle, a
   focus): their `reads`.
@@ -122,6 +125,10 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
 - After animating anything, `describe scene.omablend --motion`: feet that slide,
   jumps, stops, what goes into what, what hangs in the air, joints that cave in,
   each with its frames and how much. Mend those before you render.
+- A scene has room for 16 million points and faces that modifiers make, and as many
+  again of curves, texts and blends. "aren't worked out" names what is over it and
+  shows plain: use fewer levels or copies. Objects alike to the last number take
+  little each.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
   reads it: it is long.
@@ -129,7 +136,7 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
   each object's index. `--object Name` looks closer, `--frame N` at a moment.
 - `render scene.omablend out.png --size 960x540` is the finished picture.
   `--traced` bounces light and bends it through glass; it is slow, so try it
-  with `--seconds 5`, and only when the picture itself matters.
+  with `--seconds 5`, ask how long with `--estimate`, and only when the picture matters.
 
 If a drawing fails for want of a display, set `DISPLAY`.
 
@@ -150,7 +157,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `operations`: what `--ops-help` leaves out about each operation, and `edit`'s options
 - `modifiers`: mirror, array, subdivision, boolean, bevel, solidify; attributes
 - `materials`: textures, and several materials on one object
-- `hair`: fur, hair, grass, brushes: what grows on a surface
+- `hair`: fur, hair, grass, brushes: what grows on a surface, in colours of its own
 - `particles`: sparks, rain, snow, dust, embers, confetti, leaves, smoke, swarms
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows

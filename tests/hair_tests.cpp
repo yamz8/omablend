@@ -277,7 +277,7 @@ private slots:
         for (const auto &[fields, says] : QVector<QPair<QString, QString>>{
                  {"'object': 'Ball', 'strands': 0", "strands"}, {"'object': 'Ball', 'strands': 200001", "strands"}, {"'object': 'Ball', 'length': -1", "length"},
                  {"'object': 'Ball', 'strands': 10, 'density': 10", "give one"}, {"'object': 'Ball', 'comb': [0, 0, 0]", "direction"},
-                 {"'object': 'Ball', 'droop': 2", "droop"}, {"'object': 'Camera'", "mesh"}, {"'object': 'Ball', 'remove': true", "no hair"},
+                 {"'object': 'Ball', 'droop': 2", "droop"}, {"'object': 'Ball', 'otherShare': 1.5", "otherShare"}, {"'object': 'Ball', 'shades': -1", "shades"}, {"'object': 'Ball', 'otherColor': 'straw-ish'", "otherColor"}, {"'object': 'Camera'", "mesh"}, {"'object': 'Ball', 'remove': true", "no hair"},
                  {"'object': 'Ball', 'fluff': 2", "fluff"}}) {
             QString error;
             QVERIFY(!apply(backend, "[{'op': 'hair', " + fields + "}]", &error));
@@ -292,7 +292,7 @@ private slots:
     void itIsKeptUndoneCopiedAndTold() {
         Backend backend;
         QVERIFY(apply(backend, "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'name': 'Coat', 'density': 500, 'length': 0.125, 'comb': [0, 0, -1], 'lift': 0, 'droop': 0.25,"
-                               "'curl': 0.5, 'wave': 0.25, 'turns': 2, 'clump': 0.5, 'clumpSize': 9, 'random': 0, 'color': '#102030', 'tipColor': '#405060', 'roughness': 0.75, 'seed': 7,"
+                               "'curl': 0.5, 'wave': 0.25, 'turns': 2, 'clump': 0.5, 'clumpSize': 9, 'random': 0, 'color': '#102030', 'tipColor': '#405060', 'otherColor': '#708090', 'otherTip': '#a0b0c0', 'otherShare': 0.125, 'shades': 2, 'roughness': 0.75, 'seed': 7,"
                                "'thickness': 0.01, 'tipThickness': 0}, {'op': 'hair', 'object': 'Ball', 'name': 'Mane'}]"));
         const QVector<Hair> hairs = named(backend, "Ball").hairs;
         QCOMPARE(hairs.size(), 2);
@@ -310,6 +310,32 @@ private slots:
         read.undo();
         QCOMPARE(named(read, "Ball").hairs[0].length, 0.125f);
         QVERIFY(!named(read, "Ball").sameContent(named(backend, "Ball")));
+    }
+
+    // What nobody set isn't in the file, and draws as it always has.
+    void theColoursAreAsTheyWereUnlessSet() {
+        Hair hair;
+        const QJsonObject json = hairToJson(hair);
+        for (const char *field : {"shades", "otherShare", "otherColor", "otherTip"})
+            QVERIFY2(!json.contains(QLatin1String(field)), field);
+        QVERIFY(hair.colors() == (HairColors{hair.color, hair.color, hair.color, hair.color, 0, 0.72f, 0.5f}));
+        // A share says nothing without a colour, and that colour is its tips' too.
+        hair.otherShare = 1;
+        QCOMPARE(hair.colors().otherShare, 0.0f);
+        hair.otherColor = QColor("#ffffff");
+        QCOMPARE(hair.colors().otherShare, 1.0f);
+        QCOMPARE(hair.colors().otherTip, QColor("#ffffff"));
+        hair.shades = 0;
+        QCOMPARE(hair.colors().low, 1.0f);
+        QCOMPARE(hair.colors().range, 0.0f);
+        // About as many as are asked for have it, light ones and dark.
+        int others = 0, dark = 0;
+        for (int i = 0; i < 10000; ++i) {
+            const float shade = float(quint32(i) * 2654435761u >> 8) / float(1 << 24);
+            const bool other = HairColors::isOther(shade, 0.2f);
+            others += other, dark += other && shade < 0.5f;
+        }
+        QVERIFY2(std::abs(others - 2000) < 150 && std::abs(dark - 1000) < 120, qPrintable(QString("%1, %2 dark").arg(others).arg(dark)));
     }
 
     void theDiffSaysWhichFieldChanged() {
@@ -374,6 +400,38 @@ private slots:
         QVERIFY(qGreen(image.pixel(32, 24)) > 60);
         QCOMPARE(qAlpha(image.pixel(24, 24)), 0);
         QCOMPARE(qAlpha(image.pixel(40, 24)), 0);
+    }
+
+    void aShareOfTheStrandsHasItsOwnColour() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        for (const char *share : {"0", "1"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Dot', 'position': [0, -0.8, 0], 'scale': [0.001, 1, 0.001]}, " + eye
+                                       + QString(", {'op': 'hair', 'object': 'Dot', 'strands': 1, 'length': 1.6, 'thickness': 0.2, 'tipThickness': 0.2, 'random': 0,"
+                                                 "'color': '#ff0000', 'otherColor': '#0000ff', 'otherShare': %1}]").arg(share)));
+            const auto right = [&](const QColor &seen) { return *share == '1' ? seen.blue() > 40 && seen.blue() > 2 * seen.red() : seen.red() > 40 && seen.red() > 2 * seen.blue(); };
+            if (PathTrace::available()) {
+                PathTrace::Settings settings;
+                settings.size = {64, 48};
+                settings.samples = 32;
+                settings.denoise = false;
+                const QColor traced = PathTrace::render(backend.objects(), named(backend, "Camera"), Environment(), settings).image.pixelColor(32, 24);
+                QVERIFY2(right(traced), qPrintable("traced " + traced.name() + " at " + share));
+            }
+            if (program.isEmpty())
+                continue;
+            const QString scene = m_folder.filePath("share.omablend"), picture = m_folder.filePath("share.png");
+            QVERIFY(backend.saveAs(scene));
+            QProcess process;
+            process.start(program, {"render", scene, picture, "--size", "320x240"});
+            QVERIFY(process.waitForFinished(120000));
+            const QByteArray said = process.readAllStandardError();
+            if (process.exitCode() != 0 && said.contains("GPU"))
+                SKIP_WITHOUT_GPU("No GPU renderer here, so the strand isn't drawn.");
+            QVERIFY2(process.exitCode() == 0, said.constData());
+            const QColor drawn = QImage(picture).pixelColor(160, 120);
+            QVERIFY2(right(drawn), qPrintable("drawn " + drawn.name() + " at " + share));
+        }
     }
 
     // White hair in light that is the same all round sends on nearly all it
