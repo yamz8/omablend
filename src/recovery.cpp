@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <QThread>
 #include <QUuid>
+#include <utility>
 
 #include "backend.h"
 #include "jsontext.h"
@@ -127,6 +128,29 @@ void Recovery::written() {
     // Saved, or discarded, while the copy was being written.
     if (!m_backend->dirty())
         remove();
+    if (m_older) {
+        m_older = false;
+        write();
+    }
+    if (m_writing)
+        return;
+    const QList<std::function<void()>> asked = std::exchange(m_asked, {});
+    for (const auto &then : asked)
+        then();
+}
+
+void Recovery::keepNow(const std::function<void()> &then) {
+    m_asked << then;
+    if (m_writing) {
+        m_older = true;
+        return;
+    }
+    m_timer.stop();
+    write();
+    // Nothing unsaved, or nowhere to write it.
+    if (!m_writing)
+        for (const auto &one : std::exchange(m_asked, {}))
+            one();
 }
 
 void Recovery::remove() {

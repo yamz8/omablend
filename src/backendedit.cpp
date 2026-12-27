@@ -156,6 +156,28 @@ void Backend::setEditing(bool editing) {
     emit elementsChanged();
 }
 
+QVariantMap Backend::fallChoices() const {
+    QVariantList ids, others, points;
+    QStringList names;
+    for (const SceneObject &object : objects()) {
+        if (m_selected.contains(object.id)) {
+            ids << object.id;
+            names << object.name;
+        } else if (object.hasMesh() && object.visible && !object.tool) {
+            others << QVariantMap{{"id", object.id}, {"name", object.name}};
+        }
+    }
+    const SceneObject *edited = editedStored();
+    if (edited && !edited->mesh.curve && ids.size() == 1) {
+        const QSet<int> covered = coveredVertices();
+        QList<int> sorted(covered.cbegin(), covered.cend());
+        std::sort(sorted.begin(), sorted.end());
+        for (int point : std::as_const(sorted))
+            points << point;
+    }
+    return {{"ids", ids}, {"names", names}, {"others", others}, {"points", points}};
+}
+
 void Backend::setSculpting(bool sculpting) {
     if (sculpting == m_sculpting)
         return;

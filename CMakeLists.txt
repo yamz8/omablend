@@ -127,6 +127,12 @@ target_link_libraries(scenefile_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME scenefile_tests COMMAND scenefile_tests)
 set_tests_properties(scenefile_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Things that fall beside the window, on a copy of the scene.
+add_executable(falljob_tests tests/falljob_tests.cpp)
+target_link_libraries(falljob_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME falljob_tests COMMAND falljob_tests)
+set_tests_properties(falljob_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Formulas: what they come to, and what is said of one that can't be read.
 add_executable(formula_tests tests/formula_tests.cpp)
 target_link_libraries(formula_tests PRIVATE omablend_core Qt6::Test)

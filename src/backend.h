@@ -843,6 +843,10 @@ public:
     // Edit mode, for the active object only, and not a hidden one. Another
     // object becoming active, or its going away, leaves it. The element selection is not an undo step,
     // but a step puts back the selection it was made from.
+    // What there is to let fall (see FallDialog.qml): the objects selected as
+    // "ids" and "names", every other seen thing with a surface as "others",
+    // [{"id", "name"}], and in edit mode the points selected, by number.
+    Q_INVOKABLE QVariantMap fallChoices() const;
     Q_INVOKABLE void setEditing(bool editing);
     Q_INVOKABLE void toggleEditing() { setEditing(!m_editing); }
     // From edit mode too, and leaving it goes back to the objects.
@@ -931,6 +935,19 @@ public:
     // Begins as this one, whose objects are numbered already, for a Backend
     // that is only made to show it.
     void startWith(const SceneState &state);
+    // Where the pictures a scene names are, which isn't part of it: for a copy
+    // of the scene made on another thread.
+    struct Images {
+        QString folder;
+        std::shared_ptr<HeldImages> held;
+    };
+    Images images() const { return {m_imageFolder, m_held}; }
+    void startWith(const SceneState &state, const Images &images);
+    // The person's own work that was done to a copy, as one undo step; unlike
+    // takeState() it isn't told as a change by another.
+    void takeWork(const SceneState &state);
+    // Another number for every scene opened or made new here.
+    int sceneNumber() const { return m_sceneNumber; }
     // What another program did to the scene since the person last worked on
     // it, or empty: {"before": whether the scene shows as it was, "steps",
     // "added", "removed", "changed": how many objects, "settings", "groups",
@@ -1450,7 +1467,7 @@ private:
     void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                     const Collections &collections, const Rules &rules, const QJsonObject &extra, const QString &path);
     void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                   const Collections &collections, const Rules &rules);
+                   const Collections &collections, const Rules &rules, bool told = true);
     QVector<int> matchingIds(const QVector<SceneObject> &objects);
     void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
@@ -1600,6 +1617,7 @@ private:
     // selected.
     QString m_textureField;
     QString m_imageFolder;
+    int m_sceneNumber = 0;
     std::shared_ptr<HeldImages> m_held;
     QList<int> m_textureIds;
     // What an "export" through the dialog writes: "obj", "glb", "stl",

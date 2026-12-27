@@ -82,3 +82,7 @@ curtain something goes through, a sheet that falls off a table. A flag on a pole
 - It is kept as a shape for every frame, `cloth 2` and so on. glTF carries them,
   and USD has the cloth's points at every frame. A long scene with a high
   detail makes a large file.
+
+A person can do the same in the window with `Shift+G`, which works on a copy
+beside the scene. An edit of yours goes through meanwhile; if it changes what is
+falling there, yours is kept and theirs is dropped.

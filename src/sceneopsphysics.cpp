@@ -443,10 +443,10 @@ struct Made {
 
 QString text(const QVector3D &p) { return QString("[%1, %2, %3]").arg(p.x()).arg(p.y()).arg(p.z()); }
 
-bool makeCloth(const SceneObject &object, const QJsonObject &op, int detailAtFirst, Made *made, QString *error) {
+bool makeCloth(const Run &run, const SceneObject &object, const QJsonObject &op, int detailAtFirst, Made *made, QString *error) {
     if (!object.hasMesh()) {
         *error = QString("%1 is %2, and only a mesh can be cloth").arg(nameOf(object), kindOf(object));
-        return false;
+        return run.because("nothing", {object.name});
     }
     const Fabric *fabric = &fabrics[0];
     if (op.contains("made")) {
@@ -460,14 +460,14 @@ bool makeCloth(const SceneObject &object, const QJsonObject &op, int detailAtFir
     }
     if (std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Subdivision && one.type != Modifier::Solidify; })) {
         *error = QString("%1 has modifiers, which would change the shape it comes to: apply them first (a subdivision and a solidify may stay)").arg(nameOf(object));
-        return false;
+        return run.because("modifiers", {object.name});
     }
     const QMatrix4x4 place = objectTransform(object);
     bool turnsBack = false;
     made->back = place.inverted(&turnsBack);
     if (!turnsBack) {
         *error = QString("%1 has a scale of 0").arg(nameOf(object));
-        return false;
+        return run.because("flat", {object.name});
     }
     PolyMesh &mesh = made->mesh;
     mesh = object.mesh;
@@ -497,7 +497,7 @@ bool makeCloth(const SceneObject &object, const QJsonObject &op, int detailAtFir
     }
     if (mesh.vertices.size() > mostPoints) {
         *error = QString("%1 has %2 points, and cloth can have %3").arg(nameOf(object)).arg(mesh.vertices.size()).arg(mostPoints);
-        return false;
+        return run.because("points", {object.name});
     }
     physics::Cloth &cloth = made->cloth;
     for (const QVector3D &p : std::as_const(mesh.vertices))
@@ -631,7 +631,7 @@ void partCloths(Run &run, const QVector<int> &ids, QJsonArray *words) {
 
 // Several that meet take longer the more touch each other, up to some six times as long as
 // one by one: more than this would run for many minutes.
-bool isTooMuch(const std::vector<Made> &made, double frames, const QString &remedy, QString *error) {
+bool isTooMuch(const Run &run, const std::vector<Made> &made, double frames, const QString &remedy, QString *error) {
     double points = 0;
     for (const Made &one : made)
         points += double(one.cloth.points.size());
@@ -639,6 +639,7 @@ bool isTooMuch(const std::vector<Made> &made, double frames, const QString &reme
     if (made.size() < 2 || points * frames <= most)
         return false;
     *error = QString("%1 cloths of %2 points together are too much to work out at once over %3 frames, at most %4 points: %5").arg(made.size()).arg(points).arg(frames).arg(std::floor(most / frames)).arg(remedy);
+    run.because("much");
     return true;
 }
 
@@ -738,7 +739,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     }
     if (to - from >= maxKeysPerTrack) {
         *error = QString("%1 frames are more than a track can hold: %2").arg(to - from).arg(maxKeysPerTrack);
-        return false;
+        return run.because("frames");
     }
     // One under another that moves goes with it, as a part of it.
     const QSet<int> all(asked.cbegin(), asked.cend());
@@ -766,7 +767,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     constexpr int most = 2000;
     if (movers.size() > most) {
         *error = QString("%1 objects are too many to move at once: %2 at most").arg(movers.size()).arg(most);
-        return false;
+        return run.because("many");
     }
     const QVector<SceneObject> stored = run.stored(), shown = shownScene(stored, from);
     const QVector<bool> animated = animatedRows(stored);
@@ -806,12 +807,12 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
         for (Channel channel : {Channel::Position, Channel::Rotation})
             if (const QString why = keyRefused(object, channel); !why.isEmpty()) {
                 *error = why;
-                return false;
+                return run.because("driven", {object.name});
             }
         for (int up = backend.parentOf(id); up > 0; up = backend.parentOf(up))
             if (animated[run.rowOf(up)] || run.object(up).rig.follow.isSet()) {
                 *error = QString("%1 is carried by %2, which moves by itself: unparent it, or have %2 fall with all under it").arg(nameOf(object), nameOf(run.object(up)));
-                return false;
+                return run.because("carried", {object.name, run.object(up).name});
             }
         physics::Body body;
         const SceneObject &top = at(id);
@@ -823,7 +824,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
                 continue;
             if (member.hasSkin()) {
                 *error = QString("%1 has a skin, and its bones say what shape it has: it can't fall as one solid thing").arg(nameOf(member));
-                return false;
+                return run.because("skin", {member.name});
             }
             QMatrix4x4 place;
             place.rotate(back);
@@ -832,7 +833,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
         }
         if (shapes.pieces.empty()) {
             *error = QString("%1 is %2 with no mesh under it, so it has nothing to fall with").arg(nameOf(object), kindOf(object));
-            return false;
+            return run.because("nothing", {object.name});
         }
         body.pieces = shapes.pieces;
         body.solid = physics::together(shapes.solids);
@@ -888,7 +889,9 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
             else if (std::any_of(poses.cbegin(), poses.cend(), [&](const QVector<Pose> &all) { return all[row].scale != poses[0][row].scale; }))
                 reshaped.insert(id);
         }
-        for (int one = 1; one <= 2 * (to - from) && !first.isEmpty(); ++one)
+        for (int one = 1; one <= 2 * (to - from) && !first.isEmpty(); ++one) {
+            if (!run.going(0, error))
+                return false;
             for (auto it = first.begin(); it != first.end();) {
                 const PolyMesh mesh = evaluatedMesh(seen(one)[run.rowOf(it.key())]);
                 bool same = mesh.faces == it->faces && mesh.vertices.size() == it->vertices.size();
@@ -899,8 +902,9 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
                     reshaped.insert(it.key());
                 it = same ? std::next(it) : first.erase(it);
             }
+        }
     }
-    QString trouble;
+    QString trouble, troubled;
     for (int id : std::as_const(still)) {
         const SceneObject &object = at(id);
         physics::Body body;
@@ -917,7 +921,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
                 if (bending.corners(then, corners))
                     return true;
                 if (trouble.isEmpty())
-                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so what it hits can't be worked out: apply its modifiers first, or say with still what stands still and leave it out").arg(nameOf(then)).arg(from + at / 2.0).arg(from);
+                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so what it hits can't be worked out: apply its modifiers first, or say with still what stands still and leave it out").arg(nameOf(then)).arg(from + at / 2.0).arg(from), troubled = then.name;
                 return false;
             };
         } else {
@@ -949,11 +953,13 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     QVector<QVector<QQuaternion>> exact(movers.size());
     int restsFrom = -1;
     for (int frame = from; frame <= to; ++frame) {
+        if (!run.going(double(frame - from) / (to - from), error))
+            return false;
         if (frame > from)
             world.advance(1.0 / timing.fps);
         if (!trouble.isEmpty()) {
             *error = trouble;
-            return false;
+            return run.because("faces", {troubled});
         }
         bool rest = true;
         for (int i = 0; i < movers.size(); ++i) {
@@ -1077,30 +1083,32 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
     std::vector<physics::Falling> falling;
     for (qsizetype i = 0; i < count; ++i) {
         QVector<int> over;
-        if (!makeCloth(at(i), asked.ops[i], 60, &made[size_t(i)], error) || !whatItHits(run, asked.ids[i], asked.ids, shown, op, &over, error))
+        if (!makeCloth(run, at(i), asked.ops[i], 60, &made[size_t(i)], error) || !whatItHits(run, asked.ids[i], asked.ids, shown, op, &over, error))
             return false;
         for (int one : std::as_const(over))
             surfaces[size_t(i)].push_back(surfaceOf(shown[run.rowOf(one)], objectTransform(shown[run.rowOf(one)])));
         if (made[size_t(i)].cloth.points.empty()) {
             *error = QString("%1 has no points to fall").arg(nameOf(at(i)));
-            return false;
+            return run.because("nothing", {at(i).name});
         }
         falling.push_back({&made[size_t(i)].cloth, &surfaces[size_t(i)], nullptr});
     }
     constexpr double seconds = 12;
-    if (isTooMuch(made, seconds * 12, "give a lower detail, or drape them in operations of their own", error))
+    if (isTooMuch(run, made, seconds * 12, "give a lower detail, or drape them in operations of their own", error))
         return false;
     std::vector<physics::Met> met;
-    const std::vector<physics::Settled> all = physics::settle(falling, {0, -9.81, 0}, seconds, &met);
+    const std::vector<physics::Settled> all = physics::settle(falling, {0, -9.81, 0}, seconds, &met, [&](double share) { return run.going(share, error); });
+    if (!error->isEmpty())
+        return false;
     for (qsizetype i = 0; i < count; ++i) {
         const physics::Settled &settled = all[size_t(i)];
         if (settled.crowded) {
             *error = crowded.arg(nameOf(at(i)), QString("after %1 seconds").arg(number(rounded(settled.seconds))));
-            return false;
+            return run.because("crowded", {at(i).name});
         }
         if (settled.lost) {
             *error = QString("%1 was thrown about so fast that it can't be followed: begin with it clear of everything").arg(nameOf(at(i)));
-            return false;
+            return run.because("lost", {at(i).name});
         }
     }
     for (qsizetype i = 0; i < count; ++i) {
@@ -1132,7 +1140,7 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         if (settled.stretched > 0.03)
             said.insert("stretched", rounded(settled.stretched));
         if (bottom < -100 * made[size_t(i)].size)
-            words << QString("nothing stopped %1: put it over something").arg(object.name);
+            said.insert("fellAway", true), words << QString("nothing stopped %1: put it over something").arg(object.name);
         if (settled.through > 0) {
             said.insert("throughOthers", settled.through);
             words << QString("it goes through what it lies on in %1 places: begin with it clear of everything, or give a higher detail or thickness").arg(settled.through);
@@ -1169,7 +1177,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
     }
     if (to - from >= maxShapeKeys) {
         *error = QString("%1 frames are more than a mesh can hold shapes for: %2").arg(to - from).arg(maxShapeKeys - 1);
-        return false;
+        return run.because("frames");
     }
     Asked asked;
     if (!askedOf(run, ids, op, &asked, error))
@@ -1195,7 +1203,8 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
     const size_t count = size_t(asked.ids.size());
     std::vector<One> cloths(count);
     std::vector<Made> made(count);
-    QString trouble;
+    QString trouble, troubled;
+    QString halted;
     // Every cloth asks for the same frame, one after the other.
     int seen = -1;
     QVector<SceneObject> now;
@@ -1212,13 +1221,13 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         const SceneObject &object = shown[one.row];
         if (!stored[one.row].mesh.shapes.isEmpty()) {
             *error = QString("%1 has shapes of its own (%2), and cloth takes one for every frame: remove them first").arg(nameOf(object), stored[one.row].mesh.shapes.first().name);
-            return false;
+            return run.because("shapes", {object.name});
         }
-        if (!makeCloth(object, own, 40, &made[i], error) || !whatItHits(run, one.id, asked.ids, shown, op, &one.over, error))
+        if (!makeCloth(run, object, own, 40, &made[i], error) || !whatItHits(run, one.id, asked.ids, shown, op, &one.over, error))
             return false;
         if (made[i].cloth.points.empty()) {
             *error = QString("%1 has no points to move").arg(nameOf(object));
-            return false;
+            return run.because("nothing", {object.name});
         }
         if (own.contains("pinnedTo")) {
             if ((one.holder = run.resolve(own.value("pinnedTo"), "pinnedTo", error)) < 0)
@@ -1252,7 +1261,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
                 if (!animated[other] && !bent[other])
                     continue;
                 if (!one.bending[k].corners(now[other], &one.surfaces[k]))
-                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so the cloth can't follow it: apply its modifiers first, or leave it out of over").arg(nameOf(now[other])).arg(from + frame).arg(from);
+                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so the cloth can't follow it: apply its modifiers first, or leave it out of over").arg(nameOf(now[other])).arg(from + frame).arg(from), troubled = now[other].name;
             }
             *next = one.surfaces;
             const QMatrix4x4 went = objectTransform(now[run.rowOf(one.holder)]) * one.held;
@@ -1284,28 +1293,32 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
                     track.keys << Key{at + 1, {}, Ease::Linear};
                 one.tracks << track;
             }
-            return trouble.isEmpty();
+            return trouble.isEmpty() && run.going(double(frame) / (to - from), &halted);
         };
     }
-    if (isTooMuch(made, to - from + op.value("before").toDouble(), "give a lower detail or fewer frames, or simulate them in operations of their own", error))
+    if (isTooMuch(run, made, to - from + op.value("before").toDouble(), "give a lower detail or fewer frames, or simulate them in operations of their own", error))
         return false;
     std::vector<physics::Falling> falling;
     for (size_t i = 0; i < count; ++i)
         falling.push_back({&made[i].cloth, &cloths[i].still, &cloths[i].flow});
     std::vector<physics::Met> met;
     const std::vector<physics::Flowed> all = physics::flow(falling, {0, -9.81, 0}, &met);
+    if (!halted.isEmpty()) {
+        *error = halted;
+        return false;
+    }
     if (!trouble.isEmpty()) {
         *error = trouble;
-        return false;
+        return run.because("faces", {troubled});
     }
     for (size_t i = 0; i < count; ++i) {
         if (all[i].crowded) {
             *error = crowded.arg(nameOf(shown[cloths[i].row]), QString("by frame %1").arg(from + all[i].lostAt));
-            return false;
+            return run.because("crowded", {shown[cloths[i].row].name});
         }
         if (all[i].lost) {
             *error = QString("%1 was thrown about so fast by frame %2 that it can't be followed: begin with it clear of everything, and look whether its pins go through what it hits").arg(nameOf(shown[cloths[i].row])).arg(from + all[i].lostAt);
-            return false;
+            return run.because("lost", {shown[cloths[i].row].name});
         }
     }
     QJsonArray moved, words = parted;
@@ -1346,7 +1359,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
                            "begin with them clear of each other", with);
             }
         if (low.y() < -100 * made[i].size)
-            words << QString("nothing stopped %1: put it over something, or pin it").arg(object.name);
+            said.insert("fellAway", true), words << QString("nothing stopped %1: put it over something, or pin it").arg(object.name);
         moved << said;
     }
     outcome->extra.insert("cloth", moved);

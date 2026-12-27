@@ -205,6 +205,21 @@ struct Outcome {
 
 struct Run {
     Backend &backend;
+    OpsWork *work = nullptr;
+
+    // How far a long operation is; false when it is to stop, and says so.
+    bool going(double share, QString *error) const {
+        if (!work || !work->going || work->going(share))
+            return true;
+        *error = "it was stopped";
+        return false;
+    }
+    // What kind of refusal the one being made is, for the window's own words.
+    bool because(const char *kind, const QStringList &names = {}) const {
+        if (work)
+            work->trouble = {{"kind", QLatin1String(kind)}, {"names", QJsonArray::fromStringList(names)}};
+        return false;
+    }
 
     const QVector<SceneObject> &stored() const { return backend.storedObjects(); }
     int rowOf(int id) const { return backend.rowOf(id); }

@@ -1208,7 +1208,7 @@ namespace {
 bool changesPart(const QJsonObject &op) { return op.value("op").toString() == "blend" && op.contains("object") && op.contains("part"); }
 } // namespace
 
-bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt) {
+bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt, OpsWork *work) {
     *failedAt = -1;
     // The whole batch's shape first, so a typo in the last operation is
     // found before the first is applied.
@@ -1231,7 +1231,7 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
         checked << op;
     }
 
-    Run run{backend};
+    Run run{backend, work};
     backend.setCurrentFrame(backend.firstFrame());
     backend.beginBatch();
     const auto done = qScopeGuard([&] { backend.endBatch(); });
@@ -1256,6 +1256,7 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
                         if (const SceneObject &object = run.object(it.key()); !shapeNamed(object.mesh, shape.name) && !(falls && isFrameShape(shape.name))) {
                             why = QString("%1 has a shape \"%2\", which this can't take along: remove its shapes first with the shape operation, or do this before making them")
                                       .arg(nameOf(object), shape.name);
+                            run.because("shapes", {object.name});
                             return false;
                         }
             return true;

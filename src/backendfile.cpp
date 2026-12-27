@@ -104,6 +104,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
                          const Collections &collections, const Rules &rules, const QJsonObject &extra, const QString &path) {
     setEditing(false);
     setPlaying(false);
+    ++m_sceneNumber;
     m_dragIds.clear();
     m_pendingDrag = false;
     m_pending.clear();
@@ -472,7 +473,7 @@ void Backend::keepIds(QVector<SceneObject> *objects) const {
 // The whole scene changed by something other than the person's own hand: one
 // step, with the selection left where they had it.
 void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                        const Collections &collections, const Rules &rules) {
+                        const Collections &collections, const Rules &rules, bool told) {
     finishDrag();
     // It adds to a change that is still being shown.
     const qsizetype steps = stepsMade();
@@ -496,7 +497,7 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
         record(before);
     // The step a long change began with may be let go: then it is shown from
     // the oldest there still is.
-    if (stepsMade() > steps)
+    if (told && stepsMade() > steps)
         noteChange(std::max<qsizetype>(0, from - m_stepsGone));
 }
 
@@ -513,6 +514,18 @@ void Backend::startWith(const SceneState &state) {
     startScene(state.objects, state.render, state.timing, state.collections, state.rules, {}, {});
     for (const SceneObject &object : state.objects)
         m_nextId = std::max(m_nextId, object.id + 1);
+}
+
+void Backend::startWith(const SceneState &state, const Images &images) {
+    startWith(state);
+    m_imageFolder = images.folder;
+    m_held = images.held;
+}
+
+void Backend::takeWork(const SceneState &state) {
+    QVector<SceneObject> objects = state.objects;
+    renumber(&objects, matchingIds(objects));
+    takeScene(objects, state.render, state.timing, state.collections, state.rules, false);
 }
 
 void Backend::takeState(const SceneState &state) {

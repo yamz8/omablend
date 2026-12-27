@@ -33,7 +33,7 @@ ApplicationWindow {
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
     // Something is open over the window, or held in the panel.
-    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
+    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active || fallDialog.active
         || recoveryDialog.active || exportMenu.active || mainMenu.active || brushMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -162,6 +162,7 @@ ApplicationWindow {
     readonly property bool animationKeys: idle && !backend.editing
     Shortcut { sequence: "I"; enabled: win.animationKeys; onActivated: win.insertKey() }
     Shortcut { sequence: "Alt+I"; enabled: win.animationKeys; onActivated: win.removeKey() }
+    Shortcut { id: fallKey; sequence: "Shift+G"; enabled: win.idle && backend.selectedId >= 0 && !backend.sculpting; onActivated: win.letFall(backend.editing) }
     Shortcut { sequence: "Shift+I"; enabled: win.idle && !backend.editing; onActivated: retimeDialog.openAt(backend.currentFrame, win.keySelection) }
     Shortcut { sequence: "P"; enabled: win.animationKeys; onActivated: backend.togglePlaying() }
     Shortcut { sequence: "Left"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.currentFrame - 1 }
@@ -499,6 +500,15 @@ ApplicationWindow {
                             keyHome: viewport
                         }
 
+                        FallCard {
+                            objectName: "fallCard"
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
+                            anchors.margins: 12
+                            job: fallJob
+                            keyHome: viewport
+                        }
+
                         // Say plainly when there is nothing to see and why.
                         Rectangle {
                             objectName: "noRenderer"
@@ -762,6 +772,8 @@ ApplicationWindow {
             {},
             { name: backend.sculpting ? qsTr("Stop sculpting") : qsTr("Sculpt with brushes"), key: "Ctrl+Tab", shortcut: viewport.sculptKey, can: backend.sculpting || toolbar.editable },
             {},
+            { name: qsTr("Let it fall, or be cloth…"), key: "Shift+G", shortcut: fallKey, can: backend.selectedId >= 0 && !backend.sculpting },
+            {},
             { name: qsTr("Undo"), key: "Ctrl+Z", shortcut: undoKey, can: backend.canUndo },
             { name: qsTr("Redo"), key: "Ctrl+Shift+Z", shortcut: redoKey, can: backend.canRedo },
             {},
@@ -813,6 +825,28 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
         onDone: text => win.say(text)
         onClosed: viewport.forceActiveFocus()
+    }
+
+    // Lets things fall beside the window, on a copy of the scene. What holds an
+    // agent's edit holds its result too.
+    FallJob {
+        id: fallJob
+        objectName: "fallJob"
+        scene: backend
+        held: win.sceneHolder !== "" || viewport.mode !== "" || viewport.brushing
+    }
+    FallDialog {
+        id: fallDialog
+        objectName: "fallDialog"
+        job: fallJob
+        rightToLeft: win.rightToLeft
+        onClosed: viewport.forceActiveFocus()
+    }
+    function letFall(asCloth) {
+        if (fallJob.state === "working" || fallJob.state === "waiting")
+            win.say(qsTr("Something is falling already"))
+        else
+            fallDialog.openFor(asCloth)
     }
 
     CurveEditor {

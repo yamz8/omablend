@@ -1301,7 +1301,8 @@ std::vector<Met> pairsOf(size_t count) {
 
 } // namespace
 
-std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met) {
+std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met,
+                            const std::function<bool(double)> &going) {
     std::vector<std::unique_ptr<Draping>> cloths = drapingsOf(all, gravity);
     const size_t count = cloths.size();
     Meeting meeting = meetingOf(cloths);
@@ -1328,6 +1329,8 @@ std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity,
     };
     constexpr double h = 1 / settlingRate;
     for (int step = 0; step < int(seconds * settlingRate); ++step) {
+        if (going && !going(step / (seconds * settlingRate)))
+            break;
         each(cloths, [&](size_t i) {
             if (still[i])
                 return;
