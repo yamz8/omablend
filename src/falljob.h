@@ -99,7 +99,7 @@ private:
     QString m_state;
     double m_progress = 0;
     QJsonObject m_op;
-    QVariantMap m_result, m_trouble;
+    QVariantMap m_choices, m_result, m_trouble;
     bool m_stale = false, m_held = false;
     int m_scene = 0; // Which scene it is about; see Backend::sceneNumber().
     std::shared_ptr<Shared> m_shared;

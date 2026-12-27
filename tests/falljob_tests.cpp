@@ -197,7 +197,7 @@ private slots:
 
     void whatItLandsOnMayHaveChanged() {
         for (const char *change : {"[{'op': 'set', 'object': 'Floor', 'position': [0, -1, 0]}]", "[{'op': 'remove', 'object': 'Floor'}]",
-                                   "[{'op': 'scene', 'last': 40}]", "[{'op': 'add', 'kind': 'cube', 'position': [0, 1, 0]}]"}) {
+                                   "[{'op': 'scene', 'last': 40}]", "[{'op': 'set', 'object': 'Floor', 'visible': false}]", "[{'op': 'add', 'kind': 'cube', 'position': [0, 1, 0]}]"}) {
             Falling f;
             QVERIFY(f.start());
             QVERIFY(f.underWay());
@@ -344,9 +344,13 @@ private slots:
         Falling moved(hung);
         QVERIFY(moved.start("cloth", {"Cloth"}, {{"pins", "edge"}, {"detail", 10}}));
         QVERIFY(moved.underWay());
-        QVERIFY(applyAsAgent(moved.backend, "[{'op': 'set', 'object': 'Cloth', 'position': [0, 4, 0]}]"));
+        QVERIFY(applyAsAgent(moved.backend, "[{'op': 'set', 'object': 'Cloth', 'position': [0, 9, 0]}]"));
         QVERIFY(moved.ends("dropped"));
         QVERIFY(moved.object("Cloth").mesh.shapes.isEmpty() && moved.object("Cloth").tracks.isEmpty());
+        // Again, it is held by its edge where that is now.
+        QVERIFY(moved.job.again());
+        QVERIFY(moved.ends("done"));
+        QVERIFY(moved.job.result().value("cloth").toList().value(0).toMap().value("pinned").toInt() > 8);
 
         // Laid over a thing, with a roughness given meanwhile, which stays.
         Falling laid("[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 0.5, 0]},"

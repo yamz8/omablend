@@ -100,6 +100,9 @@ void FallJob::setHeld(bool held) {
 }
 
 bool FallJob::begin(const QVariantMap &choices) {
+    if (m_state == "working" || m_state == "waiting")
+        return false;
+    m_choices = choices;
     const QString kind = choices.value("kind").toString();
     const QVector<SceneObject> &stored = m_backend->storedObjects();
     const auto keysOf = [&](const QVariant &ids) {
@@ -265,10 +268,11 @@ void FallJob::layIn() {
         return !done.contains(object.key) && !asked.contains(object.key) && object.hasMesh() && (chosen.isEmpty() ? object.visible : chosen.contains(object.key));
     };
     for (const SceneObject &object : now.objects)
-        if (const SceneObject *first = was.value(object.key); lands(object) && (!first || first->visible != object.visible || !goesAlike(before, *first, now, object)))
+        if (lands(object) && !was.contains(object.key))
             m_stale = true;
+    // One hidden since is no longer landed on, and one shown since is.
     for (const SceneObject &object : before.objects)
-        if (lands(object) && !is.contains(object.key))
+        if (const SceneObject *here = is.value(object.key); (lands(object) || (here && lands(*here))) && (!here || lands(object) != lands(*here) || !goesAlike(before, object, now, *here)))
             m_stale = true;
 
     if (!done.isEmpty()) {
@@ -309,7 +313,10 @@ void FallJob::stop() {
 }
 
 bool FallJob::again() {
-    return !m_op.isEmpty() && m_scene == m_backend->sceneNumber() && start(m_op);
+    if (m_op.isEmpty() || m_scene != m_backend->sceneNumber())
+        return false;
+    // From the choices, as where a cloth is held goes by where it is now.
+    return m_choices.isEmpty() ? start(m_op) : begin(QVariantMap(m_choices));
 }
 
 void FallJob::dismiss() {

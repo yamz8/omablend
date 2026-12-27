@@ -126,7 +126,7 @@ Rectangle {
                 objectName: "fallAgain"
                 visible: card.stage !== "" && !card.busy
                 text: qsTr("Again")
-                onClicked: { leave(); card.job.again() }
+                onClicked: { leave(); if (!card.job.again()) card.job.dismiss() }
             }
             Choice {
                 objectName: "fallDismiss"
