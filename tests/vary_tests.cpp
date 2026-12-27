@@ -296,6 +296,61 @@ private slots:
         }
     }
 
+    // No other program knows the formulas, which every kind of file says.
+    void exportsSayItIsLeftOut() {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("a.omablend");
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Mossy', 'vary': [{'where': 'up', 'color': '#ffffff'}]}, {'op': 'add', 'kind': 'cube', 'name': 'Even'}]"), QString());
+        QVERIFY(backend.saveAs(path));
+        for (const char *kind : {"glb", "usda", "usdz", "obj", "stl"}) {
+            QProcess run;
+            run.start(OMABLEND, {"export", path, folder.filePath(QString("a.") + kind), "--json"});
+            QVERIFY(run.waitForFinished(60000));
+            QCOMPARE(run.exitCode(), 0);
+            QString said;
+            for (const QJsonValue &one : QJsonDocument::fromJson(run.readAllStandardOutput()).object()["leftOut"].toArray())
+                said += one.toString() + '\n';
+            QVERIFY2(said.contains("varies by formulas") && said.contains("\"Mossy\"") && !said.contains("\"Even\""), qPrintable(kind + (": " + said)));
+        }
+    }
+
+    // What varies has a shader of its own, which has to draw all else as the one for
+    // plain things does: its glow and the halo, its glass, varnish and metal.
+    void looksTheSameWhenNothingVaries() {
+        QTemporaryDir folder;
+        const auto drawn = [&](const QString &how, const QString &vary) {
+            Backend backend;
+            const QString path = folder.filePath(vary.isEmpty() ? "plain.omablend" : "varied.omablend"), picture = path + how + ".png";
+            const QString wrong = tried(backend, QString("[{'op': 'add', 'kind': 'sphere', 'name': 'Metal', 'position': [-2.4, 0.5, 0], 'metallic': 1, 'roughness': 0.3%1},"
+                                                         " {'op': 'add', 'kind': 'sphere', 'name': 'Coat', 'position': [-1.2, 0.5, 0], 'clearcoat': 1, 'roughness': 0.6, 'color': '#a02020'%1},"
+                                                         " {'op': 'add', 'kind': 'cube', 'name': 'Glass', 'position': [0, 0.5, 0], 'transmission': 0.9, 'roughness': 0.1%1},"
+                                                         " {'op': 'add', 'kind': 'cube', 'name': 'Behind', 'position': [0.2, 0.5, -1.4], 'color': '#20a040'%1},"
+                                                         " {'op': 'add', 'kind': 'cube', 'name': 'Lamp', 'position': [1.5, 0.5, 0], 'emission': 2, 'color': '#ffa040'%1},"
+                                                         " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 1.5, 5], 'lookAt': [0, 0.5, 0]},"
+                                                         " {'op': 'add', 'kind': 'sun', 'name': 'S', 'rotation': [-50, 30, 0], 'strength': 1}]").arg(vary));
+            if (!wrong.isEmpty() || !backend.saveAs(path))
+                qWarning("%s", qPrintable(wrong));
+            QProcess run;
+            run.start(OMABLEND, QStringList{how, path, picture} + (how == "render" ? QStringList{"--size", "320x180"} : QStringList()));
+            run.waitForFinished(120000);
+            return QImage(picture).convertToFormat(QImage::Format_RGB32);
+        };
+        for (const char *how : {"render", "look"}) {
+            const QImage plain = drawn(how, {}), varied = drawn(how, ", 'vary': [{'where': '0', 'roughness': 0.5}]");
+            if (plain.isNull())
+                SKIP_WITHOUT_GPU("There is no GPU renderer here.");
+            QCOMPARE(varied.size(), plain.size());
+            int apart = 0;
+            for (int y = 0; y < plain.height(); ++y)
+                for (int x = 0; x < plain.width(); ++x) {
+                    const QRgb a = plain.pixel(x, y), b = varied.pixel(x, y);
+                    apart = std::max({apart, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+                }
+            QVERIFY2(apart <= 6, qPrintable(QString("%1: %2").arg(how).arg(apart)));
+        }
+    }
+
     // The same picture by following light and by the graphics card, of things that
     // vary in every way there is, one of them bent and one with a part.
     void quickAndTracedAgree() {

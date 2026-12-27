@@ -144,9 +144,10 @@ QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector
 // Measured on an Intel UHD 620, 27 December 2026, by the time the driver says the
 // card was at it, with a wall that fills the picture. A step takes 0.55 ns for each
 // pixel, a noise as long as 3 to 9 steps, and what isn't steps as long as some 20.
-// The driver gives a draw up after 640 ms. This is 70 ms at that pace: nine times
-// over, for a card that is hot, or slower, or busy with other things. And with the
-// most that one material may cost, a wall that fills 3840x2160 is 460 ms in all.
+// The driver gives up after 640 ms. This is 70 ms at that pace.
+//
+// It isn't enough by itself: a wall of 57 steps at 3840x2160 hung the card in six
+// strips, each within this, so it is probably a whole frame that has to be short.
 constexpr double mostInADraw = 60.0 * 1920 * 1080, besidesSteps = 20;
 
 // For QML: "steps" as the graphics card has them, how many, and how the object
