@@ -63,8 +63,10 @@ a closer match.
 
 Pictures go to `textures` beside the scene (`--pictures` for elsewhere), as
 `Low-color.png`; one that is there already is left, for undo, and the new one
-numbered, unless `--replace`, which still leaves those that another object, the
-scene of a variant or another variant wears. `--dry-run` says the layout, the reach and the names
+numbered, unless `--replace`. Even then, links and pictures used by another
+object, the scene of a variant or another variant are left alone.
+With `--out copy.omablend` the original scene keeps its pictures too.
+`--dry-run` says the layout, the reach and the names
 and bakes nothing. Not in any picture: glass, a clear coat, sheen and light under
 the skin, which are carried over only when all that is baked has them alike, and
 hair. At 2048 the maps take a minute or two together, `light` and `look` several
