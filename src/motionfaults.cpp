@@ -112,6 +112,9 @@ public:
             for (int from : {node.parent, node.path, node.behind, node.target, node.pole})
                 if (from >= 0)
                     m_sources[size_t(row)] << from;
+            if (node.reads)
+                for (int from : node.reads->leans[row])
+                    m_sources[size_t(row)] << from;
             if (node.target >= 0)
                 for (int bone : node.limb) {
                     m_sources[size_t(bone)] << node.target;

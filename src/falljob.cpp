@@ -55,6 +55,28 @@ bool goesAlike(const SceneState &aState, const SceneObject &a, const SceneState 
         && a.modifiers == b.modifiers && a.mesh == b.mesh && parentKey(aState, a) == parentKey(bState, b);
 }
 
+// All that says where one is, by its parents, what it follows and what its formulas
+// read, and what says where those are.
+QSet<QString> goesBy(const SceneState &state, const QHash<QString, const SceneObject *> &all, const QString &key) {
+    QSet<QString> found;
+    QStringList left{key};
+    while (!left.isEmpty()) {
+        const SceneObject *object = all.value(left.takeLast());
+        if (!object)
+            continue;
+        QStringList next{parentKey(state, *object), object->rig.follow.path, object->rig.follow.behind, object->rig.reach.target, object->rig.reach.pole, object->rig.aim.target};
+        for (const RigNumber &number : object->rig.numbers)
+            if (number.read)
+                next << number.read->object << number.read->other;
+        for (const QString &one : std::as_const(next))
+            if (!one.isEmpty() && one != key && !found.contains(one)) {
+                found.insert(one);
+                left << one;
+            }
+    }
+    return found;
+}
+
 QStringList namesIn(const QJsonObject &op, const char *field) {
     QStringList keys;
     for (const QJsonValue &one : op.value(QLatin1String(field)).toArray())
@@ -274,6 +296,12 @@ void FallJob::layIn() {
     for (const SceneObject &object : before.objects)
         if (const SceneObject *here = is.value(object.key); (lands(object) || (here && lands(*here))) && (!here || lands(object) != lands(*here) || !goesAlike(before, object, now, *here)))
             m_stale = true;
+    // Nor need it have been changed itself to be elsewhere now.
+    for (const SceneObject &object : before.objects)
+        if (lands(object) || done.contains(object.key))
+            for (const QString &key : goesBy(before, was, object.key))
+                if (!done.contains(key) && was.contains(key) && (!is.contains(key) || !goesAlike(before, *was[key], now, *is[key])))
+                    m_stale = true;
 
     if (!done.isEmpty()) {
         MergeOptions options;

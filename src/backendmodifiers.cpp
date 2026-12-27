@@ -43,12 +43,21 @@ void Backend::settleRigs() {
     const QVector<SceneObject> &all = std::as_const(m_objects);
     QSet<int> ids, climbed;
     QVector<int> under;
-    for (int id : index.rigged()) {
-        const SceneObject &object = all[rowOf(id)];
+    const auto climb = [&](int id) {
         for (int up = id; up > 0 && rowOf(up) >= 0 && !climbed.contains(up); up = all[rowOf(up)].parent) {
             climbed << up;
             ids << up;
         }
+    };
+    for (int id : index.rigged()) {
+        const SceneObject &object = all[rowOf(id)];
+        climb(id);
+        // What is read is measured by what it is under, and may have a number from there.
+        for (const RigNumber &number : object.rig.numbers)
+            if (number.read)
+                for (const QString &key : {number.read->object, number.read->other})
+                    if (!key.isEmpty())
+                        climb(index.withKey(key));
         for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole, object.rig.aim.target})
             if (const int other = key.isEmpty() ? -1 : index.withKey(key); other >= 0)
                 ids << other;

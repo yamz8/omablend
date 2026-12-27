@@ -206,6 +206,18 @@ private slots:
             QVERIFY2(f.job.stale(), change);
             QVERIFY(!f.object("Ball").tracks.isEmpty());
         }
+        // What it lands on goes by others: by its parent, or by what its formulas read.
+        for (const char *by : {"{'op': 'parent', 'object': 'Floor', 'parent': 'Lamp'}",
+                               "{'op': 'drive', 'object': 'Floor', 'reads': {'up': {'object': 'Lamp', 'channel': 'position.y'}}, 'drives': {'position.y': 'up - 5.5'}}"})
+            for (const bool moved : {true, false}) {
+                Falling f;
+                QVERIFY(applyAsAgent(f.backend, qPrintable(QString("[%1]").arg(by))));
+                QVERIFY(f.start());
+                QVERIFY(f.underWay());
+                QVERIFY(applyAsAgent(f.backend, moved ? "[{'op': 'set', 'object': 'Lamp', 'position': [0, 7, 0]}]" : "[{'op': 'set', 'object': 'Lamp', 'color': '#ff0000'}]"));
+                QVERIFY(f.ends("done"));
+                QCOMPARE(f.job.stale(), moved);
+            }
         // Only what it was told to land on counts, where it was told.
         Falling f;
         QVERIFY(f.start("simulate", {"Ball"}, {{"hits", QVariantList{f.id("Floor")}}}));

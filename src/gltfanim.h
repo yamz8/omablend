@@ -53,6 +53,7 @@ struct AnimatedNode {
     int target = -1, pole = -1;
     QVector<int> limb{}, after{};
     int aimed = -1; // What it aims at.
+    std::shared_ptr<const RigReads> reads = nullptr; // What formulas read of others, the same for every node.
 };
 
 // The world-space pose of every node at a frame, which may be between whole
@@ -61,9 +62,10 @@ struct AnimatedNode {
 // picking.cpp's carried(), parents first. So a chain carries all the way
 // down, and what is shown here is just what the viewport shows. A parent
 // link that loops back is treated as no parent. Only position, rotation and
-// scale are carried; the rest of each pose is posed() as it is. alongs, when
-// given, gets how far each has come along the path it follows.
-QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<double> *alongs = nullptr);
+// scale are carried; the rest of each pose is posed() as it is. seen, when
+// given, gets what a formula can read of them, such as how far each has come
+// along the path it follows.
+QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, RigSeen *seen = nullptr);
 
 // Appends the animation of these nodes to a glTF document and its binary
 // buffer: pads `bin` to four bytes, appends the samplers' data to it, adds
