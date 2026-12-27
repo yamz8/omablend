@@ -69,6 +69,13 @@ physics::Quat toQuat(const QQuaternion &q) { return {double(q.scalar()), double(
 QQuaternion fromQuat(const physics::Quat &q) { return QQuaternion(float(q.w), float(q.x), float(q.y), float(q.z)); }
 QQuaternion turnOf(const QVector3D &angles) { return QQuaternion::fromEulerAngles(angles); }
 
+// Whether it is numbers of somebody's own for a material, and not a list of objects by name.
+bool isOwnStuff(const QJsonValue &value) {
+    const QJsonObject own = value.toObject();
+    return !own.isEmpty() && std::none_of(own.begin(), own.end(), [](const QJsonValue &one) { return one.isString() || one.isObject(); })
+        && std::any_of(own.begin(), own.end(), [](const QJsonValue &one) { return one.isDouble(); });
+}
+
 QString stuffProblem(const QJsonValue &value) {
     const QStringList names = namesOf(materials);
     if (value.isString())
@@ -620,15 +627,17 @@ void partCloths(Run &run, const QVector<int> &ids, QJsonArray *words) {
 }
 
 // Several that meet take longer the more touch each other, up to some six times as long as
-// one by one: more than this would run for many minutes.
+// one by one: more than this would run for the better part of an hour.
 bool isTooMuch(const std::vector<Made> &made, double frames, const QString &remedy, QString *error) {
     double points = 0;
     for (const Made &one : made)
         points += double(one.cloth.points.size());
-    constexpr double most = 4e6;
-    if (made.size() < 2 || points * frames <= most)
+    const bool one = made.size() < 2;
+    const double most = one ? 2.4e7 : 4e6;
+    if (points * frames <= most)
         return false;
-    *error = QString("%1 cloths of %2 points together are too much to work out at once over %3 frames, at most %4 points: %5").arg(made.size()).arg(points).arg(frames).arg(std::floor(most / frames)).arg(remedy);
+    *error = QString("%1 of %2 points%3 too much to work out over %4 frames, at most %5 points: %6")
+                 .arg(one ? QString("a cloth") : QString("%1 cloths").arg(made.size())).arg(points).arg(one ? " is" : " together are").arg(frames).arg(std::floor(most / frames)).arg(remedy);
     return true;
 }
 
@@ -656,7 +665,7 @@ void tellTangle(QJsonObject *said, QJsonArray *words, const QString &field, cons
 namespace sceneops {
 
 QString madeProblem(const QJsonValue &value) {
-    if (value.isString())
+    if (value.isString() || isOwnStuff(value))
         return stuffProblem(value);
     if (!value.isObject() || value.toObject().isEmpty())
         return QString("a material for all, or {\"Ball\": \"rubber\", \"all\": \"wood\"}, not ") + shown(value);
@@ -780,7 +789,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     }
     Said made, speeds;
     const QJsonValue given = op.value("made");
-    if (!made.read(run, given.isString() ? QJsonObject{{allOthers, given}} : given.toObject(), "made", error) || !speeds.read(run, op.value("speed").toObject(), "speed", error))
+    if (!made.read(run, given.isString() || isOwnStuff(given) ? QJsonObject{{allOthers, given}} : given.toObject(), "made", error) || !speeds.read(run, op.value("speed").toObject(), "speed", error))
         return false;
 
     const QVector3D gravity = op.contains("gravity") ? vec(op.value("gravity")) : QVector3D(0, -9.81f, 0);
@@ -976,6 +985,7 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     }
     QStringList grounded;
     backend.editRigs(QList<int>(movers.cbegin(), movers.cend()), [&](SceneObject &object) {
+        const qsizetype mover = movers.indexOf(object.id);
         // What it did from there on before goes, as when this is done a second time.
         for (Channel channel : {Channel::Position, Channel::Rotation})
             if (const Track *old = trackFor(object.tracks, channel)) {
@@ -995,6 +1005,11 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
                 for (const Key &key : had.keys)
                     if (key.frame >= from)
                         removeKey(&object.tracks, channel, key.frame);
+                // What never changed as it fell has no new keys, and without the old ones it
+                // would lie as it does at rest and not as it did when it began to fall.
+                const Track &made = tracks[object.id][channel == Channel::Position ? 0 : 1];
+                if (next != had.keys.cend() && made.keys.isEmpty())
+                    setKey(&object.tracks, channel, from, (channel == Channel::Position ? places : turns)[mover].first(), Ease::Linear), ++keys;
             }
         // It falls now rather than walks, and what it was on level ground is no part of that.
         if (object.ground.isSet() && trackFor(object.tracks, Channel::Position))
@@ -1278,7 +1293,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             return trouble.isEmpty();
         };
     }
-    if (isTooMuch(made, to - from + op.value("before").toDouble(), "give a lower detail or fewer frames, or simulate them in operations of their own", error))
+    if (isTooMuch(made, to - from + op.value("before").toDouble(), made.size() < 2 ? "give a lower detail or fewer frames" : "give a lower detail or fewer frames, or simulate them in operations of their own", error))
         return false;
     std::vector<physics::Falling> falling;
     for (size_t i = 0; i < count; ++i)

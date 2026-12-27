@@ -156,6 +156,7 @@ private:
     std::vector<std::array<int, 2>> own; // Every edge of its triangles, once.
     std::vector<std::vector<int>> facesOf;
     double spacing = 0, reach = 0, apart = 0;
+    double farthest = 0; // A point that goes this far in one step is thrown about, not falling.
     double shallow = 0; // What is no deeper than this in something came in there.
 
     std::vector<Triangle> surface;
@@ -266,6 +267,10 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
     for (const auto &t : cloth.slants)
         threads.push_back({t[0], t[1], length(x[size_t(t[0])] - x[size_t(t[1])]), 0.01, 0});
     tie();
+    Box extent;
+    for (const Vec &p : x)
+        extent.add(p);
+    farthest = 20 * length(extent.high - extent.low);
     shallow = 0.2 * spacing;
     reach = cloth.thickness / 2;
     // Its points as balls that none of the others fits between.
@@ -649,16 +654,19 @@ void Draping::lookAround(double atLeast, double h) {
 // pressed.
 void Draping::push(const int *points, const double *parts, int count, const Vec &way, double by, const Vec &carried) {
     double whole = 0, lightest = 0;
+    bool pinned = false;
     Vec slid = -carried;
     for (int i = 0; i < count; ++i) {
         const size_t p = size_t(points[i]);
         whole += parts[i] * parts[i] * light[p], lightest = std::max(lightest, light[p]);
+        pinned = pinned || light[p] <= 0;
         slid += (x[p] - before[p]) * parts[i];
     }
     if (whole <= 0)
         return;
-    // Beside a pinned point the free end of a thread would be thrown far.
-    if (tamed)
+    // Beside a pinned point the free end of a thread would be thrown far, and farther every
+    // time where the pin itself lies on what is hit, as a flag's do on its pole.
+    if (tamed || pinned)
         whole = std::max(whole, 0.2 * lightest);
     const double came = std::max(0.0, -dot(slid, way));
     slid -= way * dot(slid, way);
@@ -993,7 +1001,7 @@ void Draping::finish(double h, bool pushed) {
         const Vec moved = x[i] - before[i];
         v[i] = moved * (1 / h);
         most = std::max(most, dot(moved, moved));
-        lost = lost || !std::isfinite(dot(moved, moved));
+        lost = lost || !(dot(moved, moved) <= farthest * farthest);
     }
     used += how ? h : std::sqrt(most);
     tamed = pushed || sunk;
