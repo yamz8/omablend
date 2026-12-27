@@ -39,7 +39,7 @@ class MaterialVary {
 public:
     static constexpr int mostLayers = 8, mostStops = 16, mostSteps = 120;
     // What costOf() of all the steps may be. See the measures at mostInADraw.
-    static constexpr float mostCost = 60;
+    static constexpr float mostCost = 80;
 
     // A number painted on the mesh, or the part of a painted colour, that an
     // input of the steps holds.
@@ -141,11 +141,12 @@ QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector
 // so that none keeps the graphics card from everything else for long: a larger
 // picture is drawn in strips, each a draw of its own (VariedSurface.qml).
 //
-// Measured on an Intel UHD 620, 26 December 2026, by the time the driver says the
-// card was at it, with a wall that fills the picture. A step takes up to 0.5 ns for
-// each pixel, a noise 1.5 to 4 steps more, and what isn't steps some 20. The driver
-// gives a draw up after 640 ms. This is 60 ms at that pace: ten times over, for a
-// card that is hot, or slower, or busy with other things.
+// Measured on an Intel UHD 620, 27 December 2026, by the time the driver says the
+// card was at it, with a wall that fills the picture. A step takes 0.55 ns for each
+// pixel, a noise as long as 3 to 9 steps, and what isn't steps as long as some 20.
+// The driver gives a draw up after 640 ms. This is 70 ms at that pace: nine times
+// over, for a card that is hot, or slower, or busy with other things. And with the
+// most that one material may cost, a wall that fills 3840x2160 is 460 ms in all.
 constexpr double mostInADraw = 60.0 * 1920 * 1080, besidesSteps = 20;
 
 // For QML: "steps" as the graphics card has them, how many, and how the object

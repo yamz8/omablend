@@ -711,12 +711,12 @@ float costOf(const QVector<Step> &steps) {
     for (qsizetype i = 0; i < steps.size(); ++i) {
         const Op op = Op(int(steps[i].op) % keepsBefore);
         cost += 1;
-        if (op == NoiseSame || op == NoiseRows)
-            cost += 1.5f;
+        if (op == NoiseSame)
+            cost += 2.5f;
         if (op == NoiseOf)
-            cost += 4;
+            cost += 8;
         if (op == NoiseRows)
-            i += 3, cost += 0.5f;
+            i += 3, cost += 4;
         if (op == Ramp) {
             const int stops = int(steps[i].a);
             i += stops, cost += 0.5f * float(stops);
