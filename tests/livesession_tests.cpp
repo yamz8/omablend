@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -620,6 +621,32 @@ private slots:
         QCOMPARE(open.backend.storedObjects()[0].position, QVector3D(5, 0, 0));
     }
 
+    // An agent was editing the first file while the person chose a second.
+    // The edit must never follow the window to its new file.
+    void anEditWaitingOnOpenStaysWithItsScene() {
+        const QString first = scene({"A"}), second = scene({"B"}, "other.omablend");
+        Open open(first);
+        QVERIFY(open.ready);
+        QVERIFY(open.window->setProperty("awaitingOpen", true));
+        Run edit({"edit", first, "--json"}, addOp("For A"));
+        QByteArray note;
+        QTRY_VERIFY_WITH_TIMEOUT((note += edit.process.readAllStandardError()).contains("showing a dialog"), 10000);
+        QVERIFY(open.backend.open(second));
+        QVERIFY(open.window->setProperty("awaitingOpen", false));
+        QCOMPARE(edit.finish(), 1);
+        QVERIFY(!edit.json().value("ok").toBool(true));
+        QVERIFY(edit.err.contains("scene"));
+        QCOMPARE(namesIn(first), QStringList{"A"});
+        QCOMPARE(namesIn(second), QStringList{"B"});
+        QCOMPARE(names(open.backend), QStringList{"B"});
+        QVERIFY(!open.backend.canUndo());
+
+        Run next({"edit", second, "--json"}, addOp("For B"));
+        QCOMPARE(next.finish(), 0);
+        QVERIFY(next.json().value("inWindow").toBool());
+        QCOMPARE(namesIn(second), (QStringList{"B", "For B"}));
+    }
+
     // A copy of a scene with a drag open, of one that has keys and is held
     // apart, has it where it is seen, and so has what is taken back from it.
     void aCopyHasTheDragInIt() {
@@ -734,6 +761,12 @@ private slots:
         Run all({"session"});
         QCOMPARE(all.finish(), 0);
         QVERIFY(all.out.contains("scene.omablend: open in a window, 3 objects"));
+        const QByteArray original = read(file);
+        QVERIFY(QFile::link(file, path("view.png")));
+        Run picture({"session", file, "--picture", path("view.png"), "--json"});
+        QCOMPARE(picture.finish(), 1);
+        QVERIFY(picture.json().value("error").toString().contains("over the scene"));
+        QCOMPARE(read(file), original);
         QCOMPARE(open.warnings, QStringList());
     }
 
@@ -876,6 +909,23 @@ private slots:
         QTRY_COMPARE(names(open.backend), (QStringList{"A", "Unsaved"}));
         QVERIFY(open.backend.dirty());
         QCOMPARE(open.warnings, QStringList());
+    }
+
+    void aLostReplyDoesNotSendTheEditToDisk() {
+        const QString file = scene({"A"});
+        QLocalServer window;
+        QVERIFY(window.listen(sceneRuntimeFile(file, "sock")));
+        connect(&window, &QLocalServer::newConnection, &window, [&] {
+            QLocalSocket *socket = window.nextPendingConnection();
+            if (socket->bytesAvailable())
+                socket->disconnectFromServer();
+            else
+                connect(socket, &QLocalSocket::readyRead, socket, &QLocalSocket::disconnectFromServer);
+        });
+        Run edit({"edit", file, "--json"}, addOp("B"));
+        QCOMPARE(edit.finish(), 1);
+        QVERIFY(edit.json().value("error").toString().contains("window"));
+        QCOMPARE(namesIn(file), QStringList{"A"});
     }
 
     void aWindowThatDiedIsNotWaitedFor() {

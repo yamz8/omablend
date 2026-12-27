@@ -1550,6 +1550,8 @@ private:
     void trimElements();
     void leaveEditIfGone();
     void setFilePath(const QString &path);
+    // A live read can fail before there are any bytes for openData().
+    friend bool openAsShown(Backend *, const QString &, bool *);
     void setError(SceneError::Kind kind, const QStringList &args = {});
     void clearError();
     void choose(const QString &action);
