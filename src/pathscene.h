@@ -40,6 +40,10 @@ struct SceneCopy {
         // Where it is at evenly spread times while the shutter is open, for
         // what moves then (see pathmotion.h), and empty for what doesn't.
         QVector<QMatrix4x4> during;
+        // Where the mesh's points are in it at evenly spread times, each time
+        // all of them, for what bends then; and the strands, as long, for hair.
+        QVector<QVector<QVector3D>> bends;
+        QVector<std::shared_ptr<const HairStrands>> sways;
         // What grows on the object (hair.h) is a body of its own after the
         // object's, with these strands instead of a mesh, and `color` at their
         // roots. They have the scale the object rests at in them already, so
@@ -47,6 +51,7 @@ struct SceneCopy {
         std::shared_ptr<const HairStrands> strands;
         QColor tip;
         QVector3D unscaled{1, 1, 1};
+        int hair = -1; // Which of the object's.
         // What an object gives off (particles.h) is a body of its own as well,
         // in many places at once: of copies the mesh of what they are copies of,
         // and else none.
@@ -71,6 +76,9 @@ struct SceneCopy {
     QVector<Lamp> lamps;
     Environment environment;
     bool studioKey = true; // Whether the studio's key light shines.
+    // Whether what bends has fewer times than it should, as they would fill the
+    // memory (see pathmotion.h).
+    bool coarseBends = false;
 
     // Whether they look the same: what the objects are called doesn't count.
     // Shapes that share their data are told alike without looking into them.

@@ -481,25 +481,28 @@ Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVecto
     if (!texcoords)
         return out;
 
-    // Each vertex's tangent and binormal: how position changes with U and
-    // with V over the triangles around it, summed, then made square to the
-    // normal, as normal maps expect.
-    const qsizetype count = out.positions.size();
-    QVector<QVector3D> du(count), dv(count);
-    for (qsizetype t = 0; t + 2 < out.indices.size(); t += 3) {
-        QVector3D tangent, binormal;
-        if (!acrossTriangle(out, t, &tangent, &binormal))
-            continue;
-        for (qsizetype k = t; k < t + 3; ++k)
-            du[out.indices[k]] += tangent, dv[out.indices[k]] += binormal;
-    }
-    out.tangents.resize(count);
-    out.binormals.resize(count);
-    for (qsizetype v = 0; v < count; ++v)
-        squareToNormal(out.normals.at(v), du.at(v), dv.at(v), &out.tangents[v], &out.binormals[v]);
+    layTangents(&out);
     return out;
 }
 } // namespace
+
+// How position changes with U and with V over the triangles around each
+// vertex, summed, then made square to the normal, as normal maps expect.
+void layTangents(Mesh *mesh) {
+    const qsizetype count = mesh->positions.size();
+    QVector<QVector3D> du(count), dv(count);
+    for (qsizetype t = 0; t + 2 < mesh->indices.size(); t += 3) {
+        QVector3D tangent, binormal;
+        if (!acrossTriangle(*mesh, t, &tangent, &binormal))
+            continue;
+        for (qsizetype k = t; k < t + 3; ++k)
+            du[mesh->indices.at(k)] += tangent, dv[mesh->indices.at(k)] += binormal;
+    }
+    mesh->tangents.resize(count);
+    mesh->binormals.resize(count);
+    for (qsizetype v = 0; v < count; ++v)
+        squareToNormal(mesh->normals.at(v), du.at(v), dv.at(v), &mesh->tangents[v], &mesh->binormals[v]);
+}
 
 namespace {
 // Whether the same edges are marked sharp on two meshes with the same faces.
