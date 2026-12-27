@@ -38,7 +38,7 @@ QString parentKey(const SceneState &state, const SceneObject &object) {
 
 // Whether it is, moves and is shaped the same, so that what falls falls alike.
 bool goesAlike(const SceneState &aState, const SceneObject &a, const SceneState &bState, const SceneObject &b) {
-    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.kind == b.kind && a.tracks == b.tracks && a.rig == b.rig && a.ground == b.ground && a.ground == b.ground
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.kind == b.kind && a.tracks == b.tracks && a.rig == b.rig && a.ground == b.ground
         && a.modifiers == b.modifiers && a.mesh == b.mesh && parentKey(aState, a) == parentKey(bState, b);
 }
 
