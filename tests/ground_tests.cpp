@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QRegularExpression>
 #include <QTest>
 #include <cmath>
 #include <csignal>
@@ -410,6 +411,39 @@ private slots:
             for (int frame = 1; frame <= 49; ++frame)
                 QVERIFY((as.at(name, frame).position - fitted.at(name, frame).position).length() < 1e-4f);
         QVERIFY(!as.last.contains("steps") && fitted.last["steps"][0]["moved"].toDouble() == 0);
+    }
+
+    // Up onto the landing the calf would go through its edge as it swings.
+    void aLegIsLiftedOverAStep() {
+        Scene scene;
+        QVERIFY(scene.apply(walkOn(8) + flight(0.9, 0.55, 0.18, 5, 1.3)) && scene.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'tilt': true, 'stride': 25}]"));
+        QVERIFY2(words(scene, "said").contains("is lifted higher in") && !words(scene, "trouble").contains("The leg of"), qPrintable(words(scene, "said") + "; " + words(scene, "trouble")));
+        QVERIFY2(!kinds(scene).contains("into") && !kinds(scene).contains("jumps"), said(scene));
+    }
+
+    // Down a steep slope the skin by the ankle goes with the foot as much as with the calf.
+    // It is said to be in the ground by as much as what is drawn is, whichever way it bends.
+    void aLegOverASlope() {
+        for (const QString &method : {QString("volume"), QString("linear")}) {
+            for (const bool tilt : {true, false}) {
+                Scene scene;
+                QVERIFY(scene.apply(walkOn(3) + field("Hill", [](double, double z) { return -0.53 * z; }, -3, 7, 80)
+                    + ops("[{'op': 'skin', 'object': 'Walker', 'root': 'Hips', 'method': '" + method + "'}]")));
+                QVERIFY(scene.apply("[" + feet + "'on': ['Hill'], 'tilt': " + (tilt ? "true" : "false") + "}]"));
+                double deepest = 0;
+                for (int frame = 1; frame <= 73; ++frame) {
+                    const SceneObject worn = shownScene(scene.backend.storedObjects(), frame)[scene.row("Walker")];
+                    for (const QVector3D &p : evaluatedMesh(worn).vertices) {
+                        const QVector3D q = objectTransform(worn).map(p);
+                        deepest = std::max(deepest, -0.53 * double(q.z()) - double(q.y()));
+                    }
+                }
+                const QString trouble = words(scene, "trouble");
+                const auto found = QRegularExpression("The leg of [^;]*by as much as ([0-9.]+)").match(trouble);
+                const QByteArray told = QString("%1, tilt %2: %3 deep; %4").arg(method).arg(tilt).arg(deepest).arg(trouble).toUtf8();
+                QVERIFY2(found.hasMatch() ? std::abs(found.captured(1).toDouble() - deepest) < 0.004 : deepest < 0.02, told.constData());
+            }
+        }
     }
 
     void stepsThatCantBeFitted() {

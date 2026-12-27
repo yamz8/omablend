@@ -3,7 +3,9 @@
 #include <QMatrix4x4>
 #include <QtMath>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <numeric>
 #include <optional>
 
 #include "ground.h"
@@ -12,6 +14,7 @@
 #include "reach.h"
 #include "shownscene.h"
 #include "skin.h"
+#include "skinning.h"
 #include "stepfit.h"
 
 // The ground operation: a motion made for level ground, put on ground that isn't.
@@ -89,8 +92,15 @@ struct Leg {
     V place;                  // Where the end is at rest, in its target's space.
     double length = 0;
     QVector<int> bones; // Rows, from the top.
-    // Of what is drawn of each bone, in the space of that.
-    std::vector<QPair<int, QVector<V>>> points;
+    // Of what is drawn of it, where it is at rest, and the bones that hold it with how
+    // much of it: near the ankle a skin goes with the foot as well.
+    struct Point {
+        V at;
+        std::array<int, 4> rows{-1, -1, -1, -1};
+        std::array<float, 4> shares{};
+        SkinMethod method = SkinMethod::Linear;
+    };
+    std::vector<Point> points;
 };
 
 // Those that walk together, and how their steps are fitted to the ground.
@@ -184,8 +194,8 @@ SceneObject placedAs(const SceneObject &object, const Pose &pose) {
 }
 QMatrix4x4 matrixOf(const SceneObject &object, const Pose &pose) { return objectTransform(placedAs(object, pose)); }
 
-// What of a mesh the bone holds more than any other does.
-void addHeld(const SceneObject &object, const QString &bone, QVector<V> *points) {
+// What of a mesh the bone holds more than any other does, with all that hold it.
+void addHeld(const QVector<SceneObject> &scene, const SceneObject &object, const QString &bone, std::vector<Leg::Point> *points) {
     for (const Modifier &modifier : object.modifiers) {
         if (modifier.type != Modifier::Skin || !modifier.enabled)
             continue;
@@ -193,10 +203,20 @@ void addHeld(const SceneObject &object, const QString &bone, QVector<V> *points)
         const SkinWeights weights = skinWeights(mesh, modifier.bones);
         if (weights.size() != mesh.vertices.size())
             continue;
+        std::vector<int> rows;
+        for (const auto &one : modifier.bones)
+            rows.push_back(int(std::find_if(scene.cbegin(), scene.cend(), [&](const SceneObject &other) { return other.key == one.bone; }) - scene.cbegin()));
         const QMatrix4x4 place = objectTransform(object);
-        for (qsizetype p = 0; p < mesh.vertices.size(); ++p)
-            if (weights.weights[p][0] > 0.5f && modifier.bones[weights.bones[p][0]].bone == bone)
-                *points << place.map(mesh.vertices[p]);
+        for (qsizetype p = 0; p < mesh.vertices.size(); ++p) {
+            if (weights.weights[p][0] <= 0.5f || modifier.bones[weights.bones[p][0]].bone != bone)
+                continue;
+            Leg::Point point;
+            point.at = place.map(mesh.vertices[p]), point.method = modifier.method;
+            for (int k = 0; k < 4; ++k)
+                if (weights.weights[p][k] > 0 && rows[size_t(weights.bones[p][k])] < int(scene.size()))
+                    point.rows[size_t(k)] = rows[size_t(weights.bones[p][k])], point.shares[size_t(k)] = weights.weights[p][k];
+            points->push_back(point);
+        }
     }
 }
 
@@ -679,8 +699,12 @@ private:
             if (leg.walker == index) {
                 const SceneObject &end = stored()[leg.end];
                 for (const SceneObject &object : stored())
-                    if (object.hasSkin())
-                        addHeld(object, end.key, &points);
+                    if (object.hasSkin()) {
+                        std::vector<Leg::Point> held;
+                        addHeld(stored(), object, end.key, &held);
+                        for (const Leg::Point &point : held)
+                            points << point.at;
+                    }
                 addAll(end.id);
                 length = std::max(length, leg.length);
             }
@@ -1110,11 +1134,10 @@ private:
                         for (int f : {step.from, (3 * step.from + step.to) / 4}) {
                             if (!poses.contains(f))
                                 poses.insert(f, shownPoses(m_scene, m_first + f));
-                            for (const auto &[row, points] : leg.points)
-                                for (V p : placedBy(fewer(points, 40), matrixOf(m_scene[row], poses[f][row]))) {
-                                    p.setY(p.y() - float(m_level));
-                                    step.over << p;
-                                }
+                            for (V p : fewer(placesOf(leg, m_scene, poses[f]), 80)) {
+                                p.setY(p.y() - float(m_level));
+                                step.over << p;
+                            }
                         }
     }
 
@@ -1129,8 +1152,8 @@ private:
         if (count == 0)
             return 0;
         for (const V &p : step.over)
-            if (const Ground::Spot spot = ground->at(double(p.x() + moved.x()), double(p.z() + moved.z())); spot.found())
-                most = std::max(most, spot.height - sum / count - double(p.y()));
+            if (const V there = p + moved + V(0, float(sum / count), 0); double(p.y()) < 2 * double(m_walkers[step.foot].size))
+                most = std::max(most, inGround(*ground, there, 0));
         return most;
     }
 
@@ -1138,11 +1161,16 @@ private:
         const QVector<int> parents = parentRows(stored());
         for (qsizetype i = 0; i < leg->bones.size(); ++i) {
             const SceneObject &bone = stored()[leg->bones[i]];
-            QVector<V> points;
+            std::vector<Leg::Point> points;
+            const auto add = [&](const V &at) {
+                Leg::Point point;
+                point.at = at, point.rows[0] = leg->bones[i], point.shares[0] = 1;
+                points.push_back(point);
+            };
             for (int row = 0; row < stored().size(); ++row) {
                 const SceneObject &object = stored()[row];
                 if (object.hasSkin()) {
-                    addHeld(object, bone.key, &points);
+                    addHeld(stored(), object, bone.key, &points);
                     continue;
                 }
                 if (!object.hasMesh() || !object.visible || object.tool)
@@ -1151,40 +1179,87 @@ private:
                 for (int steps = 0; up >= 0 && !leg->bones.contains(up) && up != leg->end && steps < stored().size(); ++steps)
                     up = parents[up];
                 if (up == leg->bones[i])
-                    points << pointsOver(object);
+                    for (const V &p : pointsOver(object))
+                        add(p);
             }
             const V from = bone.position, to = stored()[i + 1 < leg->bones.size() ? leg->bones[i + 1] : leg->end].position;
-            for (int k = 0; points.isEmpty() || (k > 0 && k <= 8); ++k)
-                points << from + (to - from) * (float(k) / 8);
-            const QMatrix4x4 inside = objectTransform(bone).inverted();
-            for (V &p : points)
-                p = inside.map(p);
-            leg->points.push_back({leg->bones[i], fewer(points, 400)});
+            if (points.empty())
+                for (int k = 0; k <= 8; ++k)
+                    add(from + (to - from) * (float(k) / 8));
+            const size_t every = points.size() / 400 + 1;
+            for (size_t k = 0; k < points.size(); k += every)
+                leg->points.push_back(points[k]);
         }
+    }
+
+    // Where that is with the bones as they are at a frame, by the same mean of them that it
+    // is drawn with: by the ankle the two are centimetres apart.
+    QVector<V> placesOf(const Leg &leg, const QVector<SceneObject> &scene, const QVector<Pose> &poses) const {
+        QHash<int, quint16> places;
+        QVector<QMatrix4x4> fromRest;
+        QVector<V> placed;
+        for (const SkinMethod method : {SkinMethod::Linear, SkinMethod::DualQuaternion}) {
+            QVector<V> points;
+            SkinWeights weights;
+            for (const Leg::Point &point : leg.points) {
+                if (point.method != method)
+                    continue;
+                std::array<quint16, 4> bones{};
+                std::array<float, 4> shares{};
+                const float whole = std::accumulate(point.shares.begin(), point.shares.end(), 0.0f);
+                for (size_t k = 0; k < 4; ++k) {
+                    const int row = point.rows[k];
+                    if (row < 0)
+                        continue;
+                    if (!places.contains(row)) {
+                        places.insert(row, quint16(fromRest.size()));
+                        fromRest << matrixOf(scene[row], poses[row]) * objectTransform(stored()[row]).inverted();
+                    }
+                    bones[k] = places[row], shares[k] = point.shares[k] / whole;
+                }
+                points << point.at;
+                weights.bones << bones;
+                weights.weights << shares;
+            }
+            if (!points.isEmpty())
+                placed += skinned(points, weights, fromRest, method);
+        }
+        return placed;
     }
 
     // How far a leg is in the ground at a frame, at the worst.
     double digs(const Leg &leg, const QVector<SceneObject> &scene, const QVector<Pose> &poses, const Ground *ground) const {
         double most = 0;
-        for (const auto &[row, points] : leg.points) {
-            const QMatrix4x4 place = matrixOf(scene[row], poses[row]);
-            QVector<V> placed = placedBy(points, place);
-            if (!ground) {
-                for (const V &p : std::as_const(placed))
-                    most = std::max(most, m_level - double(p.y()));
-                continue;
-            }
-            V low = placed.first(), high = low;
-            for (const V &p : std::as_const(placed))
-                for (int i = 0; i < 3; ++i)
-                    low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
-            const double top = ground->topOver(low.x(), high.x(), low.z(), high.z());
-            for (const V &p : std::as_const(placed))
-                if (top - double(p.y()) > most)
-                    if (const Ground::Spot spot = ground->at(p.x(), p.z()); spot.found())
-                        most = std::max(most, spot.height - double(p.y()));
+        const QVector<V> placed = placesOf(leg, scene, poses);
+        if (!ground) {
+            for (const V &p : placed)
+                most = std::max(most, m_level - double(p.y()));
+            return most;
         }
+        V low = placed.first(), high = low;
+        for (const V &p : placed)
+            for (int i = 0; i < 3; ++i)
+                low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+        const double top = ground->topOver(low.x(), high.x(), low.z(), high.z());
+        for (const V &p : placed)
+            if (top - double(p.y()) > most)
+                most = std::max(most, inGround(*ground, p, 0.012 * leg.length));
         return most;
+    }
+
+    // How far a place is under the ground, or nothing where it is out of that a hair to
+    // the side: a calf that touches a riser is as deep under the tread as that is high.
+    static double inGround(const Ground &ground, const V &p, double hair) {
+        const Ground::Spot spot = ground.at(p.x(), p.z());
+        const double deep = spot.found() ? spot.height - double(p.y()) : 0;
+        if (deep <= 0)
+            return 0;
+        for (int i = 0; i < 8; ++i) {
+            const Ground::Spot beside = ground.at(double(p.x()) + hair * std::cos(i * M_PI / 4), double(p.z()) + hair * std::sin(i * M_PI / 4));
+            if (beside.found() && beside.height <= double(p.y()))
+                return 0;
+        }
+        return deep;
     }
 
     // Whether a foot has to be lifted higher for its leg to clear the ground as it
@@ -1209,6 +1284,7 @@ private:
         }
         if (m_firstDigs.empty())
             m_firstDigs = in;
+        const bool edges = !m_walks.empty() || std::any_of(m_walkers.cbegin(), m_walkers.cend(), [](const Walker &walker) { return !walker.onEdge.isEmpty() || !walker.aside.isEmpty(); });
         bool more = false;
         for (size_t i = 0; i < m_legs.size(); ++i) {
             const Leg &leg = m_legs[i];
@@ -1223,7 +1299,7 @@ private:
                 may[f] = walker.doing[f] != Walker::Air ? 0 : std::min(may[f], f > 0 ? may[f - 1] + fast : may[f]);
             for (size_t f = frames - 1; f-- > 0;)
                 may[f] = std::min(may[f], may[f + 1] + fast);
-            double worst = 0;
+            double worst = 0, standing = 0;
             QSet<int> hurried; // Once a round.
             // What it stood on last before a frame in the air, and will next.
             const auto between = [&](size_t f) {
@@ -1263,7 +1339,7 @@ private:
             for (size_t f = 0; f < frames; ++f) {
                 const bool swings = walker.doing[f] == Walker::Air;
                 if (in[i][f] > (swings ? 0.005 : 0.02) * leg.length) {
-                    worst = std::max(worst, in[i][f]);
+                    (swings ? worst : standing) = std::max(swings ? worst : standing, in[i][f]);
                     if (!swings)
                         stands << m_first + int(f);
                     else if (walker.hopeless.contains(between(f).first))
@@ -1282,7 +1358,8 @@ private:
             }
             const QString end = nameOf(stored()[leg.end]), aim = nameOf(stored()[walker.row]);
             if (!stands.isEmpty())
-                m_trouble << QString("The leg of %1 is in the ground as it stands in %2: put it down elsewhere%3").arg(end, framesSaid(stands), m_op.value("stride").toDouble() > 0 ? QString() : QString(", which \"stride\": 25 may do"));
+                m_trouble << QString("The leg of %1 is in the ground as it stands in %2, by as much as %3%4").arg(end, framesSaid(stands)).arg(standing, 0, 'f', 3)
+                                 .arg(!edges ? QString() : m_op.value("stride").toDouble() > 0 ? QString(": a larger \"stride\" or deeper treads give it room") : QString(": \"stride\": 25 may put it where there is room"));
             if (!stuck.isEmpty())
                 m_trouble << QString("The leg of %1 goes into the ground as it swings in %2, by as much as %3: %4 can't be lifted out of that in the time it has").arg(end, framesSaid(stuck)).arg(worst, 0, 'f', 3).arg(aim);
             m_lifted[int(i)] = lifted.isEmpty() ? QString() : QString("%1 is lifted higher in %2, by as much as %3, so that the leg over it clears the ground").arg(aim, framesSaid(lifted)).arg(*std::max_element(by.begin(), by.end()), 0, 'f', 3);

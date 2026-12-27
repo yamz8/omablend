@@ -155,4 +155,5 @@ the walker above, a hill it goes up:
   as it swings. One that is in it as it stands is only told of: down stairs that
   takes deeper treads, or `stride`. Up steep ones the knees bend deep: `"method":
   "volume"` keeps them full. A ball turns as it did on the level though the way
-  over bumps is a little longer, and what follows a path has no keys to raise: raise the path.
+  over bumps is a little longer, and what follows a path has no keys to raise:
+  raise the path.
