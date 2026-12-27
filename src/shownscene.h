@@ -83,7 +83,7 @@ bool shiftKeys(QVector<Track> *tracks, const QVector<int> &frames, int delta, bo
 // objects at rest and, when anything moves, the animation baked per frame (see
 // gltfexport.h); leftOut gets a sentence for each kind of thing it lacks.
 bool writeSceneGlb(const QVector<SceneObject> &objects, const Timing &timing, float aspect, const QString &path, QString *detail,
-                   QStringList *leftOut = nullptr);
+                   QStringList *leftOut = nullptr, GltfCounts *counts = nullptr);
 
 // The equivalent of each angle, give or take whole turns, nearest the
 // reference's: so a turn that came back wrapped (-170 for 190) is keyed

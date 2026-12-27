@@ -75,8 +75,8 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles, float s
 
 bool writeStl(const QVector<SceneObject> &objects, const QString &path, QString *detail) { return writeStl(objects, path, 1, detail); }
 
-bool writeStl(const QVector<SceneObject> &objects, const QString &path, float scale, QString *detail) {
-    const QByteArray data = stlBytes(objects, nullptr, scale);
+bool writeStl(const QVector<SceneObject> &objects, const QString &path, float scale, QString *detail, int *triangles, QVector3D *size) {
+    const QByteArray data = stlBytes(objects, triangles, scale, size);
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

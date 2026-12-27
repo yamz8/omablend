@@ -80,6 +80,16 @@ QString framePath(const QString &pattern, int frame) {
     return stem + '-' + frameNumber(frame) + extension;
 }
 
+bool framesOverwriteScene(const QString &pattern, const QList<int> &frames, const QString &scenePath) {
+    const QString scene = QFileInfo(scenePath).canonicalFilePath();
+    if (scene.isEmpty())
+        return false;
+    // A link can have any name. Check the whole run before writing frame one.
+    return std::any_of(frames.cbegin(), frames.cend(), [&](int frame) {
+        return QFileInfo(framePath(pattern, frame)).canonicalFilePath() == scene;
+    });
+}
+
 QString ffmpegSequencePattern(const QString &pattern) {
     if (pattern.isEmpty())
         return {};

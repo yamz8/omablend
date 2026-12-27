@@ -11,6 +11,7 @@
 
 #include "backend.h"
 #include "filepicker.h"
+#include "scenelock.h"
 
 AnimationRender::AnimationRender(Backend *scene, FilePicker *picker, QObject *parent)
     : QObject(parent), m_scene(scene), m_picker(picker) {
@@ -228,20 +229,9 @@ bool AnimationRender::startRun(Mode mode, const QString &path, const QList<int> 
             pattern = temporary->filePath(QStringLiteral("frame.png"));
         }
     }
-    // Never over the scene's own file, whatever it is called: not the
-    // video, nor any frame (a scene named shot-0002.png is frame 2 of
-    // shot.png). Only names that could be it are looked at on disk.
-    if (const QFileInfo sceneFile(m_scene->filePath()); !m_scene->filePath().isEmpty() && sceneFile.exists()) {
-        const QString scene = sceneFile.canonicalFilePath();
-        auto isScene = [&](const QString &candidate) {
-            return QFileInfo(candidate).fileName() == sceneFile.fileName()
-                && QFileInfo(candidate).canonicalFilePath() == scene;
-        };
-        bool over = mode == Video && isScene(output);
-        for (int frame : frames)
-            over = over || isScene(framePath(pattern, frame));
-        if (over)
-            return refuse(OverScene, {sceneFile.fileName()});
+    if (const QString scene = m_scene->filePath(); !scene.isEmpty()) {
+        if ((mode == Video && sameSceneFile(scene, output)) || (!temporary && framesOverwriteScene(pattern, frames, scene)))
+            return refuse(OverScene, {m_scene->fileName()});
     }
     if (!m_writer.begin(pattern, frames))
         return refuse(SaveFailed, {m_writer.errorString()});
