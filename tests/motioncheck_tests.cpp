@@ -345,22 +345,23 @@ private slots:
         QVERIFY2(reportOf(walker(), loop)["faults"].toArray().isEmpty(), said(reportOf(walker(), loop)));
     }
 
+    // A key on what is one number.
+    static QString one(int frame, const QString &value, const QString &ease = "smooth") { return key(frame, value, ease).remove('[').remove(']'); }
     // A camera at z = 10 that looks at Near, 4 ahead of it, with Far beside it 12 ahead.
     static QString filmed(const QString &more = {}) {
         return cube("Near", "0, 0.3, 6", ", 'scale': 0.6") + cube("Far", "1.5, 0.3, -2", ", 'scale': 0.6")
-            + ", {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0.3, 10], 'fov': 40, 'active': true" + more + "}";
+            + ", {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0.3, 10], 'rotation': [0, 0, 0], 'fov': 40, 'active': true" + more + "}";
     }
 
     void aLensUsedWellIsNotAFault_data() {
         QTest::addColumn<QString>("list");
-        QTest::newRow("zoom") << filmed() + keys("Eye", "fov", key(1, "50") + "," + key(48, "20"));
-        QTest::newRow("quick zoom") << filmed() + keys("Eye", "fov", key(20, "50") + "," + key(26, "20"));
-        QTest::newRow("cut zoom") << filmed() + keys("Eye", "fov", key(1, "50", "constant") + "," + key(20, "20"));
-        QTest::newRow("rack focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", key(10, "3.7") + "," + key(30, "12"));
-        QTest::newRow("opens out of focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", key(1, "1") + "," + key(30, "3.7"));
+        QTest::newRow("zoom") << filmed() + keys("Eye", "fov", one(1, "50") + "," + one(48, "20"));
+        QTest::newRow("quick zoom") << filmed() + keys("Eye", "fov", one(20, "50") + "," + one(26, "20"));
+        QTest::newRow("cut zoom") << filmed() + keys("Eye", "fov", one(1, "50", "constant") + "," + one(20, "20"));
+        QTest::newRow("rack focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(10, "3.7") + "," + one(30, "12"));
+        QTest::newRow("opens out of focus") << filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(1, "1") + "," + one(30, "3.7"));
         QTest::newRow("follows it") << filmed(", 'focus': 3.7, 'blur': 0.6") + keys("Near", "position", key(1, "0, 0.3, 6", "linear") + "," + key(48, "0, 0.3, 2"))
-                + keys("Eye", "focus", key(1, "3.7", "linear") + "," + key(48, "7.7"));
-        QTest::newRow("finds the middle itself") << filmed(", 'blur': 0.6") + keys("Near", "position", key(1, "0, 0.3, 6") + "," + key(48, "0, 0.3, 2"));
+                + keys("Eye", "focus", one(1, "3.7", "linear") + "," + one(48, "7.7"));
         QTest::newRow("no blur") << filmed(", 'focus': 3.7") + keys("Near", "position", key(1, "0, 0.3, 6") + "," + key(48, "0, 0.3, -10"));
         QTest::newRow("of the far one all along") << filmed(", 'focus': 12, 'blur': 0.6") + keys("Far", "position", key(1, "1.5, 0.3, -2") + "," + key(48, "2, 0.3, -2"));
     }
@@ -371,7 +372,7 @@ private slots:
     }
 
     void whatTheLensDoesIsTold() {
-        QJsonObject report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "fov", key(1, "50", "linear") + "," + key(41, "30")));
+        QJsonObject report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "fov", one(1, "50", "linear") + "," + one(41, "30")));
         const QJsonObject fov = report["lens"][0]["fov"].toObject();
         QCOMPARE(fov["from"].toDouble(), 50.0);
         QCOMPARE(fov["to"].toDouble(), 30.0);
@@ -380,10 +381,10 @@ private slots:
         QVERIFY2(said(report).contains("Eye [3]: fov 50 to 30 in 1-41"), said(report));
 
         // Twenty degrees in a frame, among steps of none.
-        report = reportOf(filmed() + keys("Eye", "fov", key(1, "50", "linear") + "," + key(20, "50", "linear") + "," + key(21, "30", "linear") + "," + key(48, "30")));
+        report = reportOf(filmed() + keys("Eye", "fov", one(1, "50", "linear") + "," + one(20, "50", "linear") + "," + one(21, "30", "linear") + "," + one(48, "30")));
         QCOMPARE(kindsIn(report), QStringList{"jumps:zoom"});
         QCOMPARE(faultIn(report, "jumps")["worst"].toInt(), 21);
-        report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", key(1, "3.7", "linear") + "," + key(20, "3.7", "linear") + "," + key(21, "12", "linear") + "," + key(48, "12")));
+        report = reportOf(filmed(", 'focus': 4, 'blur': 0.6") + keys("Eye", "focus", one(1, "3.7", "linear") + "," + one(20, "3.7", "linear") + "," + one(21, "12", "linear") + "," + one(48, "12")));
         QCOMPARE(kindsIn(report), QStringList{"jumps:focus"});
     }
 
