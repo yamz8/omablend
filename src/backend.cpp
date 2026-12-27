@@ -334,7 +334,7 @@ QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, 
     QVector<ObjectPlacement> all = placements;
     if (std::none_of(stored.cbegin(), stored.cend(), [](const SceneObject &one) { return one.rig.reach.isSet(); }))
         return all;
-    const QVector<RigNode> nodes = rigNodes(stored);
+    const QVector<RigNode> nodes = rigNodes(stored, false);
     for (const ObjectPlacement &placement : placements) {
         const auto found = std::find_if(shown.cbegin(), shown.cend(), [&](const SceneObject &one) { return one.id == placement.id; });
         const int row = int(found - shown.cbegin());

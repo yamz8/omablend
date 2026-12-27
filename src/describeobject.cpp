@@ -226,7 +226,14 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
     const Rig &rig = stored[row].rig;
     QJsonObject numbers, drives;
     for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
-        numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(QJsonObject{{"formula", it->text}, {"value", it->value}}));
+        if (it->read)
+            numbers.insert(it.key(), QJsonObject{{"read", it->read->json([&](const QString &key) {
+                                                      const int of = rowWith(stored, key);
+                                                      return of < 0 ? QJsonValue() : QJsonValue(ref(stored, of));
+                                                  })},
+                                                 {"value", std::isfinite(it->value) ? QJsonValue(it->value) : QJsonValue()}});
+        else
+            numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(QJsonObject{{"formula", it->text}, {"value", it->value}}));
     for (const RigDrive &drive : rig.drives)
         drives.insert(rigTargetName(drive.target), drive.text);
     if (!numbers.isEmpty())

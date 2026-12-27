@@ -51,7 +51,7 @@ QVector<int> rowsThatCount(const QVector<SceneObject> &objects, const QVector<in
     if (moves || cuts) {
         // A formula may read what others lend it, so then all count.
         const bool formulas = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return !one.rig.drives.isEmpty(); });
-        const QVector<RigNode> nodes = rigNodes(objects);
+        const QVector<RigNode> nodes = rigNodes(objects, false);
         QVector<int> ahead;
         for (int row = 0; row < objects.size(); ++row)
             if (formulas || objects[row].isBone() || hasRig(objects[row]) || (moves && changesWithFrame(objects[row])))
@@ -63,6 +63,9 @@ QVector<int> rowsThatCount(const QVector<SceneObject> &objects, const QVector<in
             const RigNode &node = nodes[row];
             QVector<int> next{node.parent, node.path, node.behind, node.target, node.pole};
             next += node.limb;
+            for (const RigNumber &number : objects[row].rig.numbers)
+                if (number.read)
+                    next << rowWithKey(objects, number.read->object) << (number.read->other.isEmpty() ? -1 : rowWithKey(objects, number.read->other));
             for (const Modifier &modifier : objects[row].modifiers)
                 for (const QString &key : modifier.uses())
                     next << rowWithKey(objects, key);
