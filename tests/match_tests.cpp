@@ -810,6 +810,48 @@ private slots:
         }
     }
 
+    void outputsKeepTheSceneAndPicturesIntact() {
+        QVERIFY(QFile::link(at("table.omablend"), at("scene.png")));
+        QVERIFY(QFile::link(at("photo.png"), at("alias.png")));
+        QVERIFY(QFile::link(at("new.png"), at("future.png")));
+        QFile ops(at("fit.json"));
+        QVERIFY(ops.open(QIODevice::WriteOnly));
+        QCOMPARE(ops.write("[]"), 2);
+        ops.close();
+        const auto bytes = [&](const QString &name) {
+            QFile file(at(name));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray scene = bytes("table.omablend"), photo = bytes("photo.png");
+        const QStringList compare{"table.omablend", "photo.png", "--json"};
+        const QStringList fit = compare + QStringList{"--fit", "fit.json"};
+        for (const auto &[args, why] : {
+                 std::pair{compare + QStringList{"--out", "scene.png"}, "over the scene"},
+                 {compare + QStringList{"--out", "./photo.png"}, "over the picture"},
+                 {QStringList{"table.omablend", "--view", "photo.png=Camera", "--out", "alias.png", "--json"}, "over the picture"},
+                 {fit + QStringList{"--dry-run", "--ops-out", "table.omablend"}, "over the scene"},
+                 {fit + QStringList{"--ops-out", "alias.png"}, "over the picture"},
+                 {fit + QStringList{"--ops-out", "fit.json"}, "over the operations"},
+                 {fit + QStringList{"--save-as", "photo.png"}, "over the picture"},
+                 {fit + QStringList{"--save-as", ""}, "--save-as"},
+                 {fit + QStringList{"--save-as", "new.png", "--out", "./new.png"}, "different files"},
+                 {fit + QStringList{"--save-as", "new.png", "--out", "future.png"}, "different files"},
+                 {fit + QStringList{"--save-as", "new.png", "--ops-out", "./new.png"}, "different files"},
+                 {fit + QStringList{"--out", "new.png", "--ops-out", "./new.png"}, "different files"}}) {
+            int code = -1;
+            QByteArray errors;
+            const QJsonObject result = run(args, &code, &errors);
+            QCOMPARE(code, 1);
+            QVERIFY2(errors.contains(why), errors.constData());
+            QVERIFY(!result.value("ok").toBool(true));
+            QVERIFY(result.value("error").toString().contains(why));
+        }
+        QCOMPARE(bytes("table.omablend"), scene);
+        QCOMPARE(bytes("photo.png"), photo);
+        QCOMPARE(bytes("fit.json"), QByteArray("[]"));
+        QVERIFY(!QFile::exists(at("new.png")));
+    }
+
     // It is saved as edit saves; and a picture of something else changes nothing.
     void theCommandFits() {
         Backend moved;

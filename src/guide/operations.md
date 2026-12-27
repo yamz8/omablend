@@ -19,7 +19,8 @@ accepted.
 - `--new` starts an empty scene (the file must not exist).
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
-- `--dry-run` checks and reports without writing.
+- `--dry-run` checks and reports without saving the scene. You can still
+  draw the proposed change with `--picture change.png`.
 - `omablend edit --ops-help` says in a line each what operations there are.
   `--ops-help lathe` (or several names) prints an operation's every field with
   its type, range and an example: ask for those you need before you use them.

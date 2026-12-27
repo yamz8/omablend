@@ -1041,6 +1041,11 @@ private slots:
             gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
         QVERIFY(write(path("ops.json"), "[{\"op\": \"set\", \"object\": 0, \"move\": [0, 1, 0]}]"));
         QVERIFY(run({"edit", "was.omablend", "--ops", "ops.json", "--picture", "change.jpg"}, gpu).code == 1);
+        QVERIFY(QFile::link(path("was.omablend"), path("alias.png")));
+        QVERIFY(run({"edit", "was.omablend", "--ops", "ops.json", "--out", "copy.omablend", "--picture", "alias.png"}).err.contains("over the scene"));
+        QVERIFY(!QFile::exists(path("copy.omablend")));
+        QVERIFY(run({"edit", "was.omablend", "--ops", "ops.json", "--out", "copy.png", "--picture", "./copy.png"}).err.contains("over the scene"));
+        QVERIFY(!QFile::exists(path("copy.png")));
         QCOMPARE(read(path("was.omablend")), was);
 
         // A picture that can't be drawn doesn't undo the edit it is of.
@@ -1049,6 +1054,8 @@ private slots:
         QCOMPARE(none.code, 0);
         QVERIFY(none.json()["pictureError"].toString().contains("GPU"));
         QVERIFY(QFileInfo::exists(path("now.omablend")) && !QFileInfo::exists(path("none.png")));
+        QVERIFY(run({"diff", "was.omablend", "now.omablend", "--picture", "alias.png"}).err.contains("over the scene"));
+        QCOMPARE(read(path("was.omablend")), was);
 
         const Result dry = run({"edit", "was.omablend", "--ops", "ops.json", "--dry-run", "--picture", "change.png", "--json"}, gpu);
         QCOMPARE(dry.code, 0);

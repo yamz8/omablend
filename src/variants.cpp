@@ -152,6 +152,10 @@ bool makeVariant(const QString &scenePath, const Backend &scene, const Backend &
     return true;
 }
 
+QStringList variantHistory(const QString &scenePath, const QString &name) {
+    return {begunFile(scenePath, name), notesFile(scenePath, name), takenFile(scenePath, name)};
+}
+
 bool dropVariant(const QString &scenePath, const QString &name, QString *error) {
     *error = variantNameProblem(name);
     if (!error->isEmpty())
@@ -165,7 +169,7 @@ bool dropVariant(const QString &scenePath, const QString &name, QString *error) 
         *error = QString("Could not remove %1.").arg(path);
         return false;
     }
-    for (const QString &file : {begunFile(scenePath, name), notesFile(scenePath, name), takenFile(scenePath, name)})
+    for (const QString &file : variantHistory(scenePath, name))
         QFile::remove(file);
     // Folders with nothing left in them; rmdir takes no other.
     const QDir folder(variantsFolder(scenePath));
