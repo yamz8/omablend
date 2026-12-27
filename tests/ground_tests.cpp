@@ -24,6 +24,7 @@
 #include "scenemerge.h"
 #include "sceneops.h"
 #include "shownscene.h"
+#include "stepfit.h"
 
 namespace {
 QJsonArray ops(const QString &text) {
@@ -120,6 +121,55 @@ QJsonArray stairs(int count, double rise, double z) {
     for (int k = 1; k <= count; ++k)
         list << QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", QString("Stair %1").arg(k)}, {"collection", "Stairs"},
                             {"position", QJsonArray{0, k * rise / 2, z + 0.5 * (k - 1) + 2}}, {"scale", QJsonArray{2, k * rise, 4}}};
+    return list;
+}
+// The same walker, walking on.
+QJsonArray walkOn(int cycles) {
+    QJsonArray list;
+    for (const QJsonValue &op : walker())
+        if (op["op"].toString() == "skin") {
+            QJsonObject full = op.toObject();
+            full["method"] = "volume";
+            list << full;
+        } else if (op["op"].toString() != "pose") {
+            list << op;
+        }
+    const auto pose = [&](int frame, double y, double z, double leftY, double leftZ, double leftTurn, double rightY, double rightZ, double rightTurn) {
+        const auto bone = [](double up, double on, double turn) { return QJsonObject{{"move", QJsonArray{0, up, on}}, {"turn", QJsonArray{turn, 0, 0}}}; };
+        list << QJsonObject{{"op", "pose"}, {"frame", frame}, {"ease", "through"},
+                            {"bones", QJsonObject{{"Hips", QJsonObject{{"move", QJsonArray{0, y, z}}}}, {"Step.L", bone(leftY, leftZ, leftTurn)}, {"Step.R", bone(rightY, rightZ, rightTurn)}}}};
+    };
+    for (int c = 0; c <= cycles; ++c) {
+        const int f = 1 + 24 * c;
+        pose(f, -0.06, c, 0, c + 0.25, 0, 0, c - 0.25, -20);
+        if (c == cycles)
+            break;
+        pose(f + 6, -0.02, c + 0.25, 0, c + 0.25, 0, 0.1, c + 0.25, -25);
+        pose(f + 12, -0.06, c + 0.5, 0, c + 0.25, -20, 0, c + 0.75, 0);
+        pose(f + 18, -0.02, c + 0.75, 0.1, c + 0.75, -25, 0, c + 0.75, 0);
+    }
+    return list + ops(QString("[{'op': 'scene', 'first': 1, 'last': %1, 'fps': 24}]").arg(1 + 24 * cycles));
+}
+// Up some stairs from z on, over a landing and down again, and how high that is.
+double flightAt(double at, double z, double tread, double rise, int count, double landing) {
+    const double up = std::floor((at - z) / tread) + 1, down = std::floor((at - z - (count - 1) * tread - landing) / tread) + 1;
+    return rise * std::clamp(std::min(up, count - down), 0.0, double(count));
+}
+QJsonArray flight(double z, double tread, double rise, int count, double landing) {
+    QJsonArray list = ops("[{'op': 'collection', 'name': 'Stairs'}]");
+    const auto block = [&](double from, double to) {
+        const double top = flightAt((from + to) / 2, z, tread, rise, count, landing);
+        list << QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", QString("Block %1").arg(list.size())}, {"collection", "Stairs"},
+                            {"position", QJsonArray{0, top / 2 - 0.1, (from + to) / 2}}, {"scale", QJsonArray{2, top + 0.2, to - from}}};
+    };
+    block(-3, z);
+    for (int k = 0; k < count - 1; ++k)
+        block(z + k * tread, z + (k + 1) * tread);
+    const double top = z + (count - 1) * tread;
+    block(top, top + landing);
+    for (int k = 0; k < count - 1; ++k)
+        block(top + landing + k * tread, top + landing + (k + 1) * tread);
+    block(top + landing + (count - 1) * tread, top + landing + 30);
     return list;
 }
 const QString undo = "[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]";
@@ -280,6 +330,148 @@ private slots:
         QVERIFY(std::abs(half.at("Step.L", 7).position.y() - 0.15f) < 2e-3f);
         QVERIFY(half.last["trouble"].toArray()[0].toString().contains("\"Step.L\" stands partly over an edge from 1"));
         QVERIFY2(!kinds(half).contains("jumps") && !kinds(half).contains("slides"), said(half));
+    }
+
+    static QString words(const Scene &scene, const char *what) {
+        QStringList all;
+        for (const QJsonValue &one : scene.last[QString(what)].toArray())
+            all << one.toString();
+        return all.join("; ");
+    }
+
+    void stepsThatFitTheTreads() {
+        const auto height = [](double z) { return flightAt(z, 1.3, 0.6, 0.16, 5, 1.2); };
+        const auto op = [](const QString &more) { return "[" + feet + "'on': [{'collection': 'Stairs'}]" + more + "}]"; };
+        Scene flat, scene;
+        QVERIFY2(flat.apply(walkOn(8)), qPrintable(flat.error));
+        QVERIFY2(scene.apply(walkOn(8) + flight(1.3, 0.6, 0.16, 5, 1.2)) && scene.apply(op("")), qPrintable(scene.error));
+        // Without it, what would help is named.
+        QVERIFY(words(scene, "trouble").contains("over an edge"));
+        QVERIFY2(words(scene, "said").contains("give \"stride\": 20"), qPrintable(words(scene, "said")));
+
+        QVERIFY2(scene.apply(op(", 'stride': 25")), qPrintable(scene.error));
+        QVERIFY2(!scene.last.contains("trouble"), qPrintable(words(scene, "trouble")));
+        // No calf goes into the step behind it either.
+        QVERIFY2(kinds(scene).isEmpty(), said(scene));
+        const QJsonObject steps = scene.last["steps"][0].toObject();
+        QVERIFY(!steps.contains("unfitted") && steps["changed"][0].toDouble() >= -25 && steps["changed"][1].toDouble() <= 25);
+        // Every foot that stands stays where it is, all of it on one tread, and no step is
+        // more than a quarter off the one there was.
+        for (const QString &name : {QString("Step.L"), QString("Step.R")}) {
+            double before = 0;
+            for (int stand = 0; stand < 8; ++stand) {
+                const int from = (name == "Step.L" ? 1 : 13) + 24 * stand;
+                QVERIFY(strays(scene, name, from, from + 12) < 1e-3);
+                const QVector3D at = scene.at(name, from).position;
+                const SceneObject worn = shownScene(scene.backend.storedObjects(), from + 3)[scene.row("Walker")];
+                int sole = 0;
+                for (const QVector3D &p : evaluatedMesh(worn).vertices) {
+                    const QVector3D q = objectTransform(worn).map(p);
+                    if ((q.x() > 0) != (name == "Step.L") || std::abs(q.y() - at.y()) > 0.02f)
+                        continue;
+                    ++sole;
+                    // A few millimetres are nothing.
+                    const double off = std::min(std::abs(height(double(q.z()) - 0.003) - double(at.y())), std::abs(height(double(q.z()) + 0.003) - double(at.y())));
+                    QVERIFY2(off < 2e-3, qPrintable(QString("%1 from %2: at %3, and a point at %4").arg(name).arg(from).arg(at.y()).arg(q.z())));
+                }
+                QVERIFY(sole > 8);
+                QVERIFY(stand == 0 || (double(at.z()) - before > 0.74 && double(at.z()) - before < 1.26));
+                before = double(at.z());
+            }
+        }
+        // It began and ended in one pose, and does so still, where it says.
+        const int last = 193;
+        const QVector3D went = scene.at("Hips", last).position - scene.at("Hips", 1).position;
+        QVERIFY(std::abs(went.z() - 8 - float(steps["moved"].toDouble())) < 1e-3f && std::abs(went.z() - 8) > 0.1f);
+        QVERIFY(std::abs(scene.at("Hips", last).position.z() - float(steps["ends"][2].toDouble())) < 1e-3f);
+        for (const char *name : {"Step.L", "Step.R"}) {
+            QVERIFY((scene.at(name, last).position - scene.at(name, 1).position - went).length() < 2e-3f);
+            QVERIFY((scene.at(name, last).rotation - scene.at(name, 1).rotation).length() < 0.1f);
+        }
+        QVERIFY(words(scene, "said").contains("farther along its way"));
+
+        // Again with others begins from the level walk, and so does undoing it.
+        Scene other;
+        QVERIFY(other.apply(walkOn(8) + flight(1.3, 0.6, 0.16, 5, 1.2)) && other.apply(op(", 'stride': 40")));
+        QVERIFY(scene.apply(op(", 'stride': 40")));
+        for (const char *name : {"Step.L", "Step.R", "Hips"})
+            QVERIFY(scene.named(name).tracks == other.named(name).tracks);
+        QVERIFY(scene.apply(undo));
+        for (const char *name : {"Step.L", "Step.R", "Hips"})
+            QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
+    }
+
+    void stepsThatNeedNoFitting() {
+        const QJsonArray hill = field("Hill", [](double x, double z) { return 0.2 * z + 0.03 * x; }, -2, 6, 80);
+        Scene as, fitted;
+        QVERIFY(as.apply(walkOn(2) + hill) && fitted.apply(walkOn(2) + hill));
+        QVERIFY(as.apply("[" + feet + "'on': ['Hill']}]") && fitted.apply("[" + feet + "'on': ['Hill'], 'stride': 50}]"));
+        for (const char *name : {"Step.L", "Step.R", "Hips"})
+            for (int frame = 1; frame <= 49; ++frame)
+                QVERIFY((as.at(name, frame).position - fitted.at(name, frame).position).length() < 1e-4f);
+        QVERIFY(!as.last.contains("steps") && fitted.last["steps"][0]["moved"].toDouble() == 0);
+    }
+
+    void stepsThatCantBeFitted() {
+        Scene shallow, bound, moving, ball;
+        QVERIFY(shallow.apply(walkOn(4) + flight(1.3, 0.25, 0.1, 5, 1.2)) && shallow.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'stride': 25}]"));
+        QVERIFY2(words(shallow, "trouble").contains("has no tread to step on") && words(shallow, "trouble").contains("level for about 0.2"), qPrintable(words(shallow, "trouble")));
+        QVERIFY(!shallow.last["steps"][0]["unfitted"].toArray().isEmpty());
+        QVERIFY(bound.apply(walkOn(8) + flight(1.3, 0.72, 0.14, 5, 1.1)) && bound.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'stride': 5}]"));
+        QVERIFY2(words(bound, "trouble").contains("by more than 5 percent"), qPrintable(words(bound, "trouble")));
+        QVERIFY(moving.apply(walkOn(2) + flight(1.3, 0.6, 0.1, 3, 1)
+            + ops("[{'op': 'key', 'object': 'Block 3', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 2.2]}, {'frame': 49, 'value': [0.5, 0, 2.2]}]}]")));
+        QVERIFY(moving.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'stride': 25}]"));
+        QVERIFY2(words(moving, "trouble").contains("the ground moves"), qPrintable(words(moving, "trouble")));
+        QVERIFY(ball.apply(ops("[{'op': 'add', 'kind': 'plane', 'name': 'Land', 'scale': [9, 1, 9]}, {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 0.5, 0]},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0.5, 0], 'ease': 'linear'}, {'frame': 24, 'value': [3, 0.5, 0]}]}]")));
+        QVERIFY(ball.apply("[{'op': 'ground', 'object': 'Ball', 'on': ['Land'], 'stride': 25}]"));
+        QVERIFY2(words(ball, "trouble").contains("nothing here takes steps"), qPrintable(words(ball, "trouble")));
+    }
+
+    void whatWentAlongIsNamed() {
+        Scene scene;
+        QVERIFY(scene.apply(walkOn(8) + flight(1.3, 0.6, 0.16, 5, 1.2)
+            + ops("[{'op': 'add', 'kind': 'cube', 'name': 'Bag', 'position': [0.6, 0.6, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Bird', 'position': [0, 3, 0]},"
+                  "{'op': 'key', 'object': 'Bag', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0.6, 0.6, 0], 'ease': 'linear'}, {'frame': 193, 'value': [0.6, 0.6, 8]}]},"
+                  "{'op': 'key', 'object': 'Bird', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 3, 8], 'ease': 'linear'}, {'frame': 193, 'value': [0, 3, 0]}]}]")));
+        QVERIFY(scene.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'stride': 25}]"));
+        const QString trouble = words(scene, "trouble");
+        QVERIFY2(trouble.contains("\"Bag\" went along with \"Hips\"") && !trouble.contains("Bird"), qPrintable(trouble));
+    }
+
+    void stepsAreChosenTogether() {
+        // Places a unit apart where only every 1.2 is good: all of them get longer at once.
+        std::vector<StepAsk> asked(12, StepAsk{1, false, false});
+        asked[0].fixed = true;
+        const auto spaced = [](size_t step, double by) {
+            const double at = (double(step) + by) / 1.2;
+            return step < 3 || std::abs(at - std::round(at)) < 0.02 ? 0.0 : 1.0;
+        };
+        const std::vector<double> by = fitSteps(asked, 0.25, 0.01, spaced);
+        QCOMPARE(by[0], 0.0);
+        for (size_t i = 1; i < by.size(); ++i) {
+            QVERIFY(std::abs(by[i] - by[i - 1]) <= 0.25 + 1e-9);
+            QCOMPARE(spaced(i, by[i]), 0.0);
+        }
+        // What it takes to be there is spread over the steps before.
+        QVERIFY(std::abs(by[1] - by[0]) > 0.02 && std::abs(by[2] - by[1]) > 0.02);
+        // With no way there it is as good as can be, and those that end together stay so.
+        QCOMPARE(spaced(5, fitSteps(asked, 0.01, 0.01, spaced)[5]), 1.0);
+        asked[11].together = true;
+        const std::vector<double> together = fitSteps(asked, 0.25, 0.01, spaced);
+        QCOMPARE(together[11], together[10]);
+
+        // Round a bend it goes on along that, and straight on past its end.
+        std::vector<QVector3D> places;
+        for (int f = 0; f <= 100; ++f)
+            places.push_back({float(3 * std::cos(f * M_PI / 200)), 0, float(3 * std::sin(f * M_PI / 200))});
+        const StepWay way(places, 0);
+        const double half = way.at(50);
+        QVERIFY(std::abs((places[50] + way.between(half, half - 1)).length() - 3) < 0.01f);
+        QVERIFY(std::abs(way.turn(half, half + 1) - qRadiansToDegrees(1.0 / 3)) < 2);
+        QVERIFY(std::abs(way.nearest(places[70] * 1.2f, 60, 2) - way.at(70)) < 0.02);
+        QVERIFY(way.between(way.length(), way.length() + 1).x() < -0.95f);
     }
 
     void onceHoweverOftenItIsDone() {

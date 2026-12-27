@@ -143,9 +143,16 @@ the walker above, a hill it goes up:
   because its toes were just on the next stair, where there was no ground (it goes
   on at the height it had) and whose legs can't reach. Then run
   `describe --motion`.
-- It changes heights and leaning, not where the steps go: make them as long as
-  the stairs are deep, or feet land on edges. Down stairs a calf can brush the
-  step behind, and up steep ones the knees bend deep: `"method": "volume"` keeps
-  them full. It knows nothing of what a body or a swinging leg might hit, a
-  ball turns as it did on the level though the way over bumps is a little longer,
-  and what follows a path has no keys to raise: raise the path.
+- Steps go where they went, and on stairs of another depth feet land on edges.
+  `"stride": 25` lets each step be as much as 25 percent shorter or longer, all
+  of them chosen together, so that every foot lands on one tread; the hips go
+  with them, and the timing stays. The walk may then end elsewhere: `steps` in
+  the result has where (`ends`), by how much (`moved`) and what couldn't be
+  fitted (`unfitted`), and `trouble` names what went along by keys of its own
+  and wasn't moved. Without it, `said` tells how much would do. Steps are moved,
+  not turned or added, and only on ground that stands still.
+- A foot is lifted higher, or waits, where the leg over it would go into a stair
+  as it swings. One that is in it as it stands is only told of: down stairs that
+  takes deeper treads, or `stride`. Up steep ones the knees bend deep: `"method":
+  "volume"` keeps them full. A ball turns as it did on the level though the way
+  over bumps is a little longer, and what follows a path has no keys to raise: raise the path.

@@ -632,6 +632,7 @@ const QVector<OpSpec> &specs() {
                        {"body", Type::Refs, 0, 0, "what goes up and down with the feet, and low enough for the legs to reach; default what it was the last time, or the uppermost bone over the legs with keys on its position, [] for none"},
                        {"tilt", Type::Bool, 0, 0, "true: lean what stands with the slope under it; default false"},
                        {"most", Type::Number, 0, 80, "the most it leans, in degrees; default 35"},
+                       {"stride", Type::Number, 0, 50, "how many percent shorter or longer a step may get so that each foot lands on one tread; the walk may then end elsewhere, which is said. Default 0: steps go where they went"},
                        {"level", Type::Number, -lastFrame, lastFrame, "the height of the level ground the motion was made for; default 0"},
                        {"from", Type::Text, 0, 0, "where a key it made was taken away since: \"before\" begins from the motion as it was before the last time, \"now\" takes the keys as they are for a motion on level ground"},
                        {"undo", Type::True, 0, 0, "give back the motion as it was on level ground, of all that was put on the ground with it too"}},
