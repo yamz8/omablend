@@ -275,7 +275,9 @@ start or a slow end, overshoot or bounce. The last of them opens the curve
 itself, with two handles to pull and every ready one below it: the scene
 follows, letting go makes one step, and `Esc` before that puts it back. With
 the keyboard, `Tab` goes from handle to handle, the arrows move one and with
-`Shift` farther. `Shift+I` retimes: everything from a frame on comes later or earlier, or a range is played slower or faster with
+`Shift` farther. The window goes on beside it: move along the
+timeline, play or turn the view to see a pull between the keys. It stays while
+keys are chosen, and `Esc` closes it. `Shift+I` retimes: everything from a frame on comes later or earlier, or a range is played slower or faster with
 what follows carried along; the scene's last frame goes with it. A key on a
 camera's ◆ beside "Renders come from this camera" cuts to it there. Moving through frames never changes the scene
 or its undo; every key change is one step to undo. The timeline is off in
