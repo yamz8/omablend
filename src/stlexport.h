@@ -24,4 +24,5 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles = nullpt
 // Writes the file atomically and returns true, or returns false with the
 // system's reason in detail.
 bool writeStl(const QVector<SceneObject> &objects, const QString &path, QString *detail);
-bool writeStl(const QVector<SceneObject> &objects, const QString &path, float scale, QString *detail);
+bool writeStl(const QVector<SceneObject> &objects, const QString &path, float scale, QString *detail,
+              int *triangles = nullptr, QVector3D *size = nullptr);

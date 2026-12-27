@@ -42,17 +42,23 @@ void Backend::exportOnly(const QSet<int> &ids) {
     m_shownValid = false;
 }
 
-bool Backend::exportObj(const QString &path) {
-    const QString name = QFileInfo(path).fileName();
+bool Backend::canExportTo(const QStringList &paths) {
     // A scene whose file has gone has nothing left to overwrite.
     if (const QString scene = QFileInfo(m_filePath).canonicalFilePath(); !scene.isEmpty()) {
-        for (const QString &target : {path, mtlPathFor(path)}) {
+        for (const QString &target : paths) {
             if (QFileInfo(target).canonicalFilePath() == scene) {
                 setError(SceneError::ExportOverScene, {fileName()});
                 return false;
             }
         }
     }
+    return true;
+}
+
+bool Backend::exportObj(const QString &path) {
+    if (!canExportTo({path, mtlPathFor(path)}))
+        return false;
+    const QString name = QFileInfo(path).fileName();
     QString detail;
     if (!writeObj(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
@@ -63,18 +69,13 @@ bool Backend::exportObj(const QString &path) {
     return true;
 }
 
-bool Backend::exportGltf(const QString &path) {
-    // Given the whole scene and its timing, which an animated export needs
-    // (see writeSceneGlb()); exportWith() writes the objects with a mesh.
-    const QString name = QFileInfo(path).fileName();
-    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
-        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
-        setError(SceneError::ExportOverScene, {fileName()});
+bool Backend::exportGltf(const QString &path, GltfCounts *counts) {
+    if (!canExportTo({path}))
         return false;
-    }
+    const QString name = QFileInfo(path).fileName();
     QString detail;
     QStringList leftOut;
-    if (!writeSceneGlb(m_objects, m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut)) {
+    if (!writeSceneGlb(m_objects, m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut, counts)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -86,9 +87,16 @@ bool Backend::exportGltf(const QString &path) {
     return true;
 }
 
-bool Backend::exportStl(const QString &path) {
-    if (!exportWith(path, writeStl))
+bool Backend::exportStl(const QString &path, float scale, int *triangles, QVector3D *size) {
+    if (!canExportTo({path}))
         return false;
+    const QString name = QFileInfo(path).fileName();
+    QString detail;
+    if (!writeStl(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, scale, &detail, triangles, size)) {
+        setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
+        return false;
+    }
+    clearError();
     m_leftOut = stlLeftOut(m_objects);
     return true;
 }
@@ -96,12 +104,9 @@ bool Backend::exportStl(const QString &path) {
 bool Backend::exportUsd(const QString &path) {
     // Given the whole scene, as a mesh's parents place it and what is left
     // out is said.
-    const QString name = QFileInfo(path).fileName();
-    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
-        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
-        setError(SceneError::ExportOverScene, {fileName()});
+    if (!canExportTo({path}))
         return false;
-    }
+    const QString name = QFileInfo(path).fileName();
     QString detail;
     QStringList leftOut;
     if (!writeUsd(m_objects, {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
@@ -113,24 +118,6 @@ bool Backend::exportUsd(const QString &path) {
     m_leftOut = leftOut;
     if (!m_leftOut.isEmpty())
         setFileNotice(FileNotice::NotCarried);
-    return true;
-}
-
-// One file written by a writer that takes the whole scene, never over the
-// scene's own file.
-bool Backend::exportWith(const QString &path, SceneWriter write) {
-    const QString name = QFileInfo(path).fileName();
-    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
-        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
-        setError(SceneError::ExportOverScene, {fileName()});
-        return false;
-    }
-    QString detail;
-    if (!write(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, &detail)) {
-        setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
-        return false;
-    }
-    clearError();
     return true;
 }
 

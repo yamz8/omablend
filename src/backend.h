@@ -296,6 +296,7 @@ struct ObjectPlacement {
 };
 
 class FilePicker;
+struct GltfCounts;
 struct ObjImport;
 class HeldImages;
 
@@ -997,8 +998,11 @@ public:
     Q_INVOKABLE bool exportObj(const QString &path);
     // glTF as one binary .glb, and binary STL; see gltfexport.h and
     // stlexport.h. Like exportObj, never over the scene's own file.
-    Q_INVOKABLE bool exportGltf(const QString &path);
-    Q_INVOKABLE bool exportStl(const QString &path);
+    Q_INVOKABLE bool exportGltf(const QString &path) { return exportGltf(path, nullptr); }
+    Q_INVOKABLE bool exportStl(const QString &path) { return exportStl(path, 1, nullptr, nullptr); }
+    // The command line reports what went into the file as it was written.
+    bool exportGltf(const QString &path, GltfCounts *counts);
+    bool exportStl(const QString &path, float scale, int *triangles, QVector3D *size);
     // USD, as a .usda or a .usdz by the path's ending; see usdexport.h.
     // leftOut() says what isn't in it.
     Q_INVOKABLE bool exportUsd(const QString &path);
@@ -1550,6 +1554,8 @@ private:
     void trimElements();
     void leaveEditIfGone();
     void setFilePath(const QString &path);
+    // A live read can fail before there are any bytes for openData().
+    friend bool openAsShown(Backend *, const QString &, bool *);
     void setError(SceneError::Kind kind, const QStringList &args = {});
     void clearError();
     void choose(const QString &action);
@@ -1557,8 +1563,7 @@ private:
     void canceled();
     void dialogFailed(const QString &detail);
     QString dialogFolder() const;
-    using SceneWriter = bool (*)(const QVector<SceneObject> &, const QString &, QString *);
-    bool exportWith(const QString &path, SceneWriter write);
+    bool canExportTo(const QStringList &paths);
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
     void updateStage();

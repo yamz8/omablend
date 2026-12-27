@@ -33,7 +33,8 @@ class QLocalSocket;
 // the file and the window stay the same; when it had, saving is left to the
 // person. One that arrives in the middle of a drag, or while a dialog or a
 // render holds the scene still, waits for its end; if the one who asked
-// has gone by then, it is dropped. The state says which it is, "busyWith".
+// has gone by then, it is dropped. A change of file in the meantime
+// refuses the request. The state says what holds the scene, "busyWith".
 class LiveSession : public QObject {
     Q_OBJECT
 
@@ -55,10 +56,11 @@ private:
     struct Waiting {
         QPointer<QLocalSocket> socket;
         QJsonObject request;
+        int session;
     };
     void listen();
     void accept();
-    void read(QLocalSocket *socket);
+    void read(QLocalSocket *socket, int session);
     void flush();
     // "drag", "dialog", "render", or "" when nothing holds the scene.
     QString holder() const;
@@ -71,6 +73,7 @@ private:
     Backend *m_backend;
     QPointer<QObject> m_window;
     QLocalServer m_server;
+    int m_session = 0;
     QVector<Waiting> m_waiting;
 };
 
@@ -103,6 +106,7 @@ QString noAnswerText(const QString &busyWith, int waitedMilliseconds);
 // The state of every window open now.
 QVector<QJsonObject> openWindows();
 // Opens the scene as the person has it: from the window that has it open, or
-// else from the file. inWindow, if given, says which. False as
+// else from the file. A window that accepts but doesn't answer is a
+// failed read. inWindow, if given, says which. False as
 // Backend::open() is, with the Backend's error set.
 bool openAsShown(Backend *backend, const QString &path, bool *inWindow = nullptr);

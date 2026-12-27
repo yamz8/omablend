@@ -8,6 +8,7 @@
 #include "changepicture.h"
 #include "livesession.h"
 #include "scenediff.h"
+#include "scenelock.h"
 
 // omablend diff: what is different between two scenes; see scenediff.h.
 
@@ -53,6 +54,9 @@ int diffCommand(const QStringList &arguments) {
     if (parser.isSet("views") && !parser.isSet("picture"))
         return refuse("--views is about the --picture.");
     if (parser.isSet("picture")) {
+        for (const QString &file : files)
+            if (sameSceneFile(parser.value("picture"), file))
+                return refuse("The picture would be written over the scene. Name another .png.");
         QString error;
         QStringList views;
         const auto hasCamera = [](const Backend &scene) { return scene.activeCameraId() >= 0; };

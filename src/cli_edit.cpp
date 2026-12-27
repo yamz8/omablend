@@ -15,6 +15,7 @@
 #include "livesession.h"
 #include "scenefile.h"
 #include "scenediff.h"
+#include "scenelock.h"
 #include "sceneops.h"
 
 // omablend edit: see agentcommands.h for the contract, and sceneops.h for
@@ -66,7 +67,7 @@ QString help() {
            "Change a scene by a JSON array of operations, read from --ops (or stdin for - or when left out),\n"
            "all or none: the first that can't be done stops the batch and nothing is written. The scene is\n"
            "saved over itself, or to --out. --new starts an empty scene, for a file that doesn't exist yet;\n"
-           "--dry-run applies the batch and reports it but writes nothing. --picture draws the scene before and\n"
+           "--dry-run reports the batch without saving the scene. --picture draws the scene before and\n"
            "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
            "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
@@ -119,7 +120,7 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"ops", "The operations, a JSON array: a file, or - for stdin (the default)", "file"});
     parser.addOption({"out", "Save to this file and leave the scene as it was", "file"});
     parser.addOption({"new", "Start from an empty scene; the file must not exist yet"});
-    parser.addOption({"dry-run", "Apply and report, but write nothing"});
+    parser.addOption({"dry-run", "Apply and report without saving the scene"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.addOption({"ops-help", "Say what operations there are, or all that those named after it take"});
     parser.addOption({"picture", "Draw the scene before and after, side by side", "out.png"});
@@ -270,6 +271,8 @@ int editCommand(const QStringList &arguments) {
     };
     if (!parser.parse(arguments.mid(1)))
         return failWith(parser.errorText() + ". See omablend edit --help.");
+    if (parser.isSet("out") && parser.value("out").isEmpty())
+        return failWith("Name a file with --out.");
     if (parser.isSet("picture") && QFileInfo(parser.value("picture")).suffix().toLower() != "png")
         return failWith("--picture takes a file ending in .png.");
     for (const char *option : {"camera", "region"})
@@ -285,6 +288,11 @@ int editCommand(const QStringList &arguments) {
     const QString path = positional[0];
     const QString file = QFileInfo(path).absoluteFilePath();
     const bool fresh = parser.isSet("new");
+    if (parser.isSet("picture")) {
+        const QString picture = parser.value("picture");
+        if (sameSceneFile(picture, path) || (parser.isSet("out") && sameSceneFile(picture, parser.value("out"))))
+            return failWith("The picture would be written over the scene. Name another .png.");
+    }
 
     // The scene, before the operations, so a scene that can't be opened is
     // said before a batch that may be long.
@@ -305,6 +313,10 @@ int editCommand(const QStringList &arguments) {
     }
 
     const QString source = parser.isSet("ops") ? parser.value("ops") : QString("-");
+    if (source != "-")
+        for (const QString &option : QStringList{"out", "picture"})
+            if (parser.isSet(option) && sameSceneFile(source, parser.value(option)))
+                return failWith(QString("--%1 would write over the operations in %2.").arg(option, source));
     QByteArray text;
     if (source == "-") {
         QFile in;

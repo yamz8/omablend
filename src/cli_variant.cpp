@@ -183,6 +183,9 @@ int variantCommand(const QStringList &arguments) {
             OpenVariant open;
             if (!openVariant(path, one, &open, &error))
                 return failWith(error, {{"file", file}});
+            for (const QString &input : variantHistory(path, one) + QStringList{open.variant.path})
+                if (sameSceneFile(name, input))
+                    return failWith(QString("The picture would be written over variant \"%1\". Name another .png.").arg(one));
             scenes.push_back(std::make_unique<Backend>());
             scenes.back()->keepNoHistory();
             scenes.back()->takeState(open.now);

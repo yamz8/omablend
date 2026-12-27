@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <cstdio>
+#include <utility>
 
 #include "backend.h"
 #include "editsave.h"
@@ -16,6 +17,7 @@
 #include "match.h"
 #include "matchfit.h"
 #include "matchview.h"
+#include "scenelock.h"
 #include "sceneops.h"
 #include "shownscene.h"
 
@@ -31,7 +33,8 @@ bool drawSheet(const Match::Scene &scene, const QVector<Match::ViewMatch> &match
     QVector<Match::Compared> views;
     for (qsizetype v = 0; v < matches.size(); ++v)
         views << Match::Compared{&matches[v], &sights[size_t(v)].picture};
-    return Match::sheet(scene, views).save(file);
+    QSaveFile sheet(file);
+    return sheet.open(QIODevice::WriteOnly) && Match::sheet(scene, views).save(&sheet, "PNG") && sheet.commit();
 }
 
 void printLeftOut(const QVector<SceneObject> &objects) {
@@ -145,7 +148,7 @@ int matchCommand(const QStringList &arguments) {
                              "side of what it is, {\"fit\": 0.5} (omablend guide match)", "ops.json"});
     parser.addOption({"save-as", "With --fit: save to this file and leave the scene as it was", "file"});
     parser.addOption({"effort", "With --fit: how much work it may do before it ends with the best so far, 1 being the usual, some half a minute for fifty numbers", "times"});
-    parser.addOption({"dry-run", "With --fit: say what was found, but write nothing"});
+    parser.addOption({"dry-run", "With --fit: leave the scene as it was, still writing --out and --ops-out if asked"});
     parser.addOption({"ops-out", "With --fit: write the operations with the numbers found in them", "ops.json"});
     parser.addOption({"out", "Draw the scene's edges over the picture, the picture and the scene's forms side by side, and the worst places larger", "sheet.png"});
     parser.addOption({"frame", "The frame of the animation the picture shows (default: the first)", "N"});
@@ -214,6 +217,28 @@ int matchCommand(const QStringList &arguments) {
         if (!sight.take(match.captured(1), match.captured(2), &error))
             return failWith("--view " + view + ": " + error);
         sights.push_back(std::move(sight));
+    }
+
+    // Check every destination before fitting or drawing. Only the scene itself
+    // may be edited in place, even when another name points to the same file.
+    QStringList outputs;
+    for (const QString &option : QStringList{"save-as", "out", "ops-out"}) {
+        if (!parser.isSet(option))
+            continue;
+        const QString file = parser.value(option);
+        if (file.isEmpty())
+            return failWith(QString("Name a file with --%1.").arg(option));
+        if (option != "save-as" && sameSceneFile(file, positional[0]))
+            return failWith(QString("--%1 would write over the scene %2.").arg(option, positional[0]));
+        for (const Match::Sight &sight : sights)
+            if (sameSceneFile(file, sight.file))
+                return failWith(QString("--%1 would write over the picture %2.").arg(option, sight.file));
+        if (const QString source = parser.value("fit"); !source.isEmpty() && source != "-" && sameSceneFile(file, source))
+            return failWith(QString("--%1 would write over the operations in %2.").arg(option, source));
+        for (const QString &other : std::as_const(outputs))
+            if (sameSceneFile(file, parser.value(other)))
+                return failWith(QString("Name different files for --%1 and --%2.").arg(option, other));
+        outputs << option;
     }
 
     if (parser.isSet("fit"))

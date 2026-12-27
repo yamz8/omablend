@@ -64,9 +64,10 @@ JSON
   finds the camera. If everything is open, nothing says what moved.
 - Open what you don't know, within what it could be. What stands on something
   can't go up: leave that number out, or use `restOn` and `onFloor`.
-- It saves as `edit` does, in the open window too. `--dry-run` only tells,
-  `--save-as` leaves the scene alone, `--ops-out` keeps the operations with the
-  numbers found. It takes some 5 to 60 seconds, and every few of them it says
+- It saves as `edit` does, in the open window too. `--save-as` writes to another
+  scene. `--dry-run` leaves the scene alone. Even then, `--out` writes the sheet
+  and `--ops-out` writes the operations with the numbers found. Give each its
+  own file. It takes some 5 to 60 seconds, and every few of them it says
   on stderr how it goes and how long it may take at most.
 - Many numbers are no trouble, up to 200: fifty of a `blend` in five pictures
   take under a minute. A number that makes a shape of other faces, as text or a

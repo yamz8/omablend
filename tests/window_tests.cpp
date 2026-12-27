@@ -1188,6 +1188,23 @@ private slots:
         QVERIFY(checked > 80);
     }
 
+    // With no motion blur F12 borrows the window's own scene. Closing
+    // the window must not have the QML engine delete it.
+    void aStillRenderLeavesTheSceneWithTheWindow() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so nothing is rendered.");
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("camera");
+        w.backend.setRenderSize(160, 90);
+        w.key(Qt::Key_F12);
+        QTRY_COMPARE_WITH_TIMEOUT(w.picker.last(), QString("render"), 20000);
+        w.picker.dismiss();
+        QTRY_VERIFY(w.idle());
+        QCOMPARE(QQmlEngine::objectOwnership(&w.backend), QQmlEngine::CppOwnership);
+        QVERIFY(w.clean());
+    }
+
     // F12 and the window's animation smear what moves as the command does. F12
     // has the window go on showing the frame meanwhile.
     void theWindowRendersWithMotionBlur() {

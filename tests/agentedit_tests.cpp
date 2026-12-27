@@ -951,6 +951,21 @@ private slots:
         QCOMPARE(read(scene), before);
         QVERIFY(opened.open(path("other.omablend")));
         QCOMPARE(opened.count(), 1);
+
+        // An empty shell variable after --out isn't permission to edit in place.
+        result = run({"edit", scene, "--out", "", "--json"}, bytes("[{'op': 'remove', 'object': 'Key'}]"));
+        QCOMPARE(result.code, 1);
+        QVERIFY(result.json().value("error").toString().contains("--out"));
+        QCOMPARE(read(scene), before);
+        const QByteArray script = read(path("ops.json"));
+        QVERIFY(QFile::link(path("ops.json"), path("ops.png")));
+        for (const QString &option : QStringList{"--out", "--picture"}) {
+            result = run({"edit", scene, "--ops", "ops.json", option, "ops.png"});
+            QCOMPARE(result.code, 1);
+            QVERIFY(result.err.contains("over the operations"));
+            QCOMPARE(read(path("ops.json")), script);
+            QCOMPARE(read(scene), before);
+        }
     }
 
     void commandIsAllOrNothing() {

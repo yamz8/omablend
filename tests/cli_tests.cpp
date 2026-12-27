@@ -409,6 +409,15 @@ private slots:
         QVERIFY(!over.err.isEmpty());
         QCOMPARE(read(path("model.obj")), scene);
         QVERIFY(!QFileInfo::exists(path("model.mtl")));
+
+        // Supplying print units must leave the same protection in place.
+        QVERIFY(write(path("print.omablend"), scene));
+        QVERIFY(QFile::link(path("print.omablend"), path("print.stl")));
+        const Result scaled = run({"export", "print.omablend", "print.stl", "--scale", "1000", "--json"});
+        QCOMPARE(scaled.code, 1);
+        QVERIFY(scaled.json().value("error").toString().contains("other than the scene"));
+        QCOMPARE(read(path("print.omablend")), scene);
+        QVERIFY(QFileInfo(path("print.stl")).isSymLink());
     }
 
     void exportPicksTheFormatFromTheExtension() {
@@ -430,6 +439,13 @@ private slots:
         QCOMPARE(json.value("format").toString(), QString("stl"));
         // 84 bytes of header and count, then 50 a triangle.
         QCOMPARE(read(path("scene.STL")).size(), 84 + 50 * json.value("triangles").toInt());
+        const Result scaled = run({"export", "scene.omablend", "print-mm.stl", "--scale", "1000", "--json"});
+        QCOMPARE(scaled.code, 0);
+        QCOMPARE(scaled.json().value("triangles"), json.value("triangles"));
+        const QJsonArray size = scaled.json().value("size").toArray();
+        QCOMPARE(size.size(), 3);
+        for (int axis = 0; axis < 3; ++axis)
+            QCOMPARE(float(size[axis].toDouble()), 1000 * float(json.value("size").toArray()[axis].toDouble()));
 
         QVERIFY(write(path("lamp.omablend"), QByteArray(scene).replace("\"objects\": [", "\"objects\": [{\"name\": \"Lamp\", \"kind\": \"point\", \"position\": [0, 3, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1], \"color\": \"#ffffff\"},")));
         const Result text = run({"export", "scene.omablend", "scene.glb"});
@@ -1060,6 +1076,15 @@ private slots:
         QVERIFY2(frames.err.contains("other than the scene take-0002.png"), frames.err.constData());
         QCOMPARE(read(path("take-0002.png")), animatedScene());
         QVERIFY(!QFile::exists(path("take-0001.png")));
+
+        // The frame's own name can differ from the scene's through a link.
+        QVERIFY(write(path("original.omablend"), animatedScene()));
+        QVERIFY(QFile::link(path("original.omablend"), path("linked-0002.png")));
+        const Result linked = run({"render", "original.omablend", "linked.png", "--frames"}, software);
+        QCOMPARE(linked.code, 1);
+        QVERIFY2(linked.err.contains("other than the scene original.omablend"), linked.err.constData());
+        QCOMPARE(read(path("original.omablend")), animatedScene());
+        QVERIFY(!QFile::exists(path("linked-0001.png")));
     }
 };
 

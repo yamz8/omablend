@@ -253,6 +253,12 @@ private slots:
         Run made = run({"variant", "new", scene, "cosy", "--note", "Warmer", "--json"});
         QCOMPARE(made.code, 0);
         QCOMPARE(made.json().value("variant").toObject().value("file").toString(), cosy);
+        const QString picture = m_dir->filePath("compare.png");
+        QVERIFY(QFile::link(cosy, picture));
+        QVERIFY(run({"variant", "look", scene, picture}).err.contains("over variant"));
+        const QString old = m_dir->filePath("old.png");
+        QVERIFY(QFile::link(m_dir->filePath("room.variants/.begun/cosy.omablend"), old));
+        QVERIFY(run({"variant", "look", scene, old}).err.contains("over variant"));
         QVERIFY(run({"variant", "new", scene, "cosy"}).err.contains("already"));
         QVERIFY(run({"variant", "new", scene, "../out"}).err.contains("can't name"));
         QVERIFY(run({"variant", "new", cosy, "more"}).err.contains("itself a variant"));

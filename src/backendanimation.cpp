@@ -207,8 +207,12 @@ void Backend::showMoment(const QVector<SceneObject> &shown, double ahead) {
 }
 
 QObject *Backend::renderScene() {
-    if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects)))
+    if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects))) {
+        // QML takes ownership of objects returned by an invokable unless
+        // told otherwise. The window's scene lives on the stack in main().
+        QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
         return this;
+    }
     m_renderCopies.push_back(std::make_unique<Backend>());
     Backend *copy = m_renderCopies.back().get();
     copy->startFrom(*this);

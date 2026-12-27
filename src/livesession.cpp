@@ -10,6 +10,7 @@
 #include <QLocalSocket>
 #include <QMetaProperty>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <algorithm>
 #include <cmath>
 
@@ -108,6 +109,10 @@ void LiveSession::setWindow(QObject *window) {
 // this program's number, for `session` to list.
 void LiveSession::listen() {
     m_server.close();
+    // Closing the listener leaves accepted connections alive. An edit
+    // waiting for Open or Save As still belongs to the previous file.
+    ++m_session;
+    flush();
     const QString folder = sceneRuntimeFolder();
     if (folder.isEmpty())
         return;
@@ -129,19 +134,21 @@ void LiveSession::listen() {
 void LiveSession::accept() {
     while (QLocalSocket *socket = m_server.nextPendingConnection()) {
         connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-        connect(socket, &QLocalSocket::readyRead, this, [this, socket] { read(socket); });
-        read(socket);
+        // A long request can straddle a change of file too.
+        const auto receive = [this, socket, session = m_session] { read(socket, session); };
+        connect(socket, &QLocalSocket::readyRead, this, receive);
+        receive();
     }
 }
 
-void LiveSession::read(QLocalSocket *socket) {
+void LiveSession::read(QLocalSocket *socket, int session) {
     if (socket->bytesAvailable() > maxRequest) {
         socket->abort();
         return;
     }
     if (!socket->canReadLine())
         return;
-    m_waiting << Waiting{socket, QJsonDocument::fromJson(socket->readLine()).object()};
+    m_waiting << Waiting{socket, QJsonDocument::fromJson(socket->readLine()).object(), session};
     flush();
 }
 
@@ -157,7 +164,8 @@ void LiveSession::flush() {
     for (int i = 0; i < m_waiting.size();) {
         const QString what = m_waiting[i].request.value("do").toString();
         const bool changes = what == "edit" || what == "take" || what == "select";
-        if (changes && !holder().isEmpty()) {
+        const bool previous = m_waiting[i].session != m_session;
+        if (!previous && changes && !holder().isEmpty()) {
             ++i;
             continue;
         }
@@ -165,8 +173,9 @@ void LiveSession::flush() {
         // Whoever asked may have given up while it waited.
         if (!next.socket || next.socket->state() != QLocalSocket::ConnectedState)
             continue;
-        const QJsonObject reply = answer(next.request);
-        if (what == "scene" && m_backend->dirty()) {
+        const QJsonObject reply = previous ? refusal("The window changed scenes before it could answer. Nothing was changed. Try again.")
+                                           : answer(next.request);
+        if (!previous && what == "scene" && m_backend->dirty()) {
             const AroundText around(reply, "scene");
             next.socket->write(around.before);
             const auto quote = [&](QByteArrayView piece) { return next.socket->write(quotedText(piece)) >= 0; };
@@ -266,9 +275,12 @@ QJsonObject LiveSession::picture(const QJsonObject &request) const {
     auto *window = qobject_cast<QQuickWindow *>(m_window.data());
     if (!window)
         return refusal("There is no window to take a picture of.");
-    const QImage image = window->grabWindow();
     const QString file = request.value("file").toString();
-    if (image.isNull() || !image.save(file, "PNG"))
+    if (!m_backend->filePath().isEmpty() && sameSceneFile(file, m_backend->filePath()))
+        return refusal("The picture would be written over the scene. Name another .png.");
+    const QImage image = window->grabWindow();
+    QSaveFile output(file);
+    if (image.isNull() || !output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit())
         return refusal(QString("Could not write the picture to %1.").arg(file));
     return {{"ok", true}, {"png", file}, {"width", image.width()}, {"height", image.height()}};
 }
@@ -383,12 +395,19 @@ bool openAsShown(Backend *backend, const QString &path, bool *inWindow) {
     if (inWindow)
         *inWindow = false;
     const LiveAnswer answer = askWindow(path, {{"do", "scene"}});
-    if (answer.status == LiveAnswer::Answered && answer.reply.value("ok").toBool()) {
-        if (inWindow)
-            *inWindow = true;
-        // With nothing unsaved the file says the same, and reads as ever.
-        if (answer.reply.value("dirty").toBool())
-            return backend->openData(answer.scene, path);
+    if (answer.status == LiveAnswer::NoWindow)
+        return backend->open(path);
+    // The window accepted the connection. Falling back to disk on a lost
+    // reply would let an edit bypass the window and its unsaved changes.
+    if (!answer.reply.value("ok").toBool() || !answer.reply.value("dirty").isBool()) {
+        const QString why = answer.reply.value("error").toString("The window did not answer. Try again shortly.");
+        backend->setError(SceneError::ReadFailed, {QFileInfo(path).fileName(), why});
+        return false;
     }
+    if (inWindow)
+        *inWindow = true;
+    if (answer.reply.value("dirty").toBool())
+        return backend->openData(answer.scene, path);
+    // With nothing unsaved the file says the same, and reads as ever.
     return backend->open(path);
 }

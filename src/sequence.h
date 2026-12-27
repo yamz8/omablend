@@ -27,6 +27,9 @@ class QEventLoopLocker;
 // folder), or at the end when it has none. Empty for a negative frame.
 QString framePath(const QString &pattern, int frame);
 
+// Would any of these numbered outputs replace the scene, even through a link?
+bool framesOverwriteScene(const QString &pattern, const QList<int> &frames, const QString &scenePath);
+
 // The same name as ffmpeg's image2 input reads it: the number as %04d, and
 // any % already in the path doubled so ffmpeg takes it literally.
 QString ffmpegSequencePattern(const QString &pattern);

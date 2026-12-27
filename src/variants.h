@@ -32,6 +32,8 @@ struct Variant {
 };
 
 QString variantsFolder(const QString &scenePath);
+// The files kept for comparison, beside the variant itself.
+QStringList variantHistory(const QString &scenePath, const QString &name);
 // Why it can't name one, or empty.
 QString variantNameProblem(const QString &name);
 // By when they were made, the first first.

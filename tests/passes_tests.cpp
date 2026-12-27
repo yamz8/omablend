@@ -366,6 +366,23 @@ private slots:
         QCOMPARE(run({"render", scene, m_folder.filePath("bad/s.png"), "--traced", "--passes", "--samples", "1", "--size", "64x48", "--frames", "1-3"}, &out), 1);
         QVERIFY2(out.contains("s-0002.exr"), out.constData());
         QCOMPARE(QDir(m_folder.filePath("bad")).entryList(QDir::Files), QStringList());
+
+        // A collision on a later pass is caught before the first picture.
+        const QStringList protectedRun{"render", scene, m_folder.filePath("keep.png"), "--traced", "--passes", "--samples", "1", "--size", "64x48"};
+        QVERIFY(QFile::link(scene, m_folder.filePath("keep-0002.exr")));
+        QCOMPARE(run(protectedRun + QStringList{"--frames", "1-3"}, &out), 1);
+        QVERIFY2(out.contains("other than the scene"), out.constData());
+        QVERIFY(!QFile::exists(m_folder.filePath("keep-0001.png")));
+        QVERIFY(QFile::link(scene, m_folder.filePath("keep.exr")));
+        QCOMPARE(run(protectedRun, &out), 1);
+        QVERIFY2(out.contains("other than the scene"), out.constData());
+        QVERIFY(!QFile::exists(m_folder.filePath("keep.png")));
+        QVERIFY(backend.open(scene));
+        const QString linked = m_folder.filePath("linked.png");
+        QVERIFY(QFile::link(linked, m_folder.filePath("linked.exr")));
+        QCOMPARE(run({"render", scene, linked, "--traced", "--passes", "--samples", "1", "--size", "64x48"}, &out), 1);
+        QVERIFY2(out.contains("different files"), out.constData());
+        QVERIFY(!QFile::exists(linked));
     }
 };
 

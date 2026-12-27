@@ -24,17 +24,16 @@
 #include "environment.h"
 #include "envprobe.h"
 #include "gltfexport.h"
-#include "leftout.h"
 #include "objexport.h"
 #include "objimport.h"
 #include "agentcommands.h"
 #include "livesession.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "scenelock.h"
 #include "sceneroom.h"
 #include "shownscene.h"
 #include "shuttermoments.h"
-#include "stlexport.h"
 #include "exposure.h"
 #include "framelist.h"
 #include "particlescene.h"
@@ -622,37 +621,22 @@ int exportScene(const QStringList &arguments) {
     }
     if (format != "obj") {
         const bool glb = format == "glb";
-        const QVector<SceneObject> printed = meshObjects(aimedAtRest(backend.storedObjects(), backend.firstFrame()));
-        QString detail;
-        if (scale != 1 && !writeStl(printed, output, scale, &detail)) {
-            const QString why = "Could not export to " + output + ": " + detail;
-            if (command.parser.isSet("json"))
-                print({{"ok", false}, {"file", backend.filePath()}, {"error", why}});
-            return fail(why);
-        }
-        if (scale == 1 && !(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
+        GltfCounts counts;
+        int triangles = 0;
+        QVector3D size;
+        if (!(glb ? backend.exportGltf(output, &counts) : backend.exportStl(output, scale, &triangles, &size))) {
             if (command.parser.isSet("json"))
                 print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
             return fail(backend.error());
         }
-        GltfCounts counts;
-        int triangles = 0;
-        QVector3D size;
-        if (glb) {
-            sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
-            triangles = counts.triangles;
-        } else {
-            stlBytes(printed, &triangles, scale, &size);
-        }
-        const QStringList leftOut = glb ? backend.leftOut() : stlLeftOut(backend.storedObjects());
-        for (const QString &one : leftOut)
+        for (const QString &one : backend.leftOut())
             print(stderr, one);
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
                                {"format", format},
                                {format, QFileInfo(output).absoluteFilePath()},
                                {"objects", int(exported.size())},
-                               {"triangles", triangles}};
+                               {"triangles", glb ? counts.triangles : triangles}};
             if (glb) {
                 result.insert("vertices", counts.vertices);
                 result.insert("materials", counts.materials);
@@ -664,7 +648,7 @@ int exportScene(const QStringList &arguments) {
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
-            result.insert("leftOut", QJsonArray::fromStringList(leftOut));
+            result.insert("leftOut", QJsonArray::fromStringList(backend.leftOut()));
             if (!glb) {
                 result.insert("scale", double(scale));
                 result.insert("size", QJsonArray{size.x(), size.y(), size.z()});
@@ -964,6 +948,11 @@ int render(const QStringList &arguments) {
                       "frames with --frames.");
     const QString folder = QFileInfo(output).absolutePath();
     const bool estimate = command.parser.isSet("estimate");
+    if (!estimate && trace.passes && !frames && !video && sameSceneFile(output, passesPath))
+        return refuse("The picture and its passes need different files.");
+    if (!estimate && trace.passes && (frames || video ? framesOverwriteScene(passesPath, wanted, backend.filePath())
+                                                     : sameSceneFile(passesPath, backend.filePath())))
+        return refuse(QString("Save the passes to a file other than the scene %1.").arg(backend.fileName()));
     if (!estimate && (!QDir().mkpath(folder) || !QFileInfo(folder).isWritable()))
         return refuse("Can't write to " + folder + ".");
     const auto gpuMessage = [](const QString &detail) {

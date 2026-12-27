@@ -510,6 +510,7 @@ private slots:
         QVERIFY(refused({"--object", "Far", "--maps", "colour"}, "The maps are"));
         QVERIFY(refused({"--object", "Far", "--maps", "look,color"}, "look has the light"));
         QVERIFY(refused({"--object", "Far", "--reach", "1"}, "goes with --from"));
+        QVERIFY(refused({"--object", "Far", "--out", ""}, "--out"));
         // Laid out anew it can be done.
         QCOMPARE(run({"bake", "s.omablend", "--size", "32", "--samples", "1", "--object", "Twice", "--unwrap", "--out", "t.omablend"}, folder).code, 0);
         QCOMPARE(bytesOf(folder + "/s.omablend"), scene);
@@ -595,8 +596,49 @@ private slots:
         QStringList own = bake;
         own[1] = "Own";
         QCOMPARE(run(QStringList{"bake", "o.omablend"} + own, folder).code, 0);
+        const QString image = folder + "/textures/Own-color.png";
+        const QByteArray first = bytesOf(image);
+        QVERIFY(!first.isEmpty());
+        QVERIFY(QFile::copy(image, image + ".before-bake"));
         QCOMPARE(run(QStringList{"bake", "o.omablend"} + own, folder).code, 0);
-        QVERIFY(QFileInfo::exists(folder + "/textures/Own-color.png") && !QFileInfo::exists(folder + "/textures/Own-2-color.png"));
+        QVERIFY(QFileInfo::exists(image) && !QFileInfo::exists(folder + "/textures/Own-2-color.png"));
+        QCOMPARE(bytesOf(image + ".before-bake"), first);
+
+        // Baking to a copy leaves both the original file and its images alone.
+        const QByteArray scene = bytesOf(folder + "/o.omablend"), original = bytesOf(image);
+        own[3] = "32";
+        const Ran copy = run(QStringList{"bake", "o.omablend"} + own + QStringList{"--out", "copy.omablend"}, folder);
+        QVERIFY2(copy.code == 0, qPrintable(copy.err));
+        QCOMPARE(bytesOf(folder + "/o.omablend"), scene);
+        QCOMPARE(bytesOf(image), original);
+        Backend other;
+        QVERIFY(other.open(folder + "/copy.omablend"));
+        QCOMPARE(other.objects()[0].material.texture.image, folder + "/textures/Own-2-color.png");
+        QCOMPARE(QImage(folder + "/textures/Own-2-color.png").width(), 32);
+
+        // The scene itself needs a different name from either picture.
+        const QStringList command = QStringList{"bake", "o.omablend"} + own;
+        QCOMPARE(run(command + QStringList{"--out", image}, folder).code, 1);
+        QCOMPARE(bytesOf(image), original);
+        QCOMPARE(run(command + QStringList{"--out", "New-color.png", "--name", "New", "--pictures", "."}, folder).code, 1);
+        QVERIFY(!QFileInfo::exists(folder + "/New-color.png"));
+    }
+
+    void replaceLeavesLinksAlone() {
+        const QString folder = fresh("links"), scene = folder + "/s.omablend", pictures = folder + "/textures";
+        QCOMPARE(run({"edit", "s.omablend", "--new"}, folder, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'texture': {'image': 'builtin:brick'}}]").code, 0);
+        QVERIFY(QDir().mkpath(pictures));
+        QVERIFY(QFile::copy(scene, folder + "/other"));
+        const QByteArray before = bytesOf(folder + "/other");
+        QVERIFY(QFile::link(folder + "/other", pictures + "/Box-color.png"));
+        QVERIFY(QFile::link(folder + "/missing", pictures + "/Box-2-color.png"));
+        const Ran baked = run({"bake", "s.omablend", "--object", "Box", "--size", "64", "--samples", "4", "--maps", "color", "--replace"}, folder);
+        QVERIFY2(baked.code == 0, qPrintable(baked.err));
+        QCOMPARE(bytesOf(folder + "/other"), before);
+        QVERIFY(!QFileInfo::exists(folder + "/missing"));
+        QVERIFY(QFileInfo(pictures + "/Box-color.png").isSymLink());
+        QVERIFY(QFileInfo(pictures + "/Box-2-color.png").isSymLink());
+        QVERIFY(QFileInfo::exists(pictures + "/Box-3-color.png"));
     }
 
     void keysAndEmptyFolders() {

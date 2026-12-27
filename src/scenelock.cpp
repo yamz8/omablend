@@ -9,11 +9,16 @@
 namespace {
 QString mine() { return "/omablend-" + QString::number(getuid()); }
 
-// The real path of a file; one that isn't there yet has none, but its folder has.
+// QSaveFile follows even a link whose target hasn't been written yet.
+// Resolve that target too, with a bound for circular links.
 QString realPath(const QString &path) {
-    const QFileInfo info(path);
-    const QString real = info.canonicalFilePath();
-    return real.isEmpty() ? QFileInfo(info.absolutePath()).canonicalFilePath() + '/' + info.fileName() : real;
+    QFileInfo info(path);
+    if (const QString real = info.canonicalFilePath(); !real.isEmpty())
+        return real;
+    for (int links = 0; links < 40 && info.isSymLink(); ++links)
+        info.setFile(info.symLinkTarget());
+    const QString folder = QFileInfo(info.absolutePath()).canonicalFilePath();
+    return folder.isEmpty() ? info.absoluteFilePath() : QDir(folder).filePath(info.fileName());
 }
 } // namespace
 

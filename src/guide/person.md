@@ -9,7 +9,9 @@
   changes of theirs, which are left for them to save. Never write the file
   itself then: it would come up against their work. While a drag, a dialog or
   a render of theirs holds the scene, `edit` waits up to 30 seconds for it to
-  end; if it gives up, the error says whether anything was changed.
+  end. If the person opens another file or saves under a new name while
+  the edit waits, the window refuses it. Check `omablend session` before
+  trying again.
 - `omablend session scene.omablend` says what they have selected (in edit
   mode, which vertices, edges and faces, or which points of a curve, numbered
   as `editCurve` has them), the frame and where they are looking

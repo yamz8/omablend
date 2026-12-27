@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
+#include <QUuid>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -73,15 +74,19 @@ public:
         QHash<Map, QString> names;
         for (int n = 1;; ++n) {
             names.clear();
-            bool free = true, others = false;
+            bool available = true;
             for (Map map : maps) {
                 const QString path = folder.absoluteFilePath(n == 1 ? QString("%1-%2.png").arg(base, Bake::mapName(map))
                                                                     : QString("%1-%2-%3.png").arg(base).arg(n).arg(Bake::mapName(map)));
-                free = free && !QFileInfo::exists(path) && !QFileInfo(path).isSymLink();
-                others = others || kept.contains(QFileInfo(path).canonicalFilePath());
+                // QSaveFile follows a link, but the rollback would move the link itself.
+                const QFileInfo file(path);
+                if (file.isSymLink() || (file.exists() && (!replace || !file.isFile() || kept.contains(file.canonicalFilePath())))) {
+                    available = false;
+                    break;
+                }
                 names.insert(map, path);
             }
-            if (free || (replace && !others))
+            if (available)
                 return names;
         }
     }
@@ -110,8 +115,8 @@ public:
         for (auto &[path, file] : waiting) {
             QString before;
             if (QFileInfo::exists(path)) {
-                before = path + ".before-bake";
-                QFile::remove(before);
+                // A copy left behind by an earlier bake may be the only one.
+                before = path + ".before-bake-" + QUuid::createUuid().toString(QUuid::Id128);
                 if (!QFile::rename(path, before)) {
                     *error = QString("%1 could not be replaced.").arg(path);
                     return false;
@@ -229,6 +234,8 @@ int bakeCommand(const QStringList &arguments) {
         return failWith("Name an .omablend scene. See omablend bake --help.");
     if (positional.size() > 1)
         return failWith(QString("%1 is extra: name one scene, and what to bake with --object.").arg(positional[1]));
+    if (parser.isSet("out") && parser.value("out").isEmpty())
+        return failWith("Name a file with --out.");
     if (!PathTrace::available())
         return failWith("This Omablend was built without Embree, which bake needs.");
     if (!parser.isSet("object"))
@@ -650,7 +657,8 @@ int bakeCommand(const QStringList &arguments) {
     // of the scene, or, as they all keep theirs in one folder, the scene a
     // variant is of or another variant of it.
     QSet<QString> kept;
-    if (parser.isSet("replace")) {
+    const bool replace = parser.isSet("replace"), copy = !sameSceneFile(scene, positional[0]);
+    if (replace || (copy && QFileInfo::exists(scene))) {
         const auto keep = [&](const SceneObject &object) {
             forEachTexture(object, [&](const SceneTexture &texture) {
                 for (const TexturePicture &picture : texturePictures())
@@ -658,20 +666,28 @@ int bakeCommand(const QStringList &arguments) {
                         kept << path;
             });
         };
-        for (int i = 0; i < job.scene.size(); ++i)
-            if (!targets.contains(i) && std::none_of(targets.cbegin(), targets.cend(), [&](int row) { return job.scene[i].materialId == job.scene[row].materialId && !job.scene[i].materialId.isEmpty(); }))
+        // With --out even the targets still wear their pictures in the original.
+        for (int i = 0; i < job.scene.size(); ++i) {
+            const auto shares = [&](int row) { return !job.scene[i].materialId.isEmpty() && job.scene[i].materialId == job.scene[row].materialId; };
+            if (copy || (!targets.contains(i) && std::none_of(targets.cbegin(), targets.cend(), shares)))
                 keep(job.scene[i]);
+        }
         const QString of = sceneOfVariant(positional[0]), whole = of.isEmpty() ? positional[0] : of;
         QStringList files{whole};
         for (const Variant &variant : variantsOf(whole))
             files << variant.path;
         for (const QString &path : std::as_const(files))
-            if (Backend other; !sameSceneFile(path, positional[0]) && QFileInfo::exists(path) && other.open(path))
+            if (Backend other; ((copy && inWindow) || !sameSceneFile(path, positional[0])) && QFileInfo::exists(path) && other.open(path))
                 for (const SceneObject &object : other.storedObjects())
                     keep(object);
+        if (copy && kept.contains(QFileInfo(scene).canonicalFilePath()))
+            return failWith(QString("--out would write over the picture %1.").arg(scene));
     }
-    const QHash<Map, QString> names = Files::names(folder, base, job.maps, parser.isSet("replace"), kept);
-    if (!kept.isEmpty() && names != Files::names(folder, base, job.maps, true, {}))
+    const QHash<Map, QString> names = Files::names(folder, base, job.maps, replace, kept);
+    for (const QString &path : names)
+        if (sameSceneFile(path, scene) || (copy && sameSceneFile(path, positional[0])))
+            return failWith(QString("The picture %1 would be written over the scene. Give another --name.").arg(path));
+    if (replace && !kept.isEmpty() && names != Files::names(folder, base, job.maps, true, {}))
         warnings << "The pictures of that name are worn by something else too, so they are left and the new ones are numbered.";
     EditJob edit;
     // What took minutes isn't thrown away because the person is in a dialog.
