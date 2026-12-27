@@ -33,7 +33,7 @@ ApplicationWindow {
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
     // Something is open over the window, or held in the panel.
-    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active || curveEditor.active
+    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
         || recoveryDialog.active || exportMenu.active || mainMenu.active || brushMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -128,7 +128,7 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; enabled: win.idle; onActivated: objectList.step(1) }
     Shortcut { sequence: "Up"; enabled: win.idle; onActivated: objectList.step(-1) }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
-    Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
+    Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing && !curveEditor.active; onActivated: backend.select(-1) }
     Shortcut { id: undoKey; sequences: [StandardKey.Undo]; enabled: win.commands; onActivated: backend.undo() }
     Shortcut { id: redoKey; sequences: [StandardKey.Redo]; enabled: win.commands; onActivated: backend.redo() }
     // The agent works on the scene's file, through the window, so a scene
@@ -824,7 +824,8 @@ ApplicationWindow {
         frames: win.keySelection
         ease: timeline.ease
         ready: timeline.eases.concat(timeline.otherEases)
-        onClosed: viewport.forceActiveFocus()
+        keyHome: viewport
+        escapeTaken: win.occupied || !win.free || win.writing
     }
 
     // Opened from main.cpp when an earlier window left work behind.

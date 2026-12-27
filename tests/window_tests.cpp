@@ -785,6 +785,117 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // The window goes on beside the curve: frames, the view and other keys, and a
+    // pull is seen at whatever frame is shown. It is there while keys are chosen.
+    void theCurveStaysOpenBesideTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        CurveScene scene(w);
+        w.window->resize(1400, 900);
+        const int other = w.backend.add("sphere", {-3, 0.5f, 0});
+        w.backend.select(scene.cube);
+        QVERIFY(scene.open());
+        const auto open = [&] {
+            QTest::qWait(50);
+            return scene.editor()->property("active").toBool();
+        };
+        auto *timeline = w.item("timeline");
+        const auto spot = [&](int frame, int y) {
+            QVariant x;
+            QMetaObject::invokeMethod(timeline, "xOf", Q_RETURN_ARG(QVariant, x), Q_ARG(QVariant, frame));
+            return timeline->mapToScene({x.toDouble(), double(y)}).toPoint();
+        };
+        // To a frame with the pointer, and on with the arrows, which the view has then.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, spot(4, 14));
+        QCOMPARE(w.backend.currentFrame(), 4);
+        w.key(Qt::Key_Right);
+        QCOMPARE(w.backend.currentFrame(), 5);
+        QVERIFY(open());
+        const QPoint middle = w.center(w.viewport());
+        const QVector3D before = w.orbit()->position();
+        QTest::mousePress(w.window, Qt::MiddleButton, {}, middle);
+        QTest::mouseMove(w.window, middle + QPoint(30, 0));
+        QTest::mouseMove(w.window, middle + QPoint(60, 0));
+        QTest::mouseRelease(w.window, Qt::MiddleButton, {}, middle + QPoint(60, 0));
+        QVERIFY(w.orbit()->position() != before);
+        w.key(Qt::Key_P);
+        QVERIFY(w.backend.playing());
+        QVERIFY(open());
+        w.key(Qt::Key_P);
+        w.backend.setCurrentFrame(5);
+        const float there = scene.shown();
+        const QPoint handle = w.center(w.item("curveHandle1"));
+        QTest::mousePress(w.window, Qt::LeftButton, {}, handle);
+        QTest::mouseMove(w.window, handle + QPoint(20, 0));
+        QTest::mouseMove(w.window, handle + QPoint(40, 0));
+        QVERIFY(scene.shown() < there - 0.1f);
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, handle + QPoint(40, 0));
+        // Other keys chosen, and dragged along: it is about those now.
+        const QString made = w.backend.keyEase({1});
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, spot(13, 50));
+        QVERIFY(open());
+        QCOMPARE(w.text("curveName"), QString("Smooth"));
+        QTest::mousePress(w.window, Qt::LeftButton, {}, spot(13, 50));
+        QTest::mouseMove(w.window, spot(15, 50));
+        QTest::mouseMove(w.window, spot(17, 50));
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, spot(17, 50));
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{1, 17, 25}));
+        QVERIFY(open());
+        // Escape belongs to a move under way in the view first, then to it, and
+        // the object stays selected.
+        w.viewport()->forceActiveFocus();
+        QTest::mouseMove(w.window, middle);
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+        QVERIFY(open());
+        w.key(Qt::Key_Escape);
+        QVERIFY(!open());
+        QCOMPARE(w.backend.selectedId(), scene.cube);
+        QCOMPARE(w.backend.keyEase({1}), made);
+        // Another object chosen in the middle of a pull ends it as it is then,
+        // and nothing of it is left open.
+        for (bool pointer : {false, true}) {
+            QTRY_VERIFY(!scene.editor()->property("visible").toBool());
+            w.backend.select(scene.cube);
+            w.backend.setKeyEase({1}, "linear");
+            QVERIFY(scene.open());
+            const QPoint at = w.center(w.item("curveHandle1"));
+            if (pointer) {
+                QTest::mousePress(w.window, Qt::LeftButton, {}, at);
+                QTest::mouseMove(w.window, at + QPoint(10, 0));
+                QTest::mouseMove(w.window, at + QPoint(20, 0));
+                // The pointer is held, so this is an agent's doing.
+                w.backend.select(other);
+            } else {
+                QTest::keyPress(w.window, Qt::Key_Right);
+                QVERIFY(scene.editor()->property("pulling").toBool());
+                QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({-3, 0.5f, 0}));
+            }
+            QCOMPARE(w.backend.selectedId(), other);
+            QVERIFY(!scene.editor()->property("pulling").toBool());
+            const auto stored = w.backend.storedObjects();
+            if (pointer) {
+                QTest::mouseMove(w.window, at + QPoint(40, 0));
+                QTest::mouseRelease(w.window, Qt::LeftButton, {}, at + QPoint(40, 0));
+            } else {
+                QTest::keyRelease(w.window, Qt::Key_Right);
+            }
+            QVERIFY(!open());
+            QVERIFY(w.backend.storedObjects() == stored);
+            w.backend.undo();
+            w.backend.select(scene.cube);
+            QCOMPARE(w.backend.keyEase({1}), QString("linear"));
+        }
+        // Editing its mesh leaves the timeline, and this with it.
+        QTRY_VERIFY(!scene.editor()->property("visible").toBool());
+        QVERIFY(scene.open());
+        w.backend.setEditing(true);
+        QVERIFY(!open());
+        QVERIFY(w.clean());
+    }
+
     // Whole inside the window at its smallest and at a large one, over the
     // timeline, also mirrored and as the window is made smaller under it.
     void theCurveFitsTheWindow() {
