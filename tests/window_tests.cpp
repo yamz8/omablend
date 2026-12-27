@@ -484,7 +484,7 @@ private slots:
                     sequences << bound.toString();
             QVERIFY2(sequences.contains(entry.value("key").toString()), qPrintable(entry.value("name").toString() + sequences.join(' ')));
         }
-        QCOMPARE(named, 13);
+        QCOMPARE(named, 14);
         const auto open = [&] {
             // Until it, or another menu, has faded it takes the clicks.
             if (!QTest::qWaitFor([&] { return w.idle() && !menu->property("visible").toBool(); }))
@@ -978,7 +978,7 @@ private slots:
         QCOMPARE(position(w.backend, lamp), QVector3D(5, 4, 0));
 
         // Stopped with the button, the scene is as it was.
-        job->onStep = [](double) { QThread::msleep(5); };
+        job->onStep = [](double) { QThread::msleep(50); };
         w.backend.select(ball);
         const auto before = w.backend.storedObjects();
         w.key(Qt::Key_G, Qt::ShiftModifier);
@@ -1010,9 +1010,9 @@ private slots:
         QTRY_VERIFY(dialog->property("opened").toBool());
         QVERIFY(dialog->property("cloth").toBool());
         QCOMPARE(w.item("fallPins")->property("currentIndex").toInt(), 3);
-        dialog->setProperty("moves", true);
-        w.item("fallDetail")->setProperty("currentIndex", 0);
-        w.item("fallWind")->setProperty("currentIndex", 2);
+        w.item("fallMoves")->setProperty("kept", 1);
+        w.item("fallDetail")->setProperty("kept", 0);
+        w.item("fallWind")->setProperty("kept", 2);
         w.key(Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(job->state(), QString("done"), 60000);
         QVERIFY(!w.backend.editing());
@@ -1025,6 +1025,10 @@ private slots:
         QVERIFY(job->begin({{"kind", "simulate"}, {"ids", QVariantList{lamp}}, {"made", "wood"}}));
         QTRY_COMPARE(job->state(), QString("failed"));
         QVERIFY2(w.text("fallTrouble").contains("intet net"), qPrintable(w.text("fallTrouble")));
+        // What was chosen in the lists is chosen in the other language too.
+        auto *asked = dialog->property("contentItem").value<QQuickItem *>();
+        QCOMPARE(item(asked, "fallWind")->property("currentText").toString(), QString("frisk"));
+        QCOMPARE(item(asked, "fallMoves")->property("currentIndex").toInt(), 1);
         QVERIFY(w.clean());
     }
 
@@ -1052,7 +1056,7 @@ private slots:
                 w.window->resize(size);
                 for (const bool cloth : {false, true}) {
                     QMetaObject::invokeMethod(dialog, "openFor", Q_ARG(QVariant, cloth));
-                    dialog->setProperty("moves", true);
+                    w.item("fallMoves")->setProperty("kept", 1);
                     // At its longest, with a list and something wrong.
                     w.item("fallOnly")->setProperty("checked", true);
                     w.item("fallTo")->setProperty("text", "0");

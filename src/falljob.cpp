@@ -3,6 +3,7 @@
 #include <QThread>
 #include <algorithm>
 #include <new>
+#include <tuple>
 
 #include "clothpins.h"
 #include "scenediff.h"
@@ -13,7 +14,10 @@
 struct FallJob::Shared {
     std::atomic<bool> stopped = false;
     std::atomic<double> progress = 0;
-    SceneState before, after;
+    // As it was when it began, which the window goes on reading; and for the
+    // thread the same in objects of its own, as one keeps what was worked out
+    // from it and isn't to be read by two at once.
+    SceneState before, own, after;
     Backend::Images images;
     QJsonArray results;
     QString error;
@@ -36,9 +40,18 @@ QString parentKey(const SceneState &state, const SceneObject &object) {
     return {};
 }
 
+// In whichever order they are kept, which says nothing.
+bool sameTracks(QVector<Track> a, QVector<Track> b) {
+    if (a.size() != b.size())
+        return false;
+    for (QVector<Track> *tracks : {&a, &b})
+        std::sort(tracks->begin(), tracks->end(), [](const Track &one, const Track &other) { return std::tie(one.channel, one.number) < std::tie(other.channel, other.number); });
+    return a == b;
+}
+
 // Whether it is, moves and is shaped the same, so that what falls falls alike.
 bool goesAlike(const SceneState &aState, const SceneObject &a, const SceneState &bState, const SceneObject &b) {
-    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.kind == b.kind && a.tracks == b.tracks && a.rig == b.rig && a.ground == b.ground
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.kind == b.kind && sameTracks(a.tracks, b.tracks) && a.rig == b.rig && a.ground == b.ground
         && a.modifiers == b.modifiers && a.mesh == b.mesh && parentKey(aState, a) == parentKey(bState, b);
 }
 
@@ -112,9 +125,11 @@ bool FallJob::begin(const QVariantMap &choices) {
     if (kind == "cloth" && !wind.isNull())
         op.insert("wind", QJsonArray{wind.x(), wind.y(), wind.z()});
     const QVariant pins = choices.value("pins");
-    if (const QVariantList points = pins.toList(); !points.isEmpty()) {
+    // Asked for as text first, as a text can be made a list of too.
+    const QString where = pins.typeId() == QMetaType::QString ? pins.toString() : QString();
+    if (const QVariantList points = pins.toList(); where.isEmpty() && !points.isEmpty()) {
         op.insert("pins", QJsonArray::fromVariantList(points));
-    } else if (const QString where = pins.toString(); !where.isEmpty()) {
+    } else if (!where.isEmpty()) {
         // Where each is held, as the scene is at the frame it begins at.
         const QVector<SceneObject> shown = shownScene(stored, kind == "drape" ? m_backend->firstFrame() : from);
         QJsonObject each;
@@ -133,6 +148,11 @@ bool FallJob::start(const QJsonObject &op) {
     m_op = op;
     m_shared = std::make_shared<Shared>();
     m_shared->before = SceneState::of(*m_backend);
+    m_shared->own = m_shared->before;
+    m_shared->own.objects = {};
+    m_shared->own.objects.reserve(m_shared->before.objects.size());
+    for (const SceneObject &object : std::as_const(m_shared->before.objects))
+        m_shared->own.objects.append(SceneObject(object));
     m_shared->images = m_backend->images();
     m_scene = m_backend->sceneNumber();
     m_progress = 0;
@@ -171,7 +191,8 @@ void FallJob::work() {
         try {
             Backend copy;
             copy.keepNoHistory();
-            copy.startWith(shared->before, shared->images);
+            copy.startWith(shared->own, shared->images);
+            shared->own = {};
             OpsWork work{going, {}};
             int failedAt = -1;
             shared->ok = applyOps(copy, {op}, &shared->results, &shared->error, &failedAt, &work);

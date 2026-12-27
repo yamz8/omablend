@@ -320,13 +320,13 @@ private slots:
         QCOMPARE(kindOf("[{'op': 'add', 'kind': 'cube', 'name': 'Up'}, {'op': 'add', 'kind': 'cube', 'name': 'It'}, {'op': 'parent', 'object': 'It', 'parent': 'Up'},"
                         " {'op': 'key', 'object': 'Up', 'frame': 1, 'channel': 'position', 'value': [0, 0, 0]}, {'op': 'key', 'object': 'Up', 'frame': 9, 'channel': 'position', 'value': [1, 0, 0]}]", "simulate"), QString("carried"));
         QCOMPARE(kindOf("[{'op': 'add', 'kind': 'plane', 'name': 'It'}, {'op': 'modifier', 'object': 'It', 'type': 'array'}]", "drape"), QString("modifiers"));
-        QCOMPARE(kindOf("[{'op': 'add', 'kind': 'cube', 'name': 'It'}, {'op': 'drive', 'object': 'It', 'drives': {'position.x': 'frame / 10'}}]", "simulate"), QString("driven"));
-        QCOMPARE(kindOf("[{'op': 'add', 'kind': 'cube', 'name': 'It'}]", "simulate", {{"from", 1}, {"to", 900000}}), QString("frames"));
+        QCOMPARE(kindOf("[{'op': 'add', 'kind': 'cube', 'name': 'It'}, {'op': 'drive', 'object': 'It', 'drives': {'rotation.y': 'frame * 3'}}]", "simulate"), QString("driven"));
+        QCOMPARE(kindOf("[{'op': 'add', 'kind': 'cube', 'name': 'It'}]", "simulate", {{"from", 1}, {"to", 90000}}), QString("frames"));
     }
 
     // Cloth: held where the window says, and its shapes come with their keys.
     void aCurtainAndACover() {
-        const char *hung = "[{'op': 'scene', 'first': 1, 'last': 8, 'fps': 24},"
+        const char *hung = "[{'op': 'scene', 'first': 1, 'last': 30, 'fps': 24},"
                            " {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 3, 0], 'rotation': [90, 0, 0], 'scale': [2, 1, 2]}]";
         for (const char *pins : {"edge", "corners"}) {
             Falling f(hung);
@@ -335,7 +335,7 @@ private slots:
             QVERIFY(f.ends("done"));
             const SceneObject &cloth = f.object("Cloth");
             QCOMPARE(cloth.mesh.shapes.size(), cloth.tracks.size());
-            QCOMPARE(cloth.tracks.size(), 7);
+            QCOMPARE(cloth.tracks.size(), 29);
             const QVariantMap told = f.job.result().value("cloth").toList().value(0).toMap();
             const int pinned = told.value("pinned").toInt();
             QVERIFY2(QByteArray(pins) == "corners" ? pinned == 2 : pinned > 8, qPrintable(QString("%1 %2").arg(pins).arg(pinned)));
@@ -388,7 +388,8 @@ private slots:
                 if (turns % 5 == 0)
                     f.backend.setColor(f.id("Mill"), QColor::fromHsv(turns % 360, 200, 200));
                 if (turns % 7 == 0)
-                    QVERIFY(apply(f.backend, "[{'op': 'modifier', 'object': 'Mill', 'type': 'subdivision', 'levels': 1}]"));
+                    QVERIFY(apply(f.backend, f.object("Mill").modifiers.isEmpty() ? "[{'op': 'modifier', 'object': 'Mill', 'type': 'subdivision', 'levels': 1}]"
+                                                                                  : "[{'op': 'modifier', 'object': 'Mill', 'index': 0, 'remove': true}]"));
                 if (turns % 7 == 3)
                     f.backend.undo();
                 if (turns % 11 == 0)
@@ -396,7 +397,8 @@ private slots:
                 QCoreApplication::processEvents();
             }
             QVERIFY(turns > 1);
-            QTRY_COMPARE(f.job.state(), QString("done"));
+            QTRY_VERIFY(f.job.state() != "working" && f.job.state() != "waiting");
+            QVERIFY2(f.job.state() == "done", qPrintable(QString("%1 in %2 turns: %3").arg(kind).arg(turns).arg(f.job.trouble().value("names").toStringList().join(", "))));
         }
     }
 };

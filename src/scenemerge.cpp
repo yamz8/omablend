@@ -124,7 +124,8 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
     for (const Track &track : std::as_const(all))
         if (const Track one = merger.pick(of(base, track), of(mine, track), of(theirs, track), "animation"); !one.keys.isEmpty())
             merged << one;
-    std::sort(merged.begin(), merged.end(), [](const Track &a, const Track &b) { return a.channel < b.channel; });
+    // A cloth has a track of one channel for every frame: they stay in their order.
+    std::stable_sort(merged.begin(), merged.end(), [](const Track &a, const Track &b) { return a.channel < b.channel; });
     return merged;
 }
 

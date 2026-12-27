@@ -13,7 +13,7 @@ Popup {
     property bool rightToLeft: false
     // "simulate", or cloth that falls and stays ("drape") or moves ("cloth").
     property bool cloth: false
-    property bool moves: false
+    readonly property bool moves: stays.kept === 1
     property string problem: ""
     // What it is about, from when it opened: ids, and names to say.
     property var ids: []
@@ -62,7 +62,7 @@ Popup {
         only.checked = false
         from.text = String(backend.firstFrame)
         to.text = String(backend.lastFrame)
-        pins.currentIndex = points.length > 0 ? 3 : 0
+        pins.kept = points.length > 0 ? 3 : 0
         open()
     }
     function apply() {
@@ -82,14 +82,14 @@ Popup {
         if (only.checked)
             choices.hits = ticked
         if (cloth) {
-            choices.detail = [25, moves ? 40 : 60, 90][fineness.currentIndex]
-            if (pins.currentIndex === 3)
+            choices.detail = [25, moves ? 40 : 60, 90][fineness.kept]
+            if (pins.kept === 3)
                 choices.pins = points
-            else if (pins.currentIndex > 0)
-                choices.pins = pins.currentIndex === 1 ? "edge" : "corners"
-            if (moves && blows.currentIndex > 0) {
-                const strength = [2, 5, 10][blows.currentIndex - 1]
-                choices.wind = [Qt.vector3d(strength, 0, 0), Qt.vector3d(-strength, 0, 0), Qt.vector3d(0, 0, strength), Qt.vector3d(0, 0, -strength)][way.currentIndex]
+            else if (pins.kept > 0)
+                choices.pins = pins.kept === 1 ? "edge" : "corners"
+            if (moves && blows.kept > 0) {
+                const strength = [2, 5, 10][blows.kept - 1]
+                choices.wind = [Qt.vector3d(strength, 0, 0), Qt.vector3d(-strength, 0, 0), Qt.vector3d(0, 0, strength), Qt.vector3d(0, 0, -strength)][way.kept]
             }
         }
         // The points are taken down; editing would keep the result waiting.
@@ -112,6 +112,13 @@ Popup {
         font.pixelSize: 13
         textRole: "text"
         valueRole: "value"
+        // What was chosen: a list made again, as when the language changes,
+        // would go back to its first.
+        property int kept: 0
+        currentIndex: kept
+        onKeptChanged: currentIndex = kept
+        onActivated: index => kept = index
+        onModelChanged: Qt.callLater(() => currentIndex = kept)
     }
     component WholeField: TextField {
         implicitWidth: 72
@@ -123,6 +130,8 @@ Popup {
         inputMethodHints: Qt.ImhFormattedNumbersOnly
         selectByMouse: true
         maximumLength: 8
+        // The frames a scene can have.
+        validator: IntValidator { bottom: 0; top: 100000 }
         background: Rectangle {
             radius: Math.min(4, theme.radius)
             color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
@@ -132,7 +141,7 @@ Popup {
         onActiveFocusChanged: if (activeFocus) selectAll()
         Keys.onReturnPressed: dialog.apply()
         Keys.onEnterPressed: dialog.apply()
-        function number() { return /^\s*[+-]?\d+\s*$/.test(text) ? parseInt(text) : NaN }
+        function number() { return acceptableInput ? parseInt(text) : NaN }
     }
 
     contentItem: ColumnLayout {
@@ -201,8 +210,6 @@ Popup {
                         visible: dialog.cloth
                         Accessible.name: qsTr("It")
                         model: [{ text: qsTr("falls and stays so"), value: false }, { text: qsTr("moves over the frames"), value: true }]
-                        currentIndex: dialog.moves ? 1 : 0
-                        onActivated: index => dialog.moves = index === 1
                     }
 
                     Word { text: qsTr("Made of") }
@@ -247,7 +254,7 @@ Popup {
                         Pick {
                             id: way
                             objectName: "fallWindWay"
-                            enabled: blows.currentIndex > 0
+                            enabled: blows.kept > 0
                             Accessible.name: qsTr("The way the wind blows")
                             model: [{ text: qsTr("along X") }, { text: qsTr("against X") }, { text: qsTr("along Z") }, { text: qsTr("against Z") }]
                         }
@@ -259,7 +266,7 @@ Popup {
                         objectName: "fallDetail"
                         visible: dialog.cloth
                         Accessible.name: qsTr("Folds")
-                        currentIndex: 1
+                        kept: 1
                         model: [{ text: qsTr("coarse, and quick") }, { text: qsTr("as is usual") }, { text: qsTr("fine, and slow") }]
                     }
 
