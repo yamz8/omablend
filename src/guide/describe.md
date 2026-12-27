@@ -75,7 +75,7 @@ frame, for a script to go through. Never call `describe` once for each frame.
 
 `omablend describe scene.omablend --motion` looks at every frame of the scene's
 range, or of `--frames 1-48`, and says what an animator would see wrong, the
-worst first, then what stands on what and what moves. Run it after animating,
+worst first, then what stands on what, what moves and what the lens does. Run it after animating,
 mend what it says, and run it again:
 
     1. slides  Foot.L [4] of Walker [0] on Floor [10], in 1-14: slides 0.074 while it stands there (by 0 0 0.074), most at 11, at 0.18 0.0036 0.589
@@ -102,6 +102,10 @@ worst, the place there, and often what would mend it. The kinds:
   over what it should stand on. What falls or flies is no fault.
 - `bends`: a joint loses near half its volume or more, or skin is stretched to
   over 2.5 times its length.
+- `focus`: what a camera aims at, or has in its middle, is blurred for over half a
+  second and the focus hasn't gone to something else that is seen. A zoom or a
+  focus that is another from one frame to the next is under `jumps`. `Lens` says
+  how each camera's `fov`, `focus` and `blur` go. Only while it is looked through.
 - `loops`: the end isn't where the beginning is. It is told unasked only where
   nearly all else comes back; `--loop` asks it of everything, and that the speed
   is the same too. A character that walks on may end elsewhere, as a whole.

@@ -68,15 +68,15 @@ class HairRows : public QAbstractListModel {
     Q_OBJECT
 
 public:
-    enum Role { StrandsRole = Qt::UserRole + 1, PositionRole, RotationRole, ScaleRole, ColorRole, TipRole, RoughnessRole };
+    enum Role { StrandsRole = Qt::UserRole + 1, PositionRole, RotationRole, ScaleRole, ColorRole, TipRole, RoughnessRole, OtherColorRole, OtherTipRole, ShadesRole };
     struct Row {
         std::shared_ptr<const HairStrands> strands;
         QVector3D position, rotation, scale;
-        QColor color, tip;
+        HairColors colors;
         float roughness = 0;
         bool operator==(const Row &other) const {
             return strands == other.strands && position == other.position && rotation == other.rotation && scale == other.scale
-                && color == other.color && tip == other.tip && roughness == other.roughness;
+                && colors == other.colors && roughness == other.roughness;
         }
     };
     using QAbstractListModel::QAbstractListModel;

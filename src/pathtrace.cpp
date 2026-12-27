@@ -227,7 +227,8 @@ struct Body : Stance {
         return stance;
     }
     V3 color, glow;
-    V3 tip; // The colour at the tips, of strands.
+    V3 tip, other, otherTip; // The colour at the tips, of strands, and those some of them have instead.
+    float otherShare = 0, low = 0, range = 0; // As HairColors has them.
     float metallic = 0, roughness = 0.6f, transmission = 0, ior = 1.5f;
     // An open sheet of glass has no inside, so it doesn't bend light.
     bool thin = false;
@@ -1443,7 +1444,10 @@ private:
         body.copy = once;
         body.row = object.row;
         body.from = at;
-        body.color = linear(object.color), body.tip = linear(object.tip);
+        body.color = linear(object.color);
+        if (object.strands)
+            body.tip = linear(object.hairColors.tip), body.other = linear(object.hairColors.otherRoot), body.otherTip = linear(object.hairColors.otherTip),
+            body.otherShare = object.hairColors.otherShare, body.low = object.hairColors.low, body.range = object.hairColors.range;
         body.roughness = object.material.roughness;
         body.form = std::move(form);
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
@@ -2141,8 +2145,8 @@ private:
         hit->along = along;
         hit->start = hit->point - cross(facing, along) * dot(off, cross(facing, along));
         hit->flat = hit->normal = hit->smooth = facing;
-        const float t = (float(piece) + u) / float(pieces), shade = 0.72f + 0.5f * form.strands->shade(strand);
-        hit->color = mix(body.color, body.tip, t) * shade;
+        const float t = (float(piece) + u) / float(pieces), own = form.strands->shade(strand), shade = body.low + body.range * own;
+        hit->color = (HairColors::isOther(own, body.otherShare) ? mix(body.other, body.otherTip, t) : mix(body.color, body.tip, t)) * shade;
         hit->color = {std::min(hit->color.x, 1.0f), std::min(hit->color.y, 1.0f), std::min(hit->color.z, 1.0f)};
         hit->roughness = body.roughness;
     }

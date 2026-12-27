@@ -12,6 +12,7 @@
 #include <tuple>
 
 #include "describe.h"
+#include "motionlens.h"
 #include "motionmeasure.h"
 #include "rig.h"
 
@@ -20,7 +21,7 @@
 using namespace motion;
 using describing::clean;
 
-QStringList motionKinds() { return {"slides", "jumps", "jerks", "into", "hovers", "bends", "loops"}; }
+QStringList motionKinds() { return {"slides", "jumps", "jerks", "into", "hovers", "bends", "loops", "focus"}; }
 
 namespace {
 
@@ -139,10 +140,12 @@ public:
         hovers();
         bends();
         loops();
+        lens();
         accept();
         std::stable_sort(faults.begin(), faults.end(), [](const Fault &a, const Fault &b) { return a.weight > b.weight; });
     }
 
+    LensSeen seenThrough;
     QVector<Fault> faults;
     QJsonArray cuts, touching, already, emerging;
     int soft = 0; // Pairs that are in each other as smoke is.
@@ -1472,6 +1475,19 @@ private:
         return std::any_of(m_seen.bodies.begin(), m_seen.bodies.end(), [&](const Body &body) { return body.bones.contains(row); });
     }
 
+    // ---- how it is filmed ----
+
+    void lens() {
+        for (const LensFault &one : std::as_const(seenThrough.faults)) {
+            Fault fault;
+            fault.kind = one.kind, fault.code = one.code, fault.row = one.row;
+            fault.spans.append({one.from, one.to});
+            fault.worst = one.worst, fault.amount = one.amount, fault.weight = one.weight;
+            fault.text = one.text, fault.mend = one.mend;
+            faults << fault;
+        }
+    }
+
     // ---- what is meant ----
 
     void accept() {
@@ -1544,6 +1560,12 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
     };
     const Measured seen = measured(stored, options.first, options.last, told, options.work);
     Judge judge(stored, timing, options, seen, told);
+    // Of a camera only what is asked about, as it takes a look at every shape.
+    bool filmed = false;
+    for (int row = 0; row < stored.size(); ++row)
+        filmed |= wanted[row] && stored[row].isCamera();
+    if (filmed)
+        judge.seenThrough = lensSeen(stored, options.first, std::min(options.last, seen.last), timing.fps);
     judge.judge();
 
     QJsonArray faults, accepted;
@@ -1585,7 +1607,13 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
     for (const QJsonValue &one : judge.moves())
         if (wanted[one["index"].toInt()])
             moves << one;
+    QJsonArray lens;
+    for (const QJsonValue &one : std::as_const(judge.seenThrough.moves))
+        if (wanted[one["index"].toInt()])
+            lens << one;
     QJsonArray skipped;
+    if (judge.seenThrough.every > motion::mostApart)
+        skipped << QString("What is in focus was looked at in one of every %1 frames.").arg(judge.seenThrough.every);
     if (seen.stride > 1)
         skipped << QString("There is too much to look at in every frame: what touches, slides, goes into another, hangs or bends was looked at in %1 of the %2 frames, one in every %3.%4 "
                            "--frames, --object or --collection for less at a time.")
@@ -1623,6 +1651,7 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
             {"faults", faults},
             {"accepted", accepted},
             {"moves", moves},
+            {"lens", lens},
             {"contacts", ofWanted(judge.touching)},
             {"cuts", ofWanted(judge.cuts)},
             {"madeTogether", judge.already},

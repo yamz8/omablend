@@ -103,7 +103,8 @@ QString motionText(const QJsonObject &report) {
         first << fault;
         more << QStringList();
     }
-    if (moves.isEmpty()) {
+    const QJsonArray lens = report.value("lens").toArray();
+    if (moves.isEmpty() && lens.isEmpty()) {
         lines << "Nothing moves.";
         return lines.join('\n');
     }
@@ -222,6 +223,18 @@ QString motionText(const QJsonObject &report) {
         lines << said;
         if (left)
             lines << QString("  %1 more in --json").arg(left);
+    }
+    if (!lens.isEmpty()) {
+        lines << "Lens:";
+        for (const QJsonValue &value : lens) {
+            const QJsonObject one = value.toObject();
+            QStringList ways;
+            for (const QString channel : {"fov", "height", "focus", "blur"})
+                if (const QJsonObject way = one.value(channel).toObject(); !way.isEmpty())
+                    ways << QString("%1 %2 to %3 in %4-%5, fastest %6 a frame at %7").arg(channel, num(way["from"].toDouble()), num(way["to"].toDouble())).arg(way["frames"][0].toInt())
+                                .arg(way["frames"][1].toInt()).arg(num(way["fastest"]["perFrame"].toDouble())).arg(way["fastest"]["frame"].toInt());
+            lines << "  " + name(value) + ": " + ways.join("; ");
+        }
     }
     if (const QJsonArray cuts = report.value("cuts").toArray(); !cuts.isEmpty()) {
         QStringList at;

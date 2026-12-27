@@ -17,6 +17,7 @@
 #include "pictureregion.h"
 #include "scenefile.h"
 #include "sceneops.h"
+#include "tracetime.h"
 
 namespace {
 QJsonArray ops(const char *text) {
@@ -315,6 +316,74 @@ private slots:
     }
 
     // The command, with no display to draw on.
+    void whatIsLeftIsToldNowAndAgain() {
+        // 100 samples of half a second, after two to make it ready.
+        TraceTelling one(1, 100, 0, true);
+        one.begins(0);
+        QVERIFY(one.sampled(0, 2).isEmpty());
+        QVERIFY(one.left(2) < 0);
+        QVERIFY(one.sampled(1, 2.5).isEmpty());
+        QCOMPARE(one.sampled(2, 3), QString("Traced 2 of 100 samples, about 49 s left: an estimate, without the denoising"));
+        QVERIFY(one.sampled(4, 4).isEmpty());
+        QCOMPARE(one.sampled(14, 9), QString("Traced 14 of 100 samples, about 43 s left"));
+        // One that is soon done is made in silence.
+        TraceTelling quick(1, 10, 0, true);
+        quick.begins(0);
+        quick.sampled(0, 0);
+        QVERIFY(quick.sampled(2, 1).isEmpty());
+
+        // Ten pictures of 2 + 50 s and 3 s of denoising, which the first one shows.
+        TraceTelling many(10, 100, 0, true);
+        many.begins(0);
+        many.sampled(0, 2);
+        QVERIFY(many.sampled(2, 3).startsWith("Traced 2 of 100 samples of picture 1 of 10, about 8 min 37 s left for them all: an estimate"));
+        many.sampled(96, 50);
+        many.ends(55);
+        QCOMPARE(many.left(55), 9 * 55.0);
+        many.begins(55);
+        many.sampled(0, 57);
+        many.sampled(10, 62);
+        QCOMPARE(many.left(62), 45 + 3 + 8 * 55.0);
+        for (int i = 1; i < 10; ++i)
+            many.ends(55 * i + 55), many.begins(55 * i + 55);
+        // A limit in seconds is as long as a picture takes at most.
+        TraceTelling limited(3, 65536, 20, false);
+        limited.begins(0);
+        limited.sampled(0, 0);
+        QCOMPARE(limited.sampled(4, 2), QString("Traced 4 samples of picture 1 of 3, about 58 s left for them all: an estimate"));
+        QCOMPARE((TraceCost{0.5, 3}.picture(100, 0)), 53.0);
+        QCOMPARE((TraceCost{0.5, 3}.picture(100, 10)), 13.0);
+    }
+
+    void theEstimateWritesNothing() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty() || !PathTrace::available())
+            QSKIP("There is no program that traces.");
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Cube'}, ") + eye + ", {'op': 'scene', 'first': 1, 'last': 9}]"));
+        const QString scene = m_folder.filePath("long.omablend"), folder = m_folder.filePath("none");
+        QVERIFY(backend.saveAs(scene));
+        const auto run = [&](const QStringList &arguments, QByteArray *out) {
+            QProcess process;
+            process.start(program, QStringList{"render", scene, folder + "/out.png", "--size", "64x48"} + arguments);
+            process.waitForFinished();
+            *out = process.exitCode() ? process.readAllStandardError() : process.readAllStandardOutput();
+            return process.exitCode();
+        };
+        QByteArray out;
+        QCOMPARE(run({"--traced", "--estimate", "--frames", "--samples", "500", "--json"}, &out), 0);
+        const QJsonObject said = QJsonDocument::fromJson(out).object().value("estimate").toObject();
+        QCOMPARE(said.value("pictures").toInt(), 9);
+        QCOMPARE(said.value("samples").toInt(), 500);
+        QCOMPARE(said.value("fromFrames").toArray(), (QJsonArray{1, 5, 9}));
+        QVERIFY(said.value("seconds").toDouble() > 0 && said.value("seconds").toDouble() < 3600);
+        QVERIFY(!QFileInfo::exists(folder));
+        QCOMPARE(run({"--traced", "--estimate", "--seconds", "1"}, &out), 0);
+        QVERIFY2(out.startsWith("About ") && out.contains("an estimate"), out.constData());
+        QCOMPARE(run({"--estimate"}, &out), 1);
+        QVERIFY2(out.contains("--traced"), out.constData());
+    }
+
     void theCommandNeedsNoDisplay() {
         const QString program = qEnvironmentVariable("OMABLEND");
         if (program.isEmpty())

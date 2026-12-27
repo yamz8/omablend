@@ -21,7 +21,7 @@ bool applyHair(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
     for (const char *other : {"op", "object", "objects", "name", "rename", "remove"})
         fields.remove(QLatin1String(other));
     // The file has colours in one way only.
-    for (const char *field : {"color", "tipColor"})
+    for (const char *field : {"color", "tipColor", "otherColor", "otherTip"})
         if (QColor rgb; fields.contains(QLatin1String(field)) && color(fields.value(QLatin1String(field)), &rgb))
             fields[QLatin1String(field)] = rgb.name();
     const QString named = op.value("name").toString().trimmed(), renamed = op.value("rename").toString().trimmed();

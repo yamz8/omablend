@@ -26,6 +26,9 @@ Q3D.Node {
             required property color hairColor
             required property color hairTip
             required property real hairRoughness
+            required property color hairOtherColor
+            required property color hairOtherTip
+            required property vector3d hairShades
 
             position: hairPosition
             eulerRotation: hairRotation
@@ -34,6 +37,11 @@ Q3D.Node {
             materials: Q3D.CustomMaterial {
                 property color rootColor: hairColor
                 property color tipColor: hairTip
+                property color otherRoot: hairOtherColor
+                property color otherTip: hairOtherTip
+                // The share of strands in the other colours, and what a strand's
+                // colour is multiplied by at the darkest, and by how much more.
+                property vector3d shades: hairShades
                 property real dullness: hairRoughness
                 property real viewPixels: hairs.pixels
                 shadingMode: Q3D.CustomMaterial.Shaded

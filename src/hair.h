@@ -9,6 +9,7 @@
 #include <QVector3D>
 #include <QVector>
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -26,6 +27,21 @@ struct SceneObject;
 //
 // The strands are no part of the mesh. They are a list beside it, of a few
 // points each, which every renderer turns into what it draws.
+
+// The colours of a hair, for whatever draws it.
+struct HairColors {
+    QColor root, tip, otherRoot, otherTip;
+    // How many of the strands, from 0 to 1, have the other two; and what a
+    // strand's colour is multiplied by, low + range times its shade.
+    float otherShare = 0, low = 0.72f, range = 0.5f;
+    bool operator==(const HairColors &other) const {
+        return root == other.root && tip == other.tip && otherRoot == other.otherRoot && otherTip == other.otherTip
+            && otherShare == other.otherShare && low == other.low && range == other.range;
+    }
+    // Whether a strand of this shade is one of the others: by its last digits,
+    // which have nothing to do with how light it is. hair.vert does the same.
+    static bool isOther(float shade, float otherShare) { return shade * 3571 - std::floor(shade * 3571) < otherShare; }
+};
 
 struct Hair {
     // An object may have several, as a coat and a mane, told apart by name.
@@ -55,6 +71,11 @@ struct Hair {
     // The tip's is not valid where it is the root's.
     QColor color{"#6b4a30"}, tipColor;
     float roughness = 0.3f;
+    // How much lighter and darker the strands are than one another, 1 as a coat
+    // is and 0 for all alike; and a share of them in a colour of its own, as
+    // grey among brown or straw in grass, where that colour is valid.
+    float shades = 1, otherShare = 0.3f;
+    QColor otherColor, otherTip;
     int seed = 1;
     // Where it grows: how thickly, by a painted attribute from 0 to 1, how
     // long, by another, and on which of the object's materials; empty for
@@ -68,12 +89,14 @@ struct Hair {
             && thickness == other.thickness && tipThickness == other.tipThickness && comb == other.comb && combBy == other.combBy
             && lift == other.lift && droop == other.droop && curl == other.curl && wave == other.wave && clump == other.clump
             && turns == other.turns && clumpSize == other.clumpSize && random == other.random && color == other.color
-            && tipColor == other.tipColor && roughness == other.roughness && seed == other.seed && where == other.where
+            && tipColor == other.tipColor && roughness == other.roughness && shades == other.shades && otherShare == other.otherShare
+            && otherColor == other.otherColor && otherTip == other.otherTip && seed == other.seed && where == other.where
             && lengthBy == other.lengthBy && part == other.part;
     }
     bool operator!=(const Hair &other) const { return !(*this == other); }
 
     QColor tip() const { return tipColor.isValid() ? tipColor : color; }
+    HairColors colors() const;
     // Whether the two grow the same strands, whatever their colours.
     bool sameShape(const Hair &other) const;
 };
