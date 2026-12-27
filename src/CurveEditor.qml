@@ -10,6 +10,11 @@ import QtQuick.Shapes
 // first or goes too far. Below it are the ready ones, to take or to start from.
 // The scene follows a pull; letting go makes it one step, and Escape before
 // that puts everything back.
+//
+// The window goes on beside it, so that a pull can be seen between the keys:
+// frames, playback and the view are the person's while it is open. It is about
+// the keys chosen on the timeline and stays for as long as there are any, so
+// choosing others has it show those, and selecting another object closes it.
 Popup {
     id: editor
 
@@ -29,28 +34,45 @@ Popup {
     readonly property var curve: backend.easeCurve(shownEase)
     readonly property var numbers: pulling ? pulled : curve.handles
 
+    // Whether something else in the window has a use for Escape just now: a
+    // move under way in the view, a name being typed, a menu.
+    property bool escapeTaken: false
+    // Where the keyboard goes when it closes, if it had it.
+    property Item keyHome
+
     // As RetimeDialog's.
     property bool active: false
     onAboutToShow: active = true
     onAboutToHide: {
         active = false
         letGo()
+        if (activeFocus && keyHome)
+            keyHome.forceActiveFocus()
     }
     onOpened: first.forceActiveFocus()
-    // The keys were removed, or others chosen, from outside the window.
-    onFramesChanged: if (active && frames.length === 0) close()
+    onFramesChanged: {
+        // A pull is of the keys it began with: it ends there, whole.
+        letGo()
+        // Keys moved along the timeline are away for a moment.
+        Qt.callLater(leaveWithoutKeys)
+    }
+    function leaveWithoutKeys() { if (active && frames.length === 0) close() }
+    Connections {
+        target: backend
+        function onEditingChanged() { if (backend.editing) editor.close() }
+    }
 
     parent: Overlay.overlay
-    modal: true
-    dim: false
+    modal: false
     focus: true
     padding: 12
-    // Escape in the middle of a pull is about the pull.
-    closePolicy: pulling ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // Escape in the middle of a pull is about the pull. The popup's own Escape
+    // needs the keyboard in it, which may be in the view by now.
+    closePolicy: Popup.NoAutoClose
     Shortcut {
         sequence: "Escape"
-        enabled: editor.active && editor.pulling
-        onActivated: editor.putBack()
+        enabled: editor.active && (editor.pulling || !editor.escapeTaken)
+        onActivated: editor.pulling ? editor.putBack() : editor.close()
     }
 
     background: Rectangle {
@@ -83,6 +105,8 @@ Popup {
     }
 
     function pull(which, x, y) {
+        if (!active || frames.length === 0)
+            return
         const now = numbers.slice()
         now[2 * which] = Math.max(0, Math.min(1, x))
         now[2 * which + 1] = y
@@ -95,6 +119,8 @@ Popup {
             return
         backend.commitKeyEase()
         pulling = false
+        first.stop()
+        second.stop()
     }
     function putBack() {
         if (!pulling)
