@@ -405,6 +405,50 @@ private slots:
         QVERIFY(!isClosedMesh(open.mesh));
     }
 
+    // A large mesh is worked out in many threads: each of its pieces is to the bit what it
+    // is by itself.
+    void aLargeSheetIsAsItsPieces() {
+        QRandomGenerator random(11);
+        QVector<PolyMesh> pieces;
+        PolyMesh all;
+        constexpr int side = 5, count = 1200;
+        for (int k = 0; k < count; ++k) {
+            PolyMesh piece;
+            for (int j = 0; j < side; ++j)
+                for (int i = 0; i < side; ++i)
+                    piece.vertices << QVector3D(float(i) * 0.1f, float(random.bounded(0.09)), float(j) * 0.1f);
+            for (int j = 0; j + 1 < side; ++j)
+                for (int i = 0; i + 1 < side; ++i)
+                    piece.faces << QVector<int>{j * side + i, (j + 1) * side + i, (j + 1) * side + i + 1, j * side + i + 1};
+            const int from = int(all.vertices.size());
+            all.vertices += piece.vertices;
+            for (const Face face : std::as_const(piece.faces)) {
+                QVector<int> moved;
+                for (int corner : face)
+                    moved << corner + from;
+                all.faces << moved;
+            }
+            pieces << piece;
+        }
+        for (const bool even : {true, false}) {
+            SolidifyOptions options;
+            options.side = 0.3f, options.even = even;
+            const EdgeResult whole = solidified(all, options);
+            float least = 1;
+            for (int k = 0; k < count; ++k) {
+                const EdgeResult one = solidified(pieces[k], options);
+                least = std::min(least, one.least);
+                constexpr int points = side * side;
+                for (int v = 0; v < points; ++v)
+                    for (int wall : {0, 1}) {
+                        const QVector3D a = one.mesh.vertices[wall * points + v], b = whole.mesh.vertices[(wall * count + k) * points + v];
+                        QVERIFY(a.x() == b.x() && a.y() == b.y() && a.z() == b.z());
+                    }
+            }
+            QCOMPARE(whole.least, least);
+        }
+    }
+
     void aSolidGetsAnInnerWall() {
         SolidifyOptions options;
         options.thickness = 0.1f;

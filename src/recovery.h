@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
+#include <functional>
 #include <memory>
 
 class Backend;
@@ -38,6 +39,9 @@ public:
     // Opens the scene with the copy's work as one unsaved step on top.
     bool restore(const Found &found);
     void discard(const Found &found);
+    // Writes the copy now rather than in a few seconds, where there is unsaved
+    // work, and calls `then` once it is on the disk: before what might end the program.
+    void keepNow(const std::function<void()> &then);
     // Asks in the window (its recoveryDialog) about what find() has.
     void offer(QObject *window, const QString &scenePath);
 
@@ -56,5 +60,7 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_timer;
     QPointer<QThread> m_writing;
+    QList<std::function<void()>> m_asked; // Who waits for a copy of the scene as it was when they asked.
+    bool m_older = false; // The copy being written was begun before that.
     Found m_offered;
 };

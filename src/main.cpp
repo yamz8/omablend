@@ -15,6 +15,7 @@
 #include "backend.h"
 #include "cli.h"
 #include "heldimages.h"
+#include "falljob.h"
 #include "livesession.h"
 #include "portalfilepicker.h"
 #include "qmltypes.h"
@@ -102,6 +103,9 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
     session.setWindow(engine.rootObjects().constFirst());
+    // Unsaved work is on the disk before a long work beside the window begins.
+    if (auto *falling = engine.rootObjects().constFirst()->findChild<FallJob *>())
+        falling->setBefore([&recovery](const std::function<void()> &then) { recovery.keepNow(then); });
     recovery.offer(engine.rootObjects().constFirst(), backend.filePath());
 
     // `omarchy agent look app` runs the app offscreen with these set, to see

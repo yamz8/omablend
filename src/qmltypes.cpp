@@ -3,6 +3,7 @@
 #include <qqml.h>
 
 #include "editblocks.h"
+#include "falljob.h"
 #include "hairgeometry.h"
 #include "envprobe.h"
 #include "lensrender.h"
@@ -48,6 +49,7 @@ void registerQmlTypes() {
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
     qmlRegisterType<VariantBoard>("Omablend", 1, 0, "VariantBoard");
     qmlRegisterType<PanoramaTexture>("Omablend", 1, 0, "PanoramaTexture");
+    qmlRegisterType<FallJob>("Omablend", 1, 0, "FallJob");
     qmlRegisterType<WindowMemory>("Omablend", 1, 0, "WindowMemory");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
     qmlRegisterType<SharedImage>("Omablend", 1, 0, "SharedImage");

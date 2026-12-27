@@ -3,6 +3,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <exception>
 #include <thread>
 #include <vector>
 
@@ -20,15 +21,30 @@ inline int mostRuns() {
 //
 // What the runs read must be const, or a plain pointer: indexing a QVector that
 // isn't detaches it when it is shared, and threads doing that together crash.
+//
+// What a run throws, as when there is no memory left, is thrown on here once
+// all of them are done: out of a thread it would end the program.
 template <typename Work>
 int inRuns(qsizetype count, qsizetype least, const Work &work) {
     const int runs = int(std::clamp<qsizetype>(count / std::max<qsizetype>(least, 1), 1, mostRuns()));
     const auto from = [&](int run) { return count * run / runs; };
+    std::vector<std::exception_ptr> thrown(static_cast<size_t>(runs));
+    const auto tried = [&](int run) {
+        try {
+            work(from(run), from(run + 1), run);
+        } catch (...) {
+            thrown[size_t(run)] = std::current_exception();
+        }
+    };
     std::vector<std::thread> threads;
+    threads.reserve(size_t(runs));
     for (int run = 1; run < runs; ++run)
-        threads.emplace_back([&, run] { work(from(run), from(run + 1), run); });
-    work(from(0), from(1), 0);
+        threads.emplace_back([&tried, run] { tried(run); });
+    tried(0);
     for (std::thread &thread : threads)
         thread.join();
+    for (const std::exception_ptr &one : thrown)
+        if (one)
+            std::rethrow_exception(one);
     return runs;
 }

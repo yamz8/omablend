@@ -287,7 +287,10 @@ struct Met {
     int a = 0, b = 0;
     int crossed = 0, crossedAt = 0, crossedFrom = -1, crossedAtEnd = 0;
 };
-std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met);
+// `going` is told now and then how much of the time has gone, 0 to 1; false stops it
+// there, and what comes back is of no use then.
+std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity, double seconds, std::vector<Met> *met,
+                            const std::function<bool(double)> &going = {});
 std::vector<Flowed> flow(const std::vector<Falling> &all, const Vec &gravity, std::vector<Met> *met);
 
 } // namespace physics
