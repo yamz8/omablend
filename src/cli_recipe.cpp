@@ -9,6 +9,7 @@
 #include "builtinrecipes.h"
 #include "describe.h"
 #include "meshshape.h"
+#include "sceneroom.h"
 #include "recipe.h"
 
 // omablend recipe: the recipes there are, the nodes they are made of, one of
@@ -129,6 +130,7 @@ int recipeCommand(const QStringList &arguments) {
     } else {
         RecipeGiven given;
         given.base = makePrimitive("cube");
+        given.room = sceneRoom;
         const RecipeMade made = makeRecipe(*recipe, given);
         if (!made.ok())
             return refuse(QString("%1: %2.").arg(name, made.trouble));

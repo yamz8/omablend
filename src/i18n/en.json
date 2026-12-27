@@ -843,5 +843,11 @@
   "%1 (can't be seen)": "%1 (can't be seen)",
   "%1 (cuts)": "%1 (cuts)",
   "and %1 more": "and %1 more",
-  "The first stroke makes a plain mesh of these parts.": "The first stroke makes a plain mesh of these parts."
+  "The first stroke makes a plain mesh of these parts.": "The first stroke makes a plain mesh of these parts.",
+  "%1 isn't shown as it should be: the whole scene is too much to work out.": "%1 isn't shown as it should be: the whole scene is too much to work out.",
+  "%1 and %n more aren't shown as they should be: the whole scene is too much to work out.": {
+    "one": "%1 and %n more isn't shown as it should be: the whole scene is too much to work out.",
+    "other": "%1 and %n more aren't shown as they should be: the whole scene is too much to work out."
+  },
+  "Left out: the whole scene has no more room for it.": "Left out: the whole scene has no more room for it."
 }

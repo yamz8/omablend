@@ -122,6 +122,10 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
 - After animating anything, `describe scene.omablend --motion`: feet that slide,
   jumps, stops, what goes into what, what hangs in the air, joints that cave in,
   each with its frames and how much. Mend those before you render.
+- A scene has room for 16 million points and faces that modifiers make, and as many
+  again of curves, texts and blends. "aren't worked out" names what is over it and
+  shows plain: use fewer levels or copies. Objects alike to the last number take
+  little each.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
   reads it: it is long.

@@ -10,6 +10,7 @@
 #include "backend.h"
 #include "builtinrecipes.h"
 #include "cuts.h"
+#include "sceneroom.h"
 #include "meshes.h"
 #include "modelling.h"
 #include "recipe.h"
@@ -176,9 +177,16 @@ void Backend::stopAimsAt(const QSet<int> &gone) {
 // out is made aside, and shown when it is ready, so the drag stays smooth;
 // when it ends the cut is made to where it ended.
 void Backend::settleCuts() {
-    if (!known().cuts() && !m_anyCuts)
+    // What there is room for is asked of the whole list, and so once many
+    // changes are made; but a hundred blends in one of them are too much to hold.
+    const bool cuts = known().cuts() || m_anyCuts;
+    m_batchSteps = m_batch ? m_batchSteps + 1 : 0;
+    if (m_batchSteps % 8 == 0)
+        if (const QVector<int> made = settleMade(&m_objects); !made.isEmpty())
+            tellCut(made);
+    if (m_batch && !cuts)
         return;
-    if (!m_dragIds.isEmpty() && !m_pendingDrag && m_cutTook > slowCut) {
+    if (cuts && !m_dragIds.isEmpty() && !m_pendingDrag && m_cutTook > slowCut) {
         m_cutAgain = m_cutting;
         if (!m_cutting)
             cutAside();
@@ -187,11 +195,14 @@ void Backend::settleCuts() {
     m_cutAgain = false;
     ++m_cutRound; // One still being made is of no more use.
     m_anyCuts = known().cuts();
-    const QVector<int> rows = ::settleCuts(&m_objects, [this](const QString &key) { return rowOf(withKey(key)); });
+    const QVector<int> rows = ::settleCuts(&m_objects, [this](const QString &key) { return rowOf(withKey(key)); },
+                                             m_batch ? RoomFor::Unasked : RoomFor::Scene);
     // A skinned mesh is kept as it comes to its bones, for every frame to start from.
     for (int id : known().cut())
         if (const SceneObject &object = std::as_const(m_objects)[rowOf(id)]; object.hasSkin())
             evaluatedMesh(object);
+    if (!m_batch)
+        tellRoomless();
     if (rows.isEmpty())
         return;
     // What each took is kept with it, as one made before is only looked up.
@@ -205,6 +216,17 @@ void Backend::settleCuts() {
     tellCut(rows);
 }
 
+void Backend::tellRoomless() {
+    QStringList names;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (isLeftOut(object))
+            names << object.name;
+    if (names == m_roomless)
+        return;
+    m_roomless = names;
+    emit noticeChanged();
+}
+
 void Backend::tellCut(const QVector<int> &rows) {
     // As for what is dragged (see tellPlaced()), only these rows of the shown
     // list are made again where nothing else of it can have changed.
@@ -215,6 +237,9 @@ void Backend::tellCut(const QVector<int> &rows) {
             for (QVector<SceneObject> *list : {&m_shown, &m_announced}) {
                 const SceneObject &stored = std::as_const(m_objects)[row];
                 SceneObject &object = (*list)[row];
+                object.mesh = stored.mesh;
+                object.unmade = stored.unmade;
+                object.overRoom = stored.overRoom;
                 object.pieces = stored.pieces;
                 object.evaluated = stored.evaluated;
                 object.tool = stored.tool;
@@ -247,7 +272,7 @@ void Backend::cutAside() {
     m_cutPool.start([this, work, round = m_cutRound] {
         QElapsedTimer took;
         took.start();
-        const QVector<int> rows = ::settleCuts(work.get());
+        const QVector<int> rows = ::settleCuts(work.get(), {}, RoomFor::Frame);
         for (int row : rows)
             evaluatedMesh(work->at(row));
         const qint64 time = took.elapsed();
@@ -262,6 +287,7 @@ void Backend::cutAside() {
                     if (at < 0)
                         continue;
                     m_objects[at].pieces = made.pieces;
+                    m_objects[at].overRoom = made.overRoom;
                     m_objects[at].evaluated = made.evaluated;
                     changed << at;
                 }
@@ -794,7 +820,7 @@ bool Backend::applyModifier(int id, int index) {
     if (m_pendingDrag)
         finishDrag();
     const int row = rowOf(id);
-    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size())
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || m_objects[row].overRoom)
         return false;
     // A boolean that came to nothing has nothing to bake, and would be lost.
     const QVector<ModifierTrouble> troubles = modifierTroubles(m_objects[row]);

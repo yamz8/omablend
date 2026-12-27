@@ -112,6 +112,10 @@ private:
     double m_before;
 };
 
+// About the most points and faces its mesh can have, told by the size of its
+// grid alone. 0 for one that is refused.
+qint64 blendAtMost(const Blend &blend);
+
 // Whether its numbers can't make a mesh whatever its detail, and why: only what
 // is quick to tell.
 bool blendRefused(const Blend &blend, QString *why);

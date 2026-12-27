@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "backend.h"
@@ -159,7 +160,20 @@ struct Part {
     // Whether all of its underside, or its upper side, is at one level, as a
     // box's is: then its level says all there is to say of it.
     bool levelUnder = false, levelOver = false;
-    std::shared_ptr<Kept::Place> surface = std::make_shared<Kept::Place>();
+};
+
+// Where the sorted triangles of an object's parts are kept, a place for each that
+// was asked for: few are, and a scene may have millions of parts.
+class Surfaces {
+public:
+    Kept::Place &of(int part) {
+        const std::lock_guard held(m_lock);
+        return m_places[part];
+    }
+
+private:
+    std::mutex m_lock;
+    std::unordered_map<int, Kept::Place> m_places; // One stays where it is as more come.
 };
 
 // An object's points and directions in the scene.
@@ -176,12 +190,37 @@ struct Placed {
 // would take longer than everything else in the scene.
 inline constexpr int mostTriangles = 1500000;
 
+// The parts of an object sorted by where they are, as an array of a hundred by a
+// hundred bricks has ten thousand and two such walls a hundred million pairs.
+class PartsByPlace {
+public:
+    explicit PartsByPlace(const QVector<Part> &parts);
+    // Which of them may be within that of the box, in their order.
+    void near(const Box &box, float within, std::vector<int> *found) const;
+    // What they are sorted by along an axis: twice the middle of the box, and 0
+    // where that is no number. One with nothing in it has none, nor one from
+    // minus to plus infinity, as a huge mesh at a huge scale comes to; and
+    // sorting by what is no number may run past the end of the list.
+    static float placeOf(const Box &box, int axis);
+
+private:
+    struct Node {
+        Box box;
+        int first, count; // Of m_order; count is 0 where it has two below it.
+        int right = 0;    // The left one comes right after.
+    };
+    int split(const QVector<Part> &parts, int first, int count);
+    std::vector<Node> m_nodes;
+    std::vector<int> m_order;
+};
+
 // An object as the description needs it.
 struct Shape {
     bool mesh = false;
     bool visible = true;
     Box box;
     QVector<Part> parts;
+    std::shared_ptr<const PartsByPlace> byPlace; // Where it has more than a few.
     std::shared_ptr<const Cast> cast;
     // Where the mesh as it is stored goes, and how it is turned.
     QMatrix4x4 transform, turn;
@@ -193,6 +232,7 @@ struct Shape {
     float tolerance = describeTolerance;
     std::shared_ptr<Kept> kept;
     std::shared_ptr<Kept::Place> placed;
+    std::shared_ptr<Surfaces> surfaces;
 };
 
 // Its vertices in the scene, made anew.
@@ -213,6 +253,9 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
 // take up to maxPairBudget of them, and all pairs together about
 // sceneBudget, a fraction of a second; past its share a pair's face
 // normals are sampled evenly to keep within it.
+// How many pairs of parts are compared in all before each two objects get only so
+// many: some seconds of them. No scene that isn't made to has a tenth of it.
+inline constexpr double mostPartPairs = 2e6, fewestPartPairs = 64;
 inline constexpr double maxPairBudget = 4e6, minPairBudget = 1e5, sceneBudget = 1.5e8;
 
 enum class Contact { Apart, Touching, Overlapping };
@@ -227,9 +270,12 @@ struct PairResult {
 };
 
 // How many pairs of parts of the two lie within the tolerance by their boxes.
-int candidatePairs(const Shape &a, const Shape &b);
+// No more than `most` are counted.
+double candidatePairs(const Shape &a, const Shape &b, double most);
 
-PairResult compare(const Shape &a, const Shape &b, double pairBudget);
+// Of two with very many parts near each other only the first mostParts pairs of
+// them are compared, and the result is then sampled.
+PairResult compare(const Shape &a, const Shape &b, double pairBudget, double mostParts = inf);
 
 // How one stands on another: by its lowest points, or only by some other place of
 // its underside, on a slope or an edge. The second matters to what would float
@@ -237,7 +283,7 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget);
 enum class Stand { None, Leans, Stands };
 
 // How some part of a stands on some part of b. contact is what compare() said.
-Stand restsOn(const Shape &a, const Shape &b, Contact contact);
+Stand restsOn(const Shape &a, const Shape &b, Contact contact, double mostParts = inf);
 
 // The nearest part of the others under the shape's lowest points and over its
 // highest, by their place in the list, -1 for none: under it that is the floor.

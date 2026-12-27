@@ -128,6 +128,11 @@ add_test(NAME scenefile_tests COMMAND scenefile_tests)
 set_tests_properties(scenefile_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Formulas: what they come to, and what is said of one that can't be read.
+add_executable(sceneroom_tests tests/sceneroom_tests.cpp)
+target_link_libraries(sceneroom_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(sceneroom_tests omablend)
+add_test(NAME sceneroom_tests COMMAND sceneroom_tests)
+set_tests_properties(sceneroom_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 add_executable(formula_tests tests/formula_tests.cpp)
 target_link_libraries(formula_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME formula_tests COMMAND formula_tests)

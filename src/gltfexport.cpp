@@ -23,6 +23,7 @@
 #include "textureexport.h"
 #include "meshes.h"
 #include "shownscene.h"
+#include "sceneroom.h"
 
 namespace {
 // glTF's numbers for what the accessors and buffer views hold.
@@ -801,7 +802,7 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
     const QVector<SceneObject> still = aimedAtRest(objects, timing.first);
     Gltf gltf = gltfOf(gltfObjects(still), aspect);
     if (leftOut)
-        *leftOut = gltfLeftOut(objects);
+        *leftOut = leftOutForRoom(objects) + gltfLeftOut(objects);
     QVector<int> nodeIndex;
     int next = 0;
     for (const SceneObject &object : objects)

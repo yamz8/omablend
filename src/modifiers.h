@@ -198,6 +198,7 @@ enum class ModifierTrouble {
     Unmarked,    // The edges have no attribute of the name a bevel goes by.
     Blunt,       // None of the edges is one a bevel takes.
     Unbevelled,  // The edges meet in a way that couldn't be worked out.
+    NoRoom,      // The scene as a whole has none left for it (see sceneroom.h).
 };
 // Whether it left the mesh as it was.
 inline bool didNothing(ModifierTrouble trouble) {
@@ -208,6 +209,11 @@ inline bool didNothing(ModifierTrouble trouble) {
 // "solidify", as files and QML name them; false for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
+
+// How much of a scene's room (see sceneroom.h) a step takes that is given so
+// many points and faces and makes so many, counted together: as many times
+// that as it takes longer than a copy does.
+qint64 modifierWork(Modifier::Type type, qint64 handled);
 
 // "union", "difference" and "intersection".
 QString booleanName(BooleanKind kind);
@@ -248,18 +254,21 @@ bool skinMethodFromName(const QString &name, SkinMethod *method);
 // what the booleans and recipes name, and posed how far each of the skin's bones is
 // from rest, none for as it is at rest. looks are the object's own, for a recipe's
 // materials to be matched with by name, and get those that come added. leasts
-// are the least width or thickness anywhere on each bevel or wall, else 0.
+// are the least width or thickness anywhere on each bevel or wall, else 0. work
+// is what it took, by modifierWork(): past sceneRoom nothing more is applied.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
                         QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr,
-                        Looks *looks = nullptr, const QVector<QMatrix4x4> &posed = {}, QVector<float> *leasts = nullptr);
+                        Looks *looks = nullptr, const QVector<QMatrix4x4> &posed = {}, QVector<float> *leasts = nullptr,
+                        qint64 *work = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // shapes added (see shapekeys.h) and its modifiers applied. With none of either it is the object's mesh itself,
 // sharing its data. The result is kept with the object and worked out again
 // only when its mesh, its modifiers or what they depend on change: the
 // object's scale for an array, a bevel or a wall, and for a boolean the pieces the object was
-// handed last (see cuts.h).
+// handed last (see cuts.h). One that the scene has no room for (SceneObject::overRoom)
+// is its own mesh with its shapes, and cut.
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 
 // The same with no bone turned and no shape added.
@@ -292,6 +301,7 @@ struct SkinBase {
     PolyMesh mesh;
     SkinWeights weights;
     int loose = 0; // How many points no bone holds.
+    qint64 work = 0;
     bool cut = false, subdivided = false;
     QVector<ModifierTrouble> troubles;
     QStringList said;
@@ -321,6 +331,8 @@ struct EvaluatedMeshCache {
     Looks given, looks;
 
     qint64 took = 0; // Milliseconds it took to make.
+    qint64 work = 0; // By modifierWork().
+    bool without = false; // Made for one that is overRoom.
     bool holdsFor(const SceneObject &object) const;
     // Whether it holds but for how things look. Then again() is the same shape
     // with the looks as they are now, or null where they number the faces

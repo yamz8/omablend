@@ -881,7 +881,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     return result;
 }
 
-ObjImport readModel(const QString &path) {
+static ObjImport readWhole(const QString &path) {
     ObjImport result;
     if (isGltfPath(path)) {
         QStringList leftOut;
@@ -897,5 +897,11 @@ ObjImport readModel(const QString &path) {
     const bool named = QFileInfo(path).suffix().compare("obj", Qt::CaseInsensitive) == 0;
     if (!named && !result.ok() && result.error.kind != SceneError::ReadFailed)
         result.error = {SceneError::ImportFormat, {QFileInfo(path).fileName()}};
+    return result;
+}
+
+ObjImport readModel(const QString &path) {
+    ObjImport result = readWhole(path);
+    cutNames(&result);
     return result;
 }

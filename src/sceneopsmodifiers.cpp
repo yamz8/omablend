@@ -47,7 +47,7 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
     QJsonArray list;
     for (int id : ids) {
         const SceneObject &object = run.object(id);
-        if (object.mesh.text)
+        if (object.mesh.text && !object.unmade)
             if (const QString wrong = textWarning(*object.mesh.text); !wrong.isEmpty())
                 list << nameOf(object) + "'s text: " + wrong;
         if (object.mesh.blend)
@@ -378,6 +378,8 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
                         *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
+                if (before.overRoom)
+                    *error += ": " + troubleText(ModifierTrouble::NoRoom, {});
                 if (evaluatedMesh(before).isEmpty())
                     *error += ": it makes nothing with its numbers as they are now";
                 PolyMesh made;
@@ -386,7 +388,7 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 if (!before.mesh.shapes.isEmpty() && !shapesThrough(before, index + 1, &made, &shapes, &why))
                     *error += ": " + why + ", so its shapes can't come along; remove that one first with the shape operation";
                 const QVector<ModifierTrouble> troubles = modifierTroubles(before);
-                for (int i = 0; i <= index; ++i)
+                for (int i = 0; i <= index && !before.overRoom; ++i)
                     if (before.modifiers[i].type == Modifier::Boolean && troubles.value(i) != ModifierTrouble::None) {
                         const int with = backend.withKey(before.modifiers[i].with);
                         *error += QString(": %1 does nothing, as %2")
@@ -395,7 +397,7 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                         break;
                     }
                 const QStringList edges = edgeTroubles(before);
-                for (int i = 0; i <= index; ++i)
+                for (int i = 0; i <= index && !before.overRoom; ++i)
                     if (!edges[i].isEmpty() && didNothing(troubles.value(i))) {
                         *error += QString(": %1 does nothing, as %2").arg(i == index ? QString("it") : QString("modifier %1").arg(i), edges[i]);
                         break;

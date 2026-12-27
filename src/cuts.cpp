@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "sceneroom.h"
 #include "skin.h"
 
 namespace {
@@ -68,7 +69,7 @@ QVector<QString> cutBy(const SceneObject &object) {
     return keys;
 }
 
-QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(const QString &)> &rowOf) {
+QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(const QString &)> &rowOf, RoomFor asked) {
     // Read through this, so that nothing is written to, and so copied from
     // the lists that share it, but where it differs.
     const QVector<SceneObject> &list = std::as_const(*objects);
@@ -96,6 +97,8 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
                 rows.insert(list[row].key, row);
 
     QSet<int> toolRows, changed;
+    const bool shown = asked != RoomFor::Scene;
+    ModifierRoom room(list, asked != RoomFor::Unasked);
     for (auto it = tools.cbegin(); it != tools.cend(); ++it)
         if (const int row = rows.value(it.key(), -1); row >= 0 && !*it)
             toolRows.insert(row);
@@ -103,6 +106,10 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
         const bool tool = !toolRows.isEmpty() && toolRows.contains(row);
         if (list[row].tool != tool) {
             (*objects)[row].tool = tool;
+            changed.insert(row);
+        }
+        if (list[row].overRoom && !shown && (room.plenty() || list[row].modifiers.isEmpty())) {
+            (*objects)[row].overRoom = false;
             changed.insert(row);
         }
         if (!list[row].pieces.isEmpty() && cutBy(list[row]).isEmpty()) {
@@ -127,7 +134,7 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
             const int other = rows.value(key, -1);
             if (other < 0 || other == row || !list[other].hasMesh())
                 continue;
-            if (!cutBy(list[other]).isEmpty()) {
+            if (!room.plenty() || !cutBy(list[other]).isEmpty()) {
                 if (state.value(other) == Under)
                     continue;
                 if (state.value(other) == Untouched)
@@ -153,7 +160,21 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
             (*objects)[row].pieces = pieces;
             changed.insert(row);
         }
+        if (room.plenty())
+            return;
+        const bool over = (shown && list[row].overRoom) || !room.takes(list[row], row);
+        if (over != list[row].overRoom) {
+            (*objects)[row].overRoom = over;
+            changed.insert(row);
+        }
     };
+    // Who is let in goes by the list, so where there isn't room for all each is asked.
+    if (!room.plenty()) {
+        cut.clear();
+        for (int row = 0; row < list.size(); ++row)
+            if (!list[row].modifiers.isEmpty())
+                cut << row;
+    }
     for (int row : std::as_const(cut))
         if (state.value(row) == Untouched)
             settle(row);

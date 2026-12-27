@@ -903,6 +903,25 @@ private slots:
         QVERIFY(readObj(dir.filePath("boxes.obj"), twoBoxes.size()).ok());
     }
 
+    // A name of megabytes is cut, two that differ at their ends still do, and
+    // none is cut in the midst of a letter.
+    void importCutsLongNames() {
+        const QByteArray face = "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n", much(2000000, 'n');
+        // A family of four, which is one letter of eleven, and an e with an accent beside it.
+        const QByteArray family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\xE2\x80\x8D\xF0\x9F\x91\xA6";
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("names.obj"), "o " + much + "1" + face + "o " + much + "2" + face + "o " + QByteArray(115, 'a') + family + " end" + face
+                                                     + "o " + QByteArray(119, 'b') + "e\xCC\x81 end" + face + "o Short" + face));
+        const ObjImport model = readModel(dir.filePath("names.obj"));
+        QVERIFY(model.ok());
+        QCOMPARE(model.objects.size(), qsizetype(5));
+        QCOMPARE(model.objects[0].name, QString(120, 'n'));
+        QCOMPARE(model.objects[1].name, QString(110, 'n') + " 2");
+        QCOMPARE(model.objects[2].name, QString(115, 'a'));
+        QCOMPARE(model.objects[3].name, QString(119, 'b'));
+        QCOMPARE(model.objects[4].name, QString("Short"));
+    }
+
     void importIsOneStepAndSelectsTheLast() {
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));

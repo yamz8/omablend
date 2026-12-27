@@ -13,6 +13,8 @@ namespace {
 constexpr quint32 magic = 20000630;
 constexpr int stripRows = 16; // As many rows as zlib's strips have.
 constexpr int longestSide = 65536;
+// A render of ours has 18 at most, at 4096 a side.
+constexpr int mostChannels = 20;
 enum Squeeze { None = 0, ZipRows = 2, Zip = 3 };
 enum Kind { Whole = 0, Half = 1, Float = 2 };
 
@@ -251,9 +253,22 @@ bool fromBytes(const QByteArray &bytes, Image *image, QString *error) {
     // so a small file can't ask for a great deal of memory by its size alone.
     if (bytes.size() - in.at < strips * 16 || rowBytes * h / 1100 > bytes.size())
         return fail(broken);
+    // Nor can one whose strips aren't there, or too short for what they are to
+    // hold, however much its size and its channels say. zlib makes a thousandth
+    // of what it is given at best.
+    if (w * h * made.channels.size() > 4096LL * 4096 * mostChannels)
+        return fail(QString("It is %1 x %2 pixels with %3 channels, more than can be read: 4096 x 4096 with %4 is the most. Save it smaller or with fewer.")
+                        .arg(w).arg(h).arg(made.channels.size()).arg(mostChannels));
+    in.block(strips * 8);
+    Reader ahead = in;
+    for (qint64 strip = 0; strip < strips; ++strip) {
+        const qint64 first = qint64(ahead.take<qint32>()) - box[1];
+        const qint64 kept = ahead.block(ahead.take<qint32>()).size();
+        if (!ahead.ok || first < 0 || first >= h || kept < rowBytes * std::min<qint64>(rows, h - first) / 1100)
+            return fail(broken);
+    }
     for (Channel &channel : made.channels)
         channel.values.resize(w * h);
-    in.block(strips * 8);
     QVector<bool> had(strips);
     for (qint64 strip = 0; strip < strips; ++strip) {
         const qint64 first = qint64(in.take<qint32>()) - box[1];
