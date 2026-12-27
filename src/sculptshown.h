@@ -44,8 +44,9 @@ private:
     QVector3D m_position;
 };
 
-// Held in the mesh so that a later stroke, by hand or not, finds it.
-inline const QString maskAttribute = QStringLiteral("mask");
+// Held in the mesh so that a later stroke, by hand or not, finds it. No formula can
+// say the name and the attribute operation refuses it, so nobody's own is taken for it.
+inline const QString maskAttribute = QStringLiteral("sculpt mask");
 
 inline QVector<float> maskOf(const PolyMesh &mesh) {
     const Attribute *mask = attributeNamed(mesh, maskAttribute);
