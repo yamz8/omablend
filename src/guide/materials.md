@@ -12,6 +12,9 @@ each.
 
 The first makes "Top" and has faces wear it, the second changes it, and the
 third gives two faces back to the object's own material, which `set` changes.
+By place, with no numbers: `"faces": {"where": "up > 0.7 and y > 3"}` is snow on
+what looks up, `{"near": "Fire", "within": 0.5}` soot, `{"inside": "Dip"}` paint
+as far as a closed object reaches (`guide operations`).
 `rename` and `remove` do as they say. `faces` are the object's own, before its
 modifiers, which carry the materials along. Faces are smoothed across the
 seam. `shading` is the whole object's, but for edges marked with `sharpen`, and only

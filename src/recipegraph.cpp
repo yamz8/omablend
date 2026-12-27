@@ -490,7 +490,7 @@ Changed withNode(const Recipe &recipe, const QString &kind, const QString &from,
                 json.insert("inputs", inputs);
             }
             value = found;
-        } else if (field.takes == RecipeTakes::Material) {
+        } else if (field.takes == RecipeTakes::Material && field.otherwise == nullptr) {
             if (recipe.materials.isEmpty())
                 json.insert("materials", QJsonObject{{"Paint", QJsonObject{{"color", "#c0704a"}}}});
             value = recipe.materials.isEmpty() ? QString("Paint") : recipe.materials.first().name;

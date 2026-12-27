@@ -47,6 +47,8 @@ public:
     void addVertex(int vertex);
     void addVertexAmong(std::initializer_list<int> vertices) { addAmong(vertices.begin(), vertices.end()); }
     void addVertexAmong(const Face &vertices) { addAmong(vertices.begin(), vertices.end()); }
+    // The same, nearer to some of them than to others: the weights add up to 1.
+    void addVertexShared(std::initializer_list<Share> shares);
     // The next face is made of this one of before's; -1 for none.
     void addFace(int face) { m_faces.push_back(face); }
     void setFace(int face, int from) { m_faces[size_t(face)] = from; }

@@ -11,6 +11,8 @@
 #include "attributes.h"
 #include "backend.h"
 #include "curve.h"
+#include "faceplace.h"
+#include "facesteps.h"
 #include "meshedit.h"
 #include "meshshape.h"
 #include "modelling.h"
@@ -46,6 +48,7 @@ struct Made {
 struct Each {
     double index = 0, total = 0, t = 0;
     QVector3D at, normal;
+    double height = 0, up = 0; // As FaceSpot has them.
 
     static Each of(qsizetype index, qsizetype count) {
         Each each;
@@ -64,6 +67,8 @@ struct Each {
         if (name == "nx") return normal.x();
         if (name == "ny") return normal.y();
         if (name == "nz") return normal.z();
+        if (name == "height") return height;
+        if (name == "up") return up;
         *known = false;
         return 0;
     }
@@ -218,11 +223,18 @@ private:
         m_numbers.insert(name, value);
         return value;
     }
+    bool isNumber(const QString &name) const {
+        const RecipeNode *node = m_nodes.value(name);
+        return node && node->kind->makes == RecipeNodeKind::Number;
+    }
     double value(const Formula &formula, const char *field, const Each *each = nullptr) {
         QVarLengthArray<double, 16> values;
         for (const QString &name : formula.names()) {
             bool known = false;
-            const double own = each ? each->named(name, &known) : 0;
+            // Recipes had numbers called height long before faces did, and
+            // those go first.
+            const bool ours = (name == "height" || name == "up") && (m_numbers.contains(name) || isNumber(name));
+            const double own = each && !ours ? each->named(name, &known) : 0;
             values << (known ? own : named(name));
         }
         const double made = formula.value(values.constData());
@@ -361,6 +373,8 @@ private:
             made.mesh = modified(mesh("of"), mirror);
         } else if (kind == "raise")
             made.mesh = raised();
+        else if (kind == "divide")
+            made.mesh = divided();
         else if (kind == "bevel") {
             SceneObject whole;
             whole.mesh = mesh("of");
@@ -844,17 +858,33 @@ private:
         return made;
     }
 
-    // The faces of the mesh where the formula isn't 0.
+    // The faces of the mesh where the formula isn't 0, and that are in or near
+    // the shapes the node names, if it does.
     QSet<int> facesWhere(const PolyMesh &mesh) {
-        QSet<int> chosen;
-        for (int f = 0; f < mesh.faces.size(); ++f) {
-            Each each = Each::of(f, mesh.faces.size());
-            each.at = faceCenter(mesh, f);
-            each.normal = faceNormal(mesh, f);
-            if (number("where", &each) != 0)
-                chosen.insert(f);
+        FaceRule rule;
+        rule.where = [this](const FaceSpot &spot) {
+            Each each = Each::of(int(spot.index), int(spot.total));
+            each.at = spot.at, each.normal = spot.normal;
+            each.height = spot.height, each.up = spot.up;
+            return number("where", &each) != 0;
+        };
+        std::optional<ShapeNear> inside, near;
+        if (const QString name = linked("inside"); !name.isEmpty()) {
+            inside.emplace(this->made(name).mesh, QMatrix4x4());
+            if (!inside->isEmpty() && !inside->closed())
+                fail("inside: " + quoted(name) + " is open, so it has no inside: use near, or close it");
+            rule.inside = &*inside;
         }
-        return chosen;
+        if (const QString name = linked("near"); !name.isEmpty()) {
+            if (!has("within"))
+                fail("near needs within, how far from it");
+            near.emplace(this->made(name).mesh, QMatrix4x4());
+            rule.near = &*near;
+            rule.distance = float(number("within"));
+        } else if (has("within")) {
+            fail("within is how far from near: name a shape with near");
+        }
+        return ::facesWhere(faceSpots(mesh), rule);
     }
 
     Made kept() {
@@ -869,12 +899,18 @@ private:
                 made.mesh = deleteFaces(made.mesh, go);
             return made;
         }
+        if (!linked("inside").isEmpty() || !linked("near").isEmpty())
+            fail("inside and near are for the faces of a mesh, and these are places");
         QVector<Place> stay;
+        float low = std::numeric_limits<float>::infinity(), high = -low;
+        for (const Place &place : std::as_const(made.places.list))
+            low = std::min(low, place.at.y()), high = std::max(high, place.at.y());
         for (qsizetype i = 0; i < made.places.list.size(); ++i) {
             const Place &place = std::as_const(made.places.list)[i];
             Each each = Each::of(i, made.places.list.size());
             each.at = place.at;
             each.normal = place.turn.rotatedVector({0, 1, 0});
+            each.up = each.normal.y(), each.height = high > low ? (place.at.y() - low) / (high - low) : 0;
             if (number("where", &each) != 0)
                 stay << place;
         }
@@ -886,6 +922,12 @@ private:
 
     PolyMesh painted() {
         PolyMesh after = mesh("of");
+        const QSet<int> chosen = facesWhere(after);
+        putMaterial(&after, chosen);
+        return after;
+    }
+    // Has the faces wear the material the node names.
+    void putMaterial(PolyMesh *mesh, const QSet<int> &chosen) {
         const QString name = linked("material");
         int part = partNamed(m_parts, name);
         if (part < 0) {
@@ -894,53 +936,31 @@ private:
                     m_parts << one;
             part = int(m_parts.size()) - 1;
         }
-        const QSet<int> chosen = facesWhere(after);
-        setPartOfFaces(&after, QVector<int>(chosen.begin(), chosen.end()), part + 1);
-        return after;
+        setPartOfFaces(mesh, QVector<int>(chosen.begin(), chosen.end()), part + 1);
     }
 
     PolyMesh raised() {
         const PolyMesh before = mesh("of");
-        const float inset = float(number("inset")), amount = float(number("amount"));
-        if (inset < 0)
-            fail("inset is 0 or more");
-        if (inset == 0 && amount == 0)
-            return before;
         const QSet<int> chosen = facesWhere(before);
-        PolyMesh after = before;
-        Origins origins = Origins::same(before);
-        for (int f = 0; f < before.faces.size(); ++f) {
-            if (!chosen.contains(f))
-                continue;
-            const QVector<int> face = before.faces.at(f);
-            const qsizetype count = face.size();
-            const QVector3D normal = faceNormal(before, f);
-            const int first = int(after.vertices.size());
-            QVector<int> top;
-            const auto corner = [&](qsizetype i) { return before.vertices[face[(i + count) % count]]; };
-            for (qsizetype i = 0; i < count; ++i) {
-                // Inward from each of the two edges that meet here by as much.
-                const QVector3D a = QVector3D::crossProduct(normal, unitVector(corner(i) - corner(i - 1)));
-                const QVector3D b = QVector3D::crossProduct(normal, unitVector(corner(i + 1) - corner(i)));
-                const float both = 1 + QVector3D::dotProduct(a, b);
-                const QVector3D inward = both < 1e-3f ? a : (a + b) / both;
-                after.vertices << corner(i) + inward * inset + normal * amount;
-                origins.addVertex(face[i]);
-                top << first + int(i);
-            }
-            for (qsizetype i = 0; i < count && inset > 0; ++i)
-                if (QVector3D::dotProduct(std::as_const(after.vertices)[top[(i + 1) % count]] - std::as_const(after.vertices)[top[i]], corner(i + 1) - corner(i)) <= 0)
-                    fail(QString("an inset of %1 is more than face %2 has room for").arg(inset).arg(f));
-            for (qsizetype i = 0; i < count; ++i) {
-                const qsizetype next = (i + 1) % count;
-                after.faces << QVector<int>{face[i], face[next], top[next], top[i]};
-                origins.addFace(f);
-            }
-            after.faces[f] = top;
-            checkSize(after.vertices.size(), after.faces.size());
-        }
-        carry(before, &after, origins);
+        const float inset = float(number("inset")), amount = float(number("amount"));
+        PolyMesh after = shaped(raiseEach(before, chosen, inset, amount, number("straight") != 0));
+        checkSize(after.vertices.size(), after.faces.size());
+        // They keep their numbers, so what is round them stays as it was.
+        if (!linked("material").isEmpty())
+            putMaterial(&after, chosen);
         return after;
+    }
+
+    PolyMesh divided() {
+        const PolyMesh before = mesh("of");
+        FaceGrid grid;
+        grid.across = whole("across", 1, FaceGrid::most), grid.up = whole("up", 1, FaceGrid::most);
+        if (has("size"))
+            grid.size = float(number("size"));
+        if (grid.size < 0)
+            fail("size is above 0, or left out");
+        int left = 0;
+        return shaped(divideFaces(before, facesWhere(before), grid, {}, maxEvaluatedFaces, &left));
     }
 
     const Recipe &m_recipe;

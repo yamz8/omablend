@@ -16,6 +16,11 @@
 std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error, QString *note);
 // A bevel, inset or extrudeFaces operation on one object.
 bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);
+// A divide operation on one object; note gets how many faces it made of how many.
+bool divideObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *note, QString *error);
+// The operation with its faces, the top when it names none, as their numbers, by
+// which they are still known once it has changed the shape round them.
+bool numberFaces(const SceneObject &object, QJsonObject *op, QString *error);
 // An attribute operation on one object: sets a named value on some or all of
 // its points, edges, faces or corners, or removes it.
 bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);

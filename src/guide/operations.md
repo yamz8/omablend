@@ -122,12 +122,25 @@ positions in scene units, Y up; angles in degrees):
   small bevel (0.01 to 0.03 on furniture) catch the light and look real. For
   every sharp edge, or an object whose shape may still change, prefer the
   `bevel` modifier, which leaves the mesh as it is.
-- `inset` and `extrudeFaces`: `faces` (a side of the scene's, or numbers) and
-  `amount`. Widths and
-  amounts are in scene units whatever the object's scale. After an inset the
-  middle face keeps its number and the border faces the same way, so name the
-  middle by number for a recess (a cube's faces are 0 front, 1 back, 2 right,
-  3 left, 4 top, 5 bottom).
+- Panels, tiles, keys, a tower's windows: `divide` cuts four-cornered faces into
+  `across` and `up`, or pieces of about a `size`, and `inset` with `"each": true`
+  frames every face by itself, moves the middles by `depth` (in below 0) and
+  puts them in a `material`. Without `each`, faces side by side are one.
+  `extrudeFaces` takes `each` too. To change the counts later, wear the recipe
+  `builtin:panels` instead.
+  ```json
+  [{"op": "divide", "object": "Tower", "faces": {"where": "up < 0.5 and up > -0.5"}, "across": 6, "up": 20},
+   {"op": "inset", "object": "Tower", "faces": {"where": "abs(up) < 0.5"}, "each": true, "amount": 0.05, "depth": -0.04, "material": "Glass"},
+   {"op": "paint", "object": "Tower", "material": "Glass", "color": "#24384a", "roughness": 0.1}]
+  ```
+- `faces` and `edges` are a side of the scene's, numbers (`inset` and
+  `extrudeFaces` leave them as they were; a cube's are 0 front, 1 back, 2 right,
+  3 left, 4 top, 5 bottom), or a place: `{"where": "y > 2"}`, `inside` a closed
+  object, `near` an object or a point with `within`, all given holding. A face is
+  where its middle is, at rest. `where` knows `x y z` in the scene (`"space":
+  "object"` for the thing's own axes: the rungs of a leaning ladder), `height` 0 to
+  1 up the thing, `up` 1 to -1, and numbers painted with `attribute`.
+  Large faces have few middles: `divide` them first.
 - `attribute`: a named value on a mesh's points, edges, faces or corners
   (see `omablend guide modifiers`).
 - `paint`: gives some faces a material of their own by its name, or changes,

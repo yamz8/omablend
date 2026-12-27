@@ -1,6 +1,7 @@
 #include "builtinrecipes.h"
 #include "recipe.h"
 #include "sceneopsparts.h"
+#include "sceneopsplace.h"
 
 #include <QColor>
 #include <QJsonObject>
@@ -264,6 +265,26 @@ bool checkKeys(Channel channel, bool haveChannel, const QJsonValue &value, QStri
 
 bool checkModifierFields(const QJsonObject &fields, const QString &where, bool adding, QString *why);
 
+// Faces or edges by a word or by their numbers.
+bool checkFaces(const Field &field, const QJsonValue &value, QString *why) {
+    const auto fail = [&](const QString &wanted) {
+        *why = QString("%1 must be %2, not %3").arg(field.name, wanted, shown(value));
+        return false;
+    };
+    const QString byPlace = ", or a place, like {\"where\": \"y > 2\"}";
+    const QJsonArray list = value.toArray();
+    if (field.type == Type::Faces)
+        return sideNames().contains(value.toString())
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
+            || fail("a side (" + sideNames().join(", ") + "), a list of face numbers" + byPlace);
+    return value.toString() == "sharp" || sideNames().contains(value.toString())
+        || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) {
+                const QJsonArray pair = one.toArray();
+                return pair.size() == 2 && isWhole(pair[0]) && isWhole(pair[1]) && pair[0].toDouble() >= 0 && pair[1].toDouble() >= 0;
+            }))
+        || fail("sharp, a side (" + sideNames().join(", ") + "), a list of edges [a, b] by their vertices' numbers" + byPlace);
+}
+
 // Whether a value has a field's type, and if not why not.
 bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     const QString name = field.name;
@@ -404,21 +425,15 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isFinite(one) && one.toDouble() >= 0; }))
             || fail("a list of numbers, none below 0");
     }
-    case Type::Faces: {
-        const QJsonArray list = value.toArray();
-        return sideNames().contains(value.toString())
-            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
-            || fail("a side (" + sideNames().join(", ") + ") or a list of face numbers");
-    }
-    case Type::Edges: {
-        const QJsonArray list = value.toArray();
-        return value.toString() == "sharp" || sideNames().contains(value.toString())
-            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) {
-                    const QJsonArray pair = one.toArray();
-                    return pair.size() == 2 && isWhole(pair[0]) && isWhole(pair[1]) && pair[0].toDouble() >= 0 && pair[1].toDouble() >= 0;
-                }))
-            || fail("sharp, a side (" + sideNames().join(", ") + ") or a list of edges [a, b] by their vertices' numbers");
-    }
+    case Type::Faces:
+    case Type::Edges:
+        if (value.isObject()) {
+            const QString wrong = placeProblem(value.toObject());
+            if (!wrong.isEmpty())
+                *why = QString("%1 by place %2").arg(name, wrong);
+            return wrong.isEmpty();
+        }
+        return checkFaces(field, value, why);
     case Type::Share:
         return QStringList{"both", "mesh", "material"}.contains(value.toString()) || fail("both, mesh or material");
     case Type::Combine: {
@@ -962,10 +977,18 @@ bool checkShape(QJsonObject *op, QString *why) {
             *why = QString("\"%1\" is where sculpting keeps what its mask holds still: give the attribute another name, or use sculpt with the mask brush").arg(maskAttribute);
             return false;
         }
-        if (all && (op->contains("faces") || op->contains("points") || op->value("edges").isString())) {
+        if (all && (op->contains("faces") || op->contains("points") || (op->contains("edges") && !op->value("edges").isArray()))) {
             *why = "values gives one for each of the whole mesh, or for each of edges as a list of [a, b]; for a part of it, use value";
             return false;
         }
+    }
+    if (name == "divide" && !op->contains("across") && !op->contains("up") && !op->contains("size")) {
+        *why = "divide needs how many: across, up or both, or size, about how large each piece is";
+        return false;
+    }
+    if (name == "divide" && op->contains("size") && (op->contains("across") || op->contains("up"))) {
+        *why = "give across and up, or size, not both";
+        return false;
     }
     if (name == "sharpen") {
         const int chosen = op->contains("edges") + op->contains("angle") + op->contains("faces");

@@ -89,7 +89,10 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   `builtin:letters` as a modifier (guide `recipes`).
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
 - Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
-- Two colours on one thing: `paint` gives some faces a material of their own.
+- Two colours on one thing: `paint` gives some faces a material of their own, by
+  side, number or place (`{"where": "y > 2 and up > 0.7"}`, `near`, `inside`).
+- Panels, tiles, keys, rows of windows: `divide`, then `inset` with `each` and `depth`,
+  or the recipe `builtin:panels`.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
   `drive`. What goes by where another object is (a piston, a door, a needle, a
   focus): their `reads`.
