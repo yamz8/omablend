@@ -606,6 +606,17 @@ void partCloths(Run &run, const QVector<int> &ids, QJsonArray *words) {
             *words << QString("%1 has a mesh of its own now, as it falls by itself").arg(object.name);
         had.insert(object.meshId);
     }
+    // One that has its mesh and moves as cloth, but isn't among them, goes on doing so.
+    const QVector<SceneObject> stored = run.stored();
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        const auto other = std::find_if(stored.cbegin(), stored.cend(), [&](const SceneObject &one) {
+            return one.hasMesh() && one.meshId == object.meshId && !ids.contains(one.id)
+                && std::any_of(one.tracks.cbegin(), one.tracks.cend(), [](const Track &track) { return track.channel == Channel::Shape && isFrameShape(track.number); });
+        });
+        if (object.hasMesh() && other != stored.cend() && run.backend.unlink({id}, true, false))
+            *words << QString("%1 has a mesh of its own now, as %2 goes on moving as cloth with the one they shared").arg(object.name, other->name);
+    }
 }
 
 // Several that meet take longer the more touch each other, up to some six times as long as
@@ -1048,12 +1059,6 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         return false;
     QJsonArray draped, words;
     partCloths(run, asked.ids, &words);
-    // A linked copy that moves as cloth goes on doing so.
-    for (int id : std::as_const(asked.ids)) {
-        const SceneObject object = run.object(id);
-        if (std::any_of(object.mesh.shapes.cbegin(), object.mesh.shapes.cend(), [](const ShapeKey &shape) { return isFrameShape(shape.name); }))
-            backend.unlink({id}, true, false);
-    }
     forgetCloth(backend, asked.ids);
     const QVector<SceneObject> shown = shownScene(run.stored(), frame);
     const qsizetype count = asked.ids.size();
