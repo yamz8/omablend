@@ -356,6 +356,11 @@ PartsByPlace::PartsByPlace(const QVector<Part> &parts) : m_order(size_t(parts.si
     split(parts, 0, int(parts.size()));
 }
 
+float PartsByPlace::placeOf(const Box &box, int axis) {
+    const float twice = box.min[axis] + box.max[axis];
+    return std::isfinite(twice) ? twice : 0;
+}
+
 int PartsByPlace::split(const QVector<Part> &parts, int first, int count) {
     const int at = int(m_nodes.size());
     Box box, middles;
@@ -372,7 +377,7 @@ int PartsByPlace::split(const QVector<Part> &parts, int first, int count) {
     const int axis = size.x() >= size.y() && size.x() >= size.z() ? 0 : size.y() >= size.z() ? 1 : 2;
     const auto from = m_order.begin() + first;
     std::nth_element(from, from + count / 2, from + count, [&](int a, int b) {
-        const float one = parts[a].box.min[axis] + parts[a].box.max[axis], other = parts[b].box.min[axis] + parts[b].box.max[axis];
+        const float one = placeOf(parts[a].box, axis), other = placeOf(parts[b].box, axis);
         return one != other ? one < other : a < b;
     });
     m_nodes[size_t(at)].count = 0;

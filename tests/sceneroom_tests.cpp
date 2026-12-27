@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "blend.h"
 #include "describe.h"
+#include "describeparts.h"
 #include "modifiers.h"
 #include "scenefile.h"
 #include "sceneops.h"
@@ -236,6 +237,39 @@ private slots:
                  qPrintable(error));
         QCOMPARE(leftOutOf(backend.storedObjects()), QVector<int>{2});
         QVERIFY(cutShort(backend.storedObjects()).value(0).startsWith("C's modifiers aren't worked out"));
+    }
+
+    // Boxes with no middle, empty ones and endless ones, among others: each has a
+    // place to be sorted by all the same, and the others are found as ever.
+    void partsWithNoMiddleAreSortedToo() {
+        using describing::Part;
+        using describing::PartsByPlace;
+        constexpr float inf = std::numeric_limits<float>::infinity();
+        QVector<Part> parts(4000);
+        for (int i = 0; i < parts.size(); ++i) {
+            if (i % 3 == 1)
+                continue; // As it is made: from plus to minus infinity.
+            const float x = float(i * 7919 % 4000);
+            parts[i].box.add(i % 3 ? QVector3D(-inf, -inf, -inf) : QVector3D(x, 0, 0));
+            parts[i].box.add(i % 3 ? QVector3D(inf, inf, inf) : QVector3D(x + 0.5f, 1, 1));
+        }
+        for (const int i : {1, 2})
+            for (int axis = 0; axis < 3; ++axis)
+                QCOMPARE(PartsByPlace::placeOf(parts[i].box, axis), 0.0f);
+        QCOMPARE(PartsByPlace::placeOf(parts[3].box, 0), 2 * float(3 * 7919 % 4000) + 0.5f);
+        const PartsByPlace sorted(parts);
+        std::vector<int> found;
+        for (int i = 0; i < parts.size(); i += 3) {
+            sorted.near(parts[i].box, 0.1f, &found);
+            QVERIFY(std::binary_search(found.cbegin(), found.cend(), i));
+            QVERIFY(std::binary_search(found.cbegin(), found.cend(), 2));
+        }
+        // And a whole scene of them: a wall as far out as a number goes, made larger yet.
+        QJsonObject huge = object(0, {array(100, 1.1, 0, 0), array(10, 0, 1.5, 0)});
+        huge.insert("scale", QJsonArray{3e38, 3e38, 3e38});
+        const QVector<SceneObject> objects = read(sceneOf({huge, object(1, {})}));
+        QCOMPARE(objects.size(), 2);
+        QCOMPARE(describeScene(objects, Timing(), 1, "scene.omablend", DescribeOptions()).value("objects").toArray().size(), 2);
     }
 
     // Two brick walls of thirty thousand each: what is near what is found by

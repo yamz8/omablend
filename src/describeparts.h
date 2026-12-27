@@ -197,6 +197,11 @@ public:
     explicit PartsByPlace(const QVector<Part> &parts);
     // Which of them may be within that of the box, in their order.
     void near(const Box &box, float within, std::vector<int> *found) const;
+    // What they are sorted by along an axis: twice the middle of the box, and 0
+    // where that is no number. One with nothing in it has none, nor one from
+    // minus to plus infinity, as a huge mesh at a huge scale comes to; and
+    // sorting by what is no number may run past the end of the list.
+    static float placeOf(const Box &box, int axis);
 
 private:
     struct Node {
