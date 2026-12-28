@@ -30,7 +30,8 @@ Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &text
 // scale (objectScale), and gets texture coordinates, tangents and binormals
 // (see texcoords.h), made for its size in the scene. With no texture the
 // geometry is exactly what it was before there were textures, and the kind
-// and scale change nothing.
+// changes nothing. Of the scale only a mirroring one does: its triangles are
+// wound the other way, so that their fronts still face out.
 class MeshGeometry : public QQuick3DGeometry {
     Q_OBJECT
     Q_PROPERTY(QVariant mesh READ mesh WRITE setMesh NOTIFY meshChanged)

@@ -522,6 +522,37 @@ private slots:
         QVERIFY2(std::abs(drawn - 0.4f) < 0.08f, qPrintable(QString::number(drawn)));
     }
 
+    // A shape that is its own mirror image looks the same with a scale that
+    // mirrors it, plain, smooth or textured.
+    void aMirroredObjectIsLitFromTheSameSide_data() {
+        QTest::addColumn<QString>("object");
+        QTest::newRow("plain") << "'kind': 'cube'";
+        QTest::newRow("smooth") << "'kind': 'sphere'";
+        QTest::newRow("textured") << "'kind': 'cube', 'texture': {'image': 'PICTURE', 'size': 1}";
+    }
+    void aMirroredObjectIsLitFromTheSameSide() {
+        QFETCH(QString, object);
+        // Of one colour, as a pattern would be mirrored too.
+        object.replace("PICTURE", halves("one-colour.png", Qt::white, Qt::white));
+        const auto drawn = [&](const QString &scale) {
+            Backend backend;
+            if (!apply(backend, QString("[{'op': 'add', %1, 'name': 'Thing', 'rotation': [0, 0, 0], 'scale': %2, 'color': '#e08040', 'roughness': 1},"
+                                        " {'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-40, 0, 0]},"
+                                        " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}]").arg(object, scale)))
+                return QImage();
+            return shot(backend);
+        };
+        const QImage straight = drawn("[1, 1, 1]");
+        NEEDS_A_PICTURE(straight);
+        const QColor before = straight.pixelColor(75, 55);
+        QVERIFY2(before.red() > 60, qPrintable(before.name()));
+        for (const char *scale : {"[-1, 1, 1]", "[-1, -1, -1]"}) {
+            const QColor after = drawn(scale).pixelColor(75, 55);
+            QVERIFY2(std::abs(after.red() - before.red()) < 6 && std::abs(after.green() - before.green()) < 6 && std::abs(after.blue() - before.blue()) < 6,
+                     qPrintable(QString("%1: %2, not %3").arg(scale, after.name(), before.name())));
+        }
+    }
+
     // It shines one way, shows in a mirror as bright as it is, and the camera
     // doesn't see it.
     void anAreaLightShowsOnlyInWhatShines() {
