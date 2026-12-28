@@ -1298,6 +1298,61 @@ private slots:
         QVERIFY(blocks.blocks().isEmpty());
     }
 
+    // Seen in a scale that mirrors, every triangle still has its front where
+    // its normals point: made anew, followed as it is dragged, and in blocks.
+    void whatIsMirroredKeepsItsFrontsOut_data() {
+        QTest::addColumn<int>("finer");
+        QTest::newRow("small") << 0;
+        QTest::newRow("followed") << 4;
+        QTest::newRow("in blocks") << 8;
+    }
+    void whatIsMirroredKeepsItsFrontsOut() {
+        QFETCH(int, finer);
+        PolyMesh mesh = makePrimitive("cube");
+        for (int levels = finer; levels > 0; levels -= 4)
+            mesh = subdivided(mesh, 4);
+        MeshGeometry geometry;
+        geometry.setInBlocks(true);
+        geometry.setMesh(QVariant::fromValue(mesh));
+        QCOMPARE(geometry.blocks().isEmpty(), finer < 8);
+        // How many triangles are wound against their normals, and with them.
+        const auto wound = [&] {
+            QList<const QQuick3DGeometry *> all{&geometry};
+            for (QObject *each : geometry.blocks())
+                all << static_cast<QQuick3DGeometry *>(each);
+            qsizetype with = 0, against = 0;
+            for (const QQuick3DGeometry *one : std::as_const(all)) {
+                const QByteArray vertices = one->vertexData(), order = one->indexData();
+                const auto *index = reinterpret_cast<const quint32 *>(order.constData());
+                const auto at = [&](quint32 i, int from) {
+                    const auto *f = reinterpret_cast<const float *>(vertices.constData() + qsizetype(i) * one->stride()) + from;
+                    return QVector3D(f[0], f[1], f[2]);
+                };
+                for (qsizetype t = 0; t < order.size() / 12; ++t) {
+                    const QVector3D a = at(index[t * 3], 0), b = at(index[t * 3 + 1], 0), c = at(index[t * 3 + 2], 0);
+                    ++(QVector3D::dotProduct(QVector3D::crossProduct(b - a, c - a), at(index[t * 3], 3)) > 0 ? with : against);
+                }
+            }
+            return std::pair(with, against);
+        };
+        const qsizetype all = wound().first;
+        QVERIFY(all > 0);
+        const std::pair<qsizetype, qsizetype> out{all, 0}, turned{0, all};
+        QVERIFY(wound() == out);
+        geometry.setObjectScale({-1, 1, 1});
+        QVERIFY(wound() == turned);
+        for (int step = 0; step < 2; ++step) {
+            for (QVector3D &v : mesh.vertices)
+                v *= 1.01f;
+            geometry.setMesh(QVariant::fromValue(mesh));
+            QVERIFY(wound() == turned);
+        }
+        geometry.setObjectScale({-1, -1, 1});
+        QVERIFY(wound() == out);
+        geometry.setObjectScale({-1, -1, -2});
+        QVERIFY(wound() == turned);
+    }
+
     void aVeryLargeSurfaceIsDrawnInBlocks_data() {
         QTest::addColumn<bool>("textured");
         QTest::newRow("plain") << false;

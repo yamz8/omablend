@@ -55,9 +55,21 @@ void layOutFloats(QQuick3DGeometry *geometry, int plain, bool shaded) {
     geometry->addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
 }
 
+// A scale that mirrors turns a surface inside out: its triangles would show
+// their backs, which are lit from the wrong side.
+bool mirrors(const QVector3D &scale) { return scale.x() * scale.y() * scale.z() < 0; }
+
+// The triangles' corners as they are sent, wound the other way when mirrored.
+QByteArray indexBytes(QVector<quint32> order, bool mirrored) {
+    if (mirrored)
+        for (qsizetype i = 0; i + 2 < order.size(); i += 3)
+            std::swap(order[i + 1], order[i + 2]);
+    return {reinterpret_cast<const char *>(order.constData()), order.size() * qsizetype(sizeof(quint32))};
+}
+
 // All of a surface at once, each of its positions written by write().
 template <typename Write>
-void putAll(QQuick3DGeometry *geometry, const Mesh &triangles, int floats, const Write &write) {
+void putAll(QQuick3DGeometry *geometry, const Mesh &triangles, int floats, bool mirrored, const Write &write) {
     QByteArray vertices(triangles.positions.size() * floats * qsizetype(sizeof(float)), Qt::Uninitialized);
     auto *out = reinterpret_cast<float *>(vertices.data());
     QVector3D low, high;
@@ -68,8 +80,7 @@ void putAll(QQuick3DGeometry *geometry, const Mesh &triangles, int floats, const
         high = i ? most(high, p) : p;
     }
     geometry->setVertexData(vertices);
-    geometry->setIndexData(QByteArray(reinterpret_cast<const char *>(triangles.indices.constData()),
-                                      triangles.indices.size() * qsizetype(sizeof(quint32))));
+    geometry->setIndexData(indexBytes(triangles.indices, mirrored));
     geometry->setBounds(low, high);
 }
 } // namespace
@@ -172,7 +183,7 @@ void MeshGeometry::fill(int number, const Mesh &surface) {
             order << quint32(m_seen[surface.indices.at(qsizetype(triangle) * 3 + k)]);
     for (int place : std::as_const(own))
         m_seen[size_t(place)] = 0;
-    block.geometry->setIndexData(QByteArray(reinterpret_cast<const char *>(order.constData()), order.size() * qsizetype(sizeof(quint32))));
+    block.geometry->setIndexData(indexBytes(order, mirrors(m_scale)));
     place(block, surface);
 }
 
@@ -355,9 +366,10 @@ void MeshGeometry::setKind(const QString &kind) {
 void MeshGeometry::setObjectScale(const QVector3D &scale) {
     if (scale == m_scale)
         return;
+    const bool turned = mirrors(scale) != mirrors(m_scale);
     m_scale = scale;
-    // An untextured object's geometry doesn't depend on its scale.
-    if (m_built && textured())
+    // An untextured object's geometry depends only on whether it is mirrored.
+    if (m_built && (textured() || turned))
         rebuild();
     emit objectScaleChanged();
 }
@@ -400,8 +412,7 @@ void MeshGeometry::showChanges(const Mesh &surface, qsizetype before) {
     }
     setVertexData(vertices);
     if (m_live.indicesChanged())
-        setIndexData(QByteArray(reinterpret_cast<const char *>(surface.indices.constData()),
-                                surface.indices.size() * qsizetype(sizeof(quint32))));
+        setIndexData(indexBytes(surface.indices, mirrors(m_scale)));
     // Never drawn in: a little too large does no harm.
     setBounds(low, high);
     update();
@@ -465,14 +476,14 @@ void MeshGeometry::draw(const Mesh &triangles) {
     }
     dropBlocks();
     clear();
-    putAll(this, triangles, floatsIn(triangles), [&](float *out, qsizetype i) { return write(out, triangles, i); });
+    putAll(this, triangles, floatsIn(triangles), mirrors(m_scale), [&](float *out, qsizetype i) { return write(out, triangles, i); });
     layOut(this, triangles);
     update();
 }
 
 void putSurface(QQuick3DGeometry *geometry, const Mesh &triangles) {
     geometry->clear();
-    putAll(geometry, triangles, plainFloats(triangles), [&](float *out, qsizetype i) { return writePlain(out, triangles, i); });
+    putAll(geometry, triangles, plainFloats(triangles), false, [&](float *out, qsizetype i) { return writePlain(out, triangles, i); });
     layOutFloats(geometry, plainFloats(triangles), false);
     geometry->update();
 }
