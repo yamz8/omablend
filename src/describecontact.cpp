@@ -22,10 +22,13 @@ using namespace describing;
 
 namespace {
 std::atomic<qint64> comparisons{0};
+std::atomic<qint64> supportChecks{0};
 }
 
 qint64 describing::describeComparisons() { return comparisons.load(); }
 void describing::resetDescribeComparisons() { comparisons.store(0); }
+qint64 describing::describeSupportChecks() { return supportChecks.load(); }
+void describing::resetDescribeSupportChecks() { supportChecks.store(0); }
 
 namespace {
 
@@ -159,8 +162,7 @@ PairResult compareParts(const Shape &a, int i, const Shape &b, int j, float tol,
     };
     bool manyEdges = false;
     const auto byHulls = [&] {
-        const auto ofA = placedOf(a), ofB = placedOf(b);
-        const Placed::Piece &one = ofA->pieces[size_t(i)], &other = ofB->pieces[size_t(j)];
+        const Placed::Piece one = placedPiece(a, i), other = placedPiece(b, j);
         const float least = leastOverlap(one, other, tol, pairBudget, &result.sampled);
         manyEdges = one.manyEdges || other.manyEdges;
         result.contact = least < -tol ? Contact::Apart : least > tol ? Contact::Overlapping : Contact::Touching;
@@ -399,6 +401,15 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
                 const Patch ground{part.box.min.x(), part.box.max.x(), part.box.min.z(), part.box.max.z()};
                 if (!patchesMeet(patch, ground, tol))
                     continue;
+                // Wholly above the object, it is not under the lowest points, and
+                // wholly below it is not over the highest. The fall from those
+                // points never meets it, and a box reading of how far it is sunk
+                // comes out the same. A text standing clear of another would
+                // otherwise measure every letter.
+                if (!upwards && part.box.min.y() > shape.box.max.y())
+                    continue;
+                if (upwards && part.box.max.y() < shape.box.min.y())
+                    continue;
                 // No part of it is nearer than its box.
                 const float away = upwards ? part.box.min.y() - top : bottom - part.box.max.y();
                 candidates.push_back({std::max(0.0f, away), other, p});
@@ -410,6 +421,7 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
         for (const Candidate &one : candidates) {
             if (one.least > std::abs(gap) + 1e-5f)
                 break;
+            supportChecks.fetch_add(1);
             const Shape &other = shapes[one.row];
             const Part &part = other.parts[one.part];
             const float tol = toleranceOf(shape, other);

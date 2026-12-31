@@ -921,6 +921,25 @@ private slots:
         QCOMPARE(eye.parallelHeight, 0.0f);
     }
 
+    // One that shrinks to nothing can't say where what it carries is, and that
+    // goes by itself from there on. It was once asked for again without end, and
+    // the program fell over a scene it had written itself.
+    void carriedBySomethingThatVanishes() {
+        const ObjImport model = import("#usda 1.0\n(\n metersPerUnit = 1\n upAxis = \"Y\"\n timeCodesPerSecond = 24\n startTimeCode = 1\n endTimeCode = 11\n)\n"
+                                       "def Xform \"Body\" { float3 xformOp:scale.timeSamples = { 1: (1, 1, 1), 11: (0, 1, 1) }\n"
+                                       " uniform token[] xformOpOrder = [\"xformOp:scale\"]\n" + square("Body")
+                                       + " def Xform \"Rider\" { double3 xformOp:translate.timeSamples = { 1: (0, 1, 0), 11: (0, 3, 0) }\n"
+                                         " uniform token[] xformOpOrder = [\"xformOp:translate\"]\n" + square("Rider") + " }\n}\n");
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        const SceneObject &rider = *named(model, "Rider");
+        QCOMPARE(rider.parent, 0);
+        QVector3D end;
+        for (const Track &track : rider.tracks)
+            if (track.channel == Channel::Position)
+                QVERIFY(valueAt(track, 11, &end));
+        NEAR(end, QVector3D(0, 3, 0));
+    }
+
     void motion() {
         const QByteArray scene = "#usda 1.0\n(\n metersPerUnit = 1\n upAxis = \"Y\"\n timeCodesPerSecond = 30\n startTimeCode = 1\n endTimeCode = 21\n)\n"
                                  "def Xform \"Body\" { double3 xformOp:translate.timeSamples = { 1: (0, 0, 0), 11: (10, 0, 0), 21: (10, 5, 0), }\n"

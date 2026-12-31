@@ -39,6 +39,9 @@
 #include "texcoords.h"
 #include "textureexport.h"
 #include "usdexport.h"
+#include "usdimport.h"
+#include "usdlayer.h"
+#include "usdcwrite.h"
 #include "usdsink.h"
 
 namespace {
@@ -673,8 +676,41 @@ class UsdExportTests : public QObject {
             return nullptr;
         }
         auto stage = looked(contents(m_lastPath), [&](const QString &file) { return QFileInfo(folder + '/' + file).isFile(); });
-        return stage && checked(m_lastPath) ? std::move(stage) : nullptr;
+        if (!stage || !checked(m_lastPath))
+            return nullptr;
+        // The crate of the same scene must import as the text does.
+        const QString gap = crateGap(objects);
+        if (!gap.isEmpty()) {
+            qWarning().noquote() << gap;
+            return nullptr;
+        }
+        return stage;
     }
+
+    // What differs when the crate of this scene is read back beside the text.
+    QString crateGap(const QVector<SceneObject> &objects) {
+        const QString usdc = QFileInfo(m_lastPath).path() + QStringLiteral("/scene.usdc");
+        QString detail;
+        if (!writeUsd(objects, m_stage, usdc, &detail))
+            return detail.isEmpty() ? QStringLiteral("the crate was not written") : detail;
+        if (!checked(usdc))
+            return QStringLiteral("usdchecker refused %1").arg(usdc);
+        // What is in the file, and then what comes of it.
+        UsdMeter textMeter, crateMeter;
+        QString textWhy, crateWhy;
+        auto text = readUsdText(contents(m_lastPath), &textMeter, &textWhy);
+        auto crate = readUsdCrate(contents(usdc), &crateMeter, &crateWhy);
+        if (!text || !crate)
+            return QStringLiteral("text (%1), crate (%2)").arg(text ? QStringLiteral("read") : textWhy, crate ? QStringLiteral("read") : crateWhy);
+        if (const QString gap = sameLayer(*text, *crate); !gap.isEmpty())
+            return gap;
+        const ObjImport fromText = readUsd(m_lastPath), fromCrate = readUsd(usdc);
+        if (fromText.ok() != fromCrate.ok())
+            return QStringLiteral("only one of the two is imported");
+        return fromText.ok() ? sameImport(fromText, fromCrate) : QString();
+    }
+    QString sameImport(const ObjImport &text, const ObjImport &crate);
+    QString sameLayer(UsdLayer &text, UsdLayer &crate);
     // The same in one file, by its files' names and what is in them.
     std::unique_ptr<Stage> packed(const QVector<SceneObject> &objects, QList<QPair<QString, QByteArray>> *files, QStringList *leftOut = nullptr) {
         m_lastPath = m_dir.filePath(QStringLiteral("%1.usdz").arg(++m_files));
@@ -2111,6 +2147,9 @@ private slots:
             }
         }
     }
+
+    void aShortCrateIsRefused();
+    void aFailedCrateLeavesNoFile();
 };
 
 void UsdExportTests::valuesArriveTyped() {
@@ -2121,9 +2160,9 @@ void UsdExportTests::valuesArriveTyped() {
             QByteArray kind, spec, type, name, target;
             UsdType usdType = UsdType::Token;
             bool custom = false, uniform = false, array = false, list = false;
-            UsdValue value;
+            UsdSent value;
             QVector<int> times;
-            QVector<UsdValue> samples;
+            QVector<UsdSent> samples;
             QVector<QByteArray> targets;
             QVector<UsdMeta> meta;
         };
@@ -2135,17 +2174,17 @@ void UsdExportTests::valuesArriveTyped() {
             calls << call;
             return true;
         }
-        bool open(UsdSpec spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) override {
+        bool open(UsdOpening spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) override {
             Call call;
             call.kind = "open";
-            call.spec = spec == UsdSpec::Def ? "def" : spec == UsdSpec::Class ? "class" : "over";
+            call.spec = spec == UsdOpening::Def ? "def" : spec == UsdOpening::Class ? "class" : "over";
             call.type = QByteArray(type);
             call.name = QByteArray(name);
             call.meta = meta;
             calls << call;
             return true;
         }
-        bool attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, int firstTime, qsizetype count,
+        bool attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdSent &value, int firstTime, qsizetype count,
                        const UsdSampleAt &sampleAt, const QVector<UsdMeta> &meta) override {
             Call call;
             call.kind = "attr";
@@ -2224,7 +2263,7 @@ void UsdExportTests::valuesArriveTyped() {
     QVERIFY(points);
     QCOMPARE(points->usdType, UsdType::Point3f);
     QVERIFY(points->array);
-    QCOMPARE(points->value.kind, UsdValue::Kind::Vec3s);
+    QCOMPARE(points->value.kind, UsdSent::Kind::Vec3s);
     QCOMPARE(points->value.vec3s, marked().vertices);
     QVERIFY(!points->name.contains('=') && !points->name.contains("point3f"));
 
@@ -2234,16 +2273,16 @@ void UsdExportTests::valuesArriveTyped() {
             moved = &call;
     QVERIFY(moved);
     QCOMPARE(moved->usdType, UsdType::Double3);
-    QCOMPARE(moved->value.kind, UsdValue::Kind::Vec3);
+    QCOMPARE(moved->value.kind, UsdSent::Kind::Vec3);
     QCOMPARE(moved->value.vec3, QVector3D(1, 2, 3));
     QCOMPARE(moved->times.first(), 1);
-    QCOMPARE(moved->samples.first().kind, UsdValue::Kind::Vec3);
+    QCOMPARE(moved->samples.first().kind, UsdSent::Kind::Vec3);
     QCOMPARE(moved->samples.last().vec3, QVector3D(4, 2, 3));
     QVERIFY(moved->samples.first().text.isEmpty());
 
     const Rec::Call *hidden = rec.named("attr", "visibility");
     QVERIFY(hidden);
-    QCOMPARE(hidden->value.kind, UsdValue::Kind::Visibility);
+    QCOMPARE(hidden->value.kind, UsdSent::Kind::Visibility);
     QCOMPARE(hidden->value.boolean, false);
     QVERIFY(hidden->value.text.isEmpty());
 
@@ -2261,25 +2300,25 @@ void UsdExportTests::valuesArriveTyped() {
     const Rec::Call *info = rec.named("attr", "info:id");
     QVERIFY(info);
     QVERIFY(info->uniform);
-    QCOMPARE(info->value.kind, UsdValue::Kind::Token);
+    QCOMPARE(info->value.kind, UsdSent::Kind::Token);
     QCOMPARE(info->value.text, QString("UsdPreviewSurface"));
     QVERIFY(!info->value.text.contains('"'));
 
     const Rec::Call *normalize = rec.named("attr", "inputs:normalize");
     QVERIFY(normalize);
     QCOMPARE(normalize->usdType, UsdType::Bool);
-    QCOMPARE(normalize->value.kind, UsdValue::Kind::Bool);
+    QCOMPARE(normalize->value.kind, UsdSent::Kind::Bool);
     QCOMPARE(normalize->value.boolean, true);
 
     const Rec::Call *part = rec.named("attr", "primvars:part");
     QVERIFY(part);
     QCOMPARE(part->usdType, UsdType::Int);
-    QCOMPARE(part->value.kind, UsdValue::Kind::Ints);
+    QCOMPARE(part->value.kind, UsdSent::Kind::Ints);
     QVERIFY(!part->value.ints.isEmpty());
 
     const Rec::Call *picked = rec.named("attr", "primvars:picked");
     QVERIFY(picked);
-    QCOMPARE(picked->value.kind, UsdValue::Kind::Bools);
+    QCOMPARE(picked->value.kind, UsdSent::Kind::Bools);
     QCOMPARE(picked->value.flags.first(), char(0));
 
     bool sawDisplay = false;
@@ -2290,6 +2329,228 @@ void UsdExportTests::valuesArriveTyped() {
                 sawDisplay = true;
             }
     QVERIFY(sawDisplay);
+}
+
+namespace {
+bool nearEnough(float a, float b) {
+    const float gap = std::abs(a - b);
+    // Half values, as a skeleton's scales, come back a step coarser than text.
+    return gap <= 1e-4f || gap <= 2e-3f * std::max(std::abs(a), std::abs(b));
+}
+bool nearEnough(const QVector3D &a, const QVector3D &b) { return nearEnough(a.x(), b.x()) && nearEnough(a.y(), b.y()) && nearEnough(a.z(), b.z()); }
+} // namespace
+
+QString UsdExportTests::sameLayer(UsdLayer &text, UsdLayer &crate) {
+    const auto near = [](double a, double b) {
+        const double gap = std::abs(a - b);
+        return gap <= 1e-4 || gap <= 2e-3 * std::max(std::abs(a), std::abs(b));
+    };
+    const auto sameValue = [&](const UsdValue &a, const UsdValue &b) {
+        if (a.blocked != b.blocked || a.words != b.words || a.numbers.size() != b.numbers.size())
+            return false;
+        for (qsizetype i = 0; i < a.numbers.size(); ++i)
+            if (!near(a.numbers[i], b.numbers[i]))
+                return false;
+        return true;
+    };
+    if (text.defaultPrim != crate.defaultPrim || text.doc != crate.doc || text.upAxis != crate.upAxis)
+        return QStringLiteral("the stage metadata differs");
+    if (!near(text.metersPerUnit, crate.metersPerUnit) || !near(text.framesPerSecond, crate.framesPerSecond) || !near(text.timeCodesPerSecond, crate.timeCodesPerSecond)
+        || text.hasStart != crate.hasStart || text.hasEnd != crate.hasEnd || (text.hasStart && !near(text.startTime, crate.startTime))
+        || (text.hasEnd && !near(text.endTime, crate.endTime)))
+        return QStringLiteral("the stage times differ");
+    const auto index = [](const UsdLayer &layer) {
+        QHash<QByteArray, int> out;
+        QVector<int> waiting{0};
+        while (!waiting.isEmpty()) {
+            const int spec = waiting.takeLast();
+            if (spec != 0)
+                out.insert(layer.pathOf(spec), spec);
+            const QVector<int> &kids = layer.specs[size_t(spec)].children;
+            for (auto it = kids.crbegin(); it != kids.crend(); ++it)
+                waiting << *it;
+        }
+        return out;
+    };
+    const QHash<QByteArray, int> fromText = index(text), fromCrate = index(crate);
+    if (fromText.size() != fromCrate.size())
+        return QStringLiteral("%1 prims in the text, %2 in the crate").arg(fromText.size()).arg(fromCrate.size());
+    for (auto it = fromText.cbegin(); it != fromText.cend(); ++it) {
+        if (!fromCrate.contains(it.key()))
+            return QStringLiteral("%1 is missing from the crate").arg(QString::fromUtf8(it.key()));
+        const UsdSpec &a = text.specs[size_t(it.value())], &b = crate.specs[size_t(fromCrate.value(it.key()))];
+        if (a.type != b.type || a.specifier != b.specifier || a.displayName != b.displayName)
+            return QStringLiteral("%1 is a different prim").arg(QString::fromUtf8(it.key()));
+        if (a.references.items.size() != b.references.items.size())
+            return QStringLiteral("%1 has other references").arg(QString::fromUtf8(it.key()));
+        for (qsizetype i = 0; i < a.references.items.size(); ++i)
+            if (a.references.items[i].prim != b.references.items[i].prim || a.references.items[i].file != b.references.items[i].file)
+                return QStringLiteral("%1 refers elsewhere").arg(QString::fromUtf8(it.key()));
+        if (a.properties.size() != b.properties.size())
+            return QStringLiteral("%1 has %2 properties, the crate %3").arg(QString::fromUtf8(it.key())).arg(a.properties.size()).arg(b.properties.size());
+        for (auto prop = a.properties.cbegin(); prop != a.properties.cend(); ++prop) {
+            if (!b.properties.contains(prop.key()))
+                return QStringLiteral("%1.%2 is missing").arg(QString::fromUtf8(it.key()), QString::fromUtf8(prop.key()));
+            const UsdProperty &left = prop.value(), &right = b.properties.value(prop.key());
+            if (left.type != right.type || left.targets != right.targets || left.interpolation != right.interpolation || left.elementSize != right.elementSize)
+                return QStringLiteral("%1.%2 differs").arg(QString::fromUtf8(it.key()), QString::fromUtf8(prop.key()));
+            UsdValue av, bv;
+            if (left.value.given || right.value.given) {
+                if (!text.read(left.value, left.type, &av) || !crate.read(right.value, right.type, &bv) || !sameValue(av, bv))
+                    return QStringLiteral("%1.%2 has another value").arg(QString::fromUtf8(it.key()), QString::fromUtf8(prop.key()));
+            }
+            QVector<double> at, bt;
+            QVector<UsdRaw> ar, br;
+            if (!text.readSamples(left.samples, &at, &ar) || !crate.readSamples(right.samples, &bt, &br) || at.size() != bt.size())
+                return QStringLiteral("%1.%2 has other samples").arg(QString::fromUtf8(it.key()), QString::fromUtf8(prop.key()));
+            for (qsizetype i = 0; i < at.size(); ++i) {
+                if (!near(at[i], bt[i]) || !text.read(ar[i], left.type, &av) || !crate.read(br[i], right.type, &bv) || !sameValue(av, bv))
+                    return QStringLiteral("%1.%2 sample %3 differs").arg(QString::fromUtf8(it.key()), QString::fromUtf8(prop.key())).arg(at[i]);
+            }
+        }
+    }
+    return {};
+}
+
+QString UsdExportTests::sameImport(const ObjImport &text, const ObjImport &crate) {
+    if (text.objects.size() != crate.objects.size())
+        return QStringLiteral("%1 objects from text, %2 from the crate").arg(text.objects.size()).arg(crate.objects.size());
+    if (text.keyed != crate.keyed)
+        return QStringLiteral("animation differs");
+    for (qsizetype i = 0; i < text.objects.size(); ++i) {
+        const SceneObject &a = text.objects[i], &b = crate.objects[i];
+        const QString who = a.name.isEmpty() ? QString::number(i) : a.name;
+        // Not by their keys, which are made up anew at every import.
+        if (a.name != b.name || a.kind != b.kind || a.visible != b.visible || a.parent != b.parent)
+            return who + QStringLiteral(" is not the same object");
+        if (!nearEnough(a.position, b.position) || !nearEnough(a.rotation, b.rotation) || !nearEnough(a.scale, b.scale))
+            return who + QStringLiteral(" stands somewhere else");
+        if (a.color != b.color || !nearEnough(a.strength, b.strength) || !nearEnough(a.spotAngle, b.spotAngle) || !nearEnough(a.fieldOfView, b.fieldOfView)
+            || !nearEnough(a.focus, b.focus) || !nearEnough(a.blur, b.blur) || !nearEnough(a.length, b.length))
+            return who + QStringLiteral(" differs in colour, light or length");
+        const SurfaceMaterial &am = a.material, &bm = b.material;
+        if (!nearEnough(am.metallic, bm.metallic) || !nearEnough(am.roughness, bm.roughness) || !nearEnough(am.emission, bm.emission)
+            || !nearEnough(am.transmission, bm.transmission) || !nearEnough(am.ior, bm.ior) || am.shading != bm.shading
+            || am.texture.image != bm.texture.image || am.texture.normal != bm.texture.normal || am.texture.roughness != bm.texture.roughness)
+            return who + QStringLiteral(" has another material");
+        if (a.mesh.vertices.size() != b.mesh.vertices.size() || a.mesh.faces != b.mesh.faces || a.mesh.attributes.size() != b.mesh.attributes.size())
+            return who + QStringLiteral(" has another mesh");
+        for (qsizetype v = 0; v < a.mesh.vertices.size(); ++v)
+            if (!nearEnough(a.mesh.vertices[v], b.mesh.vertices[v]))
+                return who + QStringLiteral(" vertex %1 differs").arg(v);
+        for (qsizetype n = 0; n < a.mesh.attributes.size(); ++n) {
+            const Attribute &aa = a.mesh.attributes[n], &ba = b.mesh.attributes[n];
+            if (!aa.isLike(ba) || aa.values.size() != ba.values.size())
+                return who + QStringLiteral(" attribute %1 differs").arg(aa.name);
+            for (qsizetype v = 0; v < aa.values.size(); ++v)
+                if (!nearEnough(aa.values[v], ba.values[v]))
+                    return who + QStringLiteral(" attribute %1 value %2 differs").arg(aa.name).arg(v);
+        }
+        // Which keys and which tracks are kept hangs on the last digits, and a crate's
+        // halves have fewer. So the motion itself is compared, at each frame and
+        // between, and what has no track stays as it is at rest.
+        QVector<QPair<Channel, QString>> moving;
+        for (const QVector<Track> *tracks : {&a.tracks, &b.tracks})
+            for (const Track &track : *tracks)
+                if (const QPair<Channel, QString> what{track.channel, track.number}; !moving.contains(what))
+                    moving << what;
+        for (const auto &what : std::as_const(moving)) {
+            const Channel channel = what.first;
+            const auto trackOf = [&](const SceneObject &object) {
+                Track found{channel, {}, what.second};
+                for (const Track &track : object.tracks)
+                    if (track.channel == channel && track.number == what.second)
+                        found = track;
+                if (found.keys.isEmpty() && (channel == Channel::Position || channel == Channel::Rotation || channel == Channel::Scale))
+                    found.keys << Key{1, channel == Channel::Position ? object.position : channel == Channel::Rotation ? object.rotation : object.scale, Ease::Linear};
+                return found;
+            };
+            const Track one = trackOf(a), two = trackOf(b);
+            if (one.keys.isEmpty() || two.keys.isEmpty())
+                return QStringLiteral("%1 moves by channel %2 %3 in only one of the two").arg(who).arg(int(channel)).arg(what.second);
+            const bool turns = one.channel == Channel::Rotation;
+            const int from = std::min(one.keys.first().frame, two.keys.first().frame), to = std::max(one.keys.last().frame, two.keys.last().frame);
+            QVector3D whole;
+            for (int half = 2 * from; half <= 2 * to; ++half) {
+                QVector3D left, right;
+                if (!valueAt(one, half / 2.0, &left) || !valueAt(two, half / 2.0, &right))
+                    return who + QStringLiteral(" animation differs");
+                // A turn half way between two whole ones may be told from either, but
+                // then all the way: one that jumps by a turn is another motion.
+                if (turns && half == 2 * from)
+                    for (int axis = 0; axis < 3; ++axis)
+                        whole[axis] = 360 * std::round((left[axis] - right[axis]) / 360);
+                const QVector3D off = left - right - whole;
+                const float most = std::max({std::abs(off.x()), std::abs(off.y()), std::abs(off.z())});
+                if (turns ? most > 0.05f : !nearEnough(left, right))
+                    return QStringLiteral("%1 channel %2 is %3 off at frame %4 (%5 and %6 keys)").arg(who).arg(int(one.channel)).arg(most).arg(half / 2.0).arg(one.keys.size()).arg(two.keys.size());
+            }
+        }
+        if (a.parts.size() != b.parts.size())
+            return who + QStringLiteral(" has another number of materials");
+    }
+    return {};
+}
+
+void UsdExportTests::aShortCrateIsRefused() {
+    const QString path = m_dir.filePath("short.usdc");
+    QString detail;
+    const QVector<SceneObject> box = numbered({objectOf("Box", "cube")});
+    QVERIFY2(writeUsd(box, {}, path, &detail), qPrintable(detail));
+    const QString textPath = m_dir.filePath("short.usda");
+    QVERIFY2(writeUsd(box, {}, textPath, &detail), qPrintable(detail));
+    const ObjImport text = readUsd(textPath), crate = readUsd(path);
+    QVERIFY2(text.ok() && crate.ok(), qPrintable(text.error.args.join(' ') + crate.error.args.join(' ')));
+    QCOMPARE(sameImport(text, crate), QString());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    file.close();
+    QVERIFY(bytes.size() > 88);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(bytes.left(40)) == 40);
+    file.close();
+    const ObjImport cut = readUsd(path);
+    QVERIFY(!cut.ok());
+    QVERIFY2(cut.error.args.join(' ').contains("cut short"), qPrintable(cut.error.args.join(' ')));
+    // Cut after the header, so the contents it names are not there.
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(bytes.left(bytes.size() / 2)) == bytes.size() / 2);
+    file.close();
+    const ObjImport half = readUsd(path);
+    QVERIFY(!half.ok());
+    const QString why = half.error.args.join(' ');
+    QVERIFY2(why.contains("cut short") || why.contains("damaged"), qPrintable(why));
+}
+
+void UsdExportTests::aFailedCrateLeavesNoFile() {
+    const QString missing = m_dir.filePath("no-such-dir/scene.usdc");
+    QString detail;
+    QVERIFY(!writeUsd(numbered({objectOf("Box", "cube")}), {}, missing, &detail));
+    QVERIFY(!detail.isEmpty());
+    QVERIFY(!QFileInfo::exists(missing));
+
+    const QString full = m_dir.filePath("crate-full");
+    QVERIFY(QDir().mkpath(full));
+    QFile inTheWay(full + "/textures");
+    QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+    inTheWay.close();
+    SceneObject wood = objectOf("Wood", "cube");
+    wood.material.texture.image = image("a/oak one.png", Qt::red);
+    QVERIFY(!writeUsd(numbered({wood}), {}, full + "/a.usdc", &detail));
+    QVERIFY2(detail.contains("textures"), qPrintable(detail));
+    QVERIFY(!QFileInfo::exists(full + "/a.usdc"));
+
+    class StopDevice : public QIODevice {
+    public:
+        StopDevice() { open(QIODevice::WriteOnly); }
+    protected:
+        qint64 readData(char *, qint64) override { return -1; }
+        qint64 writeData(const char *, qint64) override { return -1; }
+    };
+    StopDevice stop;
+    UsdcFile crate(&stop);
+    QVERIFY(!sendUsd(crate, numbered({objectOf("Box", "cube")})));
 }
 
 QTEST_GUILESS_MAIN(UsdExportTests)

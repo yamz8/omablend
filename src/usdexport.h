@@ -147,6 +147,7 @@ bool sendUsd(UsdSink &sink, const QVector<SceneObject> &objects, const UsdStage 
 bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage = {}, const UsdImagePlacer &place = {},
               QStringList *leftOut = nullptr);
 
-// Writes the file atomically, a .usdz by a path ending so and otherwise a
-// .usda, and returns true, or returns false with the reason in detail.
+// Writes the file atomically: a .usdz by a path ending so, a .usdc crate by a
+// path ending so, and otherwise a .usda. Returns true, or false with the
+// reason in detail.
 bool writeUsd(const QVector<SceneObject> &objects, const UsdStage &stage, const QString &path, QString *detail, QStringList *leftOut = nullptr);

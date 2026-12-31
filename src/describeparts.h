@@ -116,6 +116,12 @@ struct Piece {
     // Which two faces meet at each of its edges, when that is so of all of them
     // and there is no hole through it; else it isn't its own hull.
     bool plain = false;
+    // An earlier piece of this same mesh that is this one slid along, so it bends
+    // the same way. -1 when it is the first, or not a copy of a letter.
+    int like = -1;
+    // Whether it is its own hull, when that was worked out with the glyph:
+    // -1 unknown, 0 no, 1 yes. A uniform scale does not change it.
+    signed char convex = -1;
     QVector<std::pair<int, int>> seams;
     // The edges round an open one.
     QVector<std::pair<int, int>> rim;
@@ -239,6 +245,10 @@ struct Shape {
 QVector<QVector3D> worldVertices(const Shape &shape);
 
 std::shared_ptr<const Placed> placedOf(const Shape &shape);
+// One piece of that, in the scene: its points, and the directions the
+// separating-axis test wants. Made when a pair is actually compared, not for
+// every letter of a long text.
+Placed::Piece placedPiece(const Shape &shape, int part);
 
 // The part's triangles in the scene, or null when it has too many.
 std::shared_ptr<const TriangleTree> surfaceOf(const Shape &shape, int part);
@@ -320,6 +330,11 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
 // uses it: identical shapes must not be compared once for every copy.
 qint64 describeComparisons();
 void resetDescribeComparisons();
+// How many parts supportOf() has gone on to measure since the count was cleared.
+// A part wholly above an object is not under it, and must not be counted once
+// for every letter.
+qint64 describeSupportChecks();
+void resetDescribeSupportChecks();
 
 // How each of these pairs of objects as shown meets, by themselves: only the
 // objects named are measured. One that cuts its place in the other touches it.

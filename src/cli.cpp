@@ -72,7 +72,7 @@ QString usage() {
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  bake <scene> --object <obj>  Put an object's look in pictures, its own or a more detailed one's\n"
            "  match <scene> <picture>      Say how far a scene is from a picture of what it should be\n"
-           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
+           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdc, .usdz or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX, USD or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  recipe [<name>|<file>]       Shapes made from numbers: the ones there are, the nodes, or one of them whole\n"
@@ -518,13 +518,13 @@ int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node under its parent's; "
-                    "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
+                    "USD as text (.usda) or a crate (.usdc), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
                     "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. glTF and USD have the lights and "
                     "cameras, and none the environment; what a file lacks is said on stderr and as leftOut in the JSON. A .glb of an animated scene carries what moves, baked a key per frame over "
                     "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
-    command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
+    command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdc, .usdz or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
     command.parser.addOption({"scale", "Make an .stl this many times as large: 1000 for millimetres from a scene in metres (slicers read one unit as a millimetre)", "N"});
     command.json();
@@ -542,8 +542,8 @@ int exportScene(const QStringList &arguments) {
         if (format != "stl")
             return commandFailed(arguments, "--scale is for .stl, which has no units; the other formats say theirs.");
     }
-    if (format != "obj" && format != "glb" && format != "usda" && format != "usdz" && format != "stl")
-        return commandFailed(arguments, "Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
+    if (format != "obj" && format != "glb" && format != "usda" && format != "usdc" && format != "usdz" && format != "stl")
+        return commandFailed(arguments, "Name an output file ending in .obj, .glb, .usda, .usdc, .usdz or .stl.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -571,7 +571,7 @@ int exportScene(const QStringList &arguments) {
     const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
     // An image that can't be read is drawn without here, and exported without.
     // USD says so itself, among what else it lacks.
-    const bool usd = format == "usda" || format == "usdz";
+    const bool usd = format == "usda" || format == "usdc" || format == "usdz";
     const QStringList missing = format == "stl" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
     for (const QString &image : usd ? QStringList() : missing)
         print(stderr, image + ", so it is left out.");

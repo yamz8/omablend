@@ -15,7 +15,7 @@
 // walk can write today's .usda text or, later, a crate, without either one
 // knowing how the other spells a number.
 
-enum class UsdSpec { Def, Class, Over };
+enum class UsdOpening { Def, Class, Over };
 
 // The type name a property is declared with. Array-ness is separate, so
 // "float3[]" is Float3 and an array, not a different type.
@@ -29,7 +29,7 @@ enum class UsdType {
 // A value as the scene has it, not as characters. Empty is a declaration with
 // no value, as an output is. Visibility is inherited or invisible, kept as a
 // bool so the words are the text writer's and not the walk's.
-struct UsdValue {
+struct UsdSent {
     enum class Kind {
         Empty, Bool, Int, Float, String, Token, Asset, Visibility,
         Vec2, Vec3, Vec4, Ints, Floats, Bools, Tokens, Strings,
@@ -53,8 +53,8 @@ struct UsdValue {
     QMatrix4x4 matrix;
     QVector<QMatrix4x4> matrices;
 
-    bool operator==(const UsdValue &other) const;
-    bool operator!=(const UsdValue &other) const { return !(*this == other); }
+    bool operator==(const UsdSent &other) const;
+    bool operator!=(const UsdSent &other) const { return !(*this == other); }
 };
 
 enum class UsdMetaKind { String, Token, Int, Tokens, Reference };
@@ -73,7 +73,7 @@ struct UsdMeta {
 
 // Asked for each frame from firstTime, and maybe again for a neighbour, so a
 // writer can drop a stretch where nothing changes. Valid only during the call.
-using UsdSampleAt = std::function<UsdValue(qsizetype)>;
+using UsdSampleAt = std::function<UsdSent(qsizetype)>;
 
 // The calls the walk makes. A view is only valid for the call; a writer that
 // keeps it copies it. finish() is the last call, and is false when a byte
@@ -82,8 +82,8 @@ class UsdSink {
 public:
     virtual ~UsdSink() = default;
     virtual bool stage(const QVector<UsdMeta> &meta) = 0;
-    virtual bool open(UsdSpec spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) = 0;
-    virtual bool attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, int firstTime,
+    virtual bool open(UsdOpening spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) = 0;
+    virtual bool attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdSent &value, int firstTime,
                            qsizetype count, const UsdSampleAt &sampleAt, const QVector<UsdMeta> &meta) = 0;
     // list is a bracketed list of targets even when there is one, which a
     // single relationship is not.

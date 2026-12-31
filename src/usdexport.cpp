@@ -1,6 +1,7 @@
 #include "usdexport.h"
 
 #include "usdawrite.h"
+#include "usdcwrite.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -318,7 +319,7 @@ private:
     QString imageNamed(const QString &path);
     int materialOf(int row, const WornMaterial &look, QHash<QString, QVector<int>> *known, QSet<QString> *taken);
     std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Material &material) const;
-    void field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, const QVector<UsdMeta> &meta = {});
+    void field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdSent &value, const QVector<UsdMeta> &meta = {});
     template <typename Value, typename At>
     void sampled(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const Value &rest, qsizetype count, const At &at,
                  const QVector<UsdMeta> &meta = {});
@@ -380,102 +381,102 @@ private:
 
 namespace {
 
-UsdValue usdFloat(float value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Float;
+UsdSent usdFloat(float value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Float;
     out.number = value;
     return out;
 }
-UsdValue usdBool(bool value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Bool;
+UsdSent usdBool(bool value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Bool;
     out.boolean = value;
     return out;
 }
-UsdValue usdToken(const QString &text) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Token;
+UsdSent usdToken(const QString &text) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Token;
     out.text = text;
     return out;
 }
-UsdValue usdString(const QString &text) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::String;
+UsdSent usdString(const QString &text) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::String;
     out.text = text;
     return out;
 }
-UsdValue usdAsset(const QString &text) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Asset;
+UsdSent usdAsset(const QString &text) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Asset;
     out.text = text;
     return out;
 }
-UsdValue usdVis(bool shown) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Visibility;
+UsdSent usdVis(bool shown) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Visibility;
     out.boolean = shown;
     return out;
 }
-UsdValue usdVec2(const QVector2D &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Vec2;
+UsdSent usdVec2(const QVector2D &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Vec2;
     out.vec2 = value;
     return out;
 }
-UsdValue usdVec3(const QVector3D &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Vec3;
+UsdSent usdVec3(const QVector3D &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Vec3;
     out.vec3 = value;
     return out;
 }
-UsdValue usdVec4(const QVector4D &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Vec4;
+UsdSent usdVec4(const QVector4D &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Vec4;
     out.vec4 = value;
     return out;
 }
-UsdValue usdVec3s(const QVector<QVector3D> &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Vec3s;
+UsdSent usdVec3s(const QVector<QVector3D> &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Vec3s;
     out.vec3s = value;
     return out;
 }
-UsdValue usdVec4s(const QVector<QVector4D> &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Vec4s;
+UsdSent usdVec4s(const QVector<QVector4D> &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Vec4s;
     out.vec4s = value;
     return out;
 }
-UsdValue usdFloats(const QVector<float> &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Floats;
+UsdSent usdFloats(const QVector<float> &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Floats;
     out.floats = value;
     return out;
 }
-UsdValue usdInts(const QVector<int> &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Ints;
+UsdSent usdInts(const QVector<int> &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Ints;
     out.ints = value;
     return out;
 }
-UsdValue usdTokens(const QStringList &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Tokens;
+UsdSent usdTokens(const QStringList &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Tokens;
     out.texts = value;
     return out;
 }
-UsdValue usdStrings(const QStringList &value) {
-    UsdValue out;
-    out.kind = UsdValue::Kind::Strings;
+UsdSent usdStrings(const QStringList &value) {
+    UsdSent out;
+    out.kind = UsdSent::Kind::Strings;
     out.texts = value;
     return out;
 }
-UsdValue box(float value) { return usdFloat(value); }
-UsdValue box(const QVector3D &value) { return usdVec3(value); }
-UsdValue box(const QVector4D &value) { return usdVec4(value); }
-UsdValue box(const Points &value) { return usdVec3s(value); }
-UsdValue box(const QVector<QVector4D> &value) { return usdVec4s(value); }
-UsdValue box(const QVector<float> &value) { return usdFloats(value); }
+UsdSent box(float value) { return usdFloat(value); }
+UsdSent box(const QVector3D &value) { return usdVec3(value); }
+UsdSent box(const QVector4D &value) { return usdVec4(value); }
+UsdSent box(const Points &value) { return usdVec3s(value); }
+UsdSent box(const QVector<QVector4D> &value) { return usdVec4s(value); }
+UsdSent box(const QVector<float> &value) { return usdFloats(value); }
 
 UsdMeta metaString(const char *key, const QString &text) { return {QByteArray(key), UsdMetaKind::String, false, text, 0, {}, {}}; }
 UsdMeta metaToken(const char *key, const QString &text) { return {QByteArray(key), UsdMetaKind::Token, false, text, 0, {}, {}}; }
@@ -485,7 +486,7 @@ UsdMeta metaReference(const QByteArray &path) { return {QByteArray("references")
 
 } // namespace
 
-void Writer::field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, const QVector<UsdMeta> &meta) {
+void Writer::field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdSent &value, const QVector<UsdMeta> &meta) {
     m_sink.attribute(custom, uniform, type, array, name, value, 0, 0, {}, meta);
 }
 
@@ -699,19 +700,19 @@ bool Writer::write() {
     meta << metaToken("upAxis", QStringLiteral("Y"));
     m_sink.stage(meta);
     if (std::any_of(m_shapes.cbegin(), m_shapes.cend(), [](const Shape &shape) { return shape.users > 1; })) {
-        m_sink.open(UsdSpec::Class, "Scope", "Meshes", {});
+        m_sink.open(UsdOpening::Class, "Scope", "Meshes", {});
         for (const Shape &shared : std::as_const(m_shapes)) {
             if (shared.users < 2)
                 continue;
-            m_sink.open(UsdSpec::Def, "Mesh", shared.name, {});
+            m_sink.open(UsdOpening::Def, "Mesh", shared.name, {});
             shape(shared);
             m_sink.close();
         }
         m_sink.close();
     }
-    m_sink.open(UsdSpec::Def, "Xform", "Scene", {});
+    m_sink.open(UsdOpening::Def, "Xform", "Scene", {});
     if (!m_materials.isEmpty()) {
-        m_sink.open(UsdSpec::Def, "Scope", "Materials", {});
+        m_sink.open(UsdOpening::Def, "Scope", "Materials", {});
         for (const Material &one : std::as_const(m_materials))
             material(one);
         m_sink.close();
@@ -1040,8 +1041,8 @@ void Writer::tokens(bool custom, bool uniform, QByteArrayView name, const QStrin
 
 void Writer::matrices(QByteArrayView name, const std::vector<Place> &all) {
     // USD's matrices work on rows, so a place lies on its side there.
-    UsdValue value;
-    value.kind = UsdValue::Kind::Matrices;
+    UsdSent value;
+    value.kind = UsdSent::Kind::Matrices;
     for (const Place &place : all)
         value.matrices << matrixOf(place);
     field(false, true, UsdType::Matrix4d, true, name, value);
@@ -1051,7 +1052,7 @@ void Writer::matrices(QByteArrayView name, const std::vector<Place> &all) {
 // meshes in these rows shows. With no bones at all it has one that never moves,
 // as a skeleton without joints is none.
 void Writer::skeleton(const QByteArray &path, const Bones &rig, const QVector<int> &shaped) {
-    m_sink.open(UsdSpec::Def, "Skeleton", "Skeleton", {metaSchemas({QStringLiteral("SkelBindingAPI")})});
+    m_sink.open(UsdOpening::Def, "Skeleton", "Skeleton", {metaSchemas({QStringLiteral("SkelBindingAPI")})});
     QStringList paths, names, ids, parents;
     std::vector<Place> bound;
     QVector<float> lengths;
@@ -1101,7 +1102,7 @@ void Writer::skeleton(const QByteArray &path, const Bones &rig, const QVector<in
         frames = std::max(frames, m_shown[joint.row].size());
     if (frames > 0 || !shapes.isEmpty()) {
         m_sink.relationship("skel:animationSource", {path + "/Skeleton/Motion"}, false);
-        m_sink.open(UsdSpec::Def, "SkelAnimation", "Motion", {});
+        m_sink.open(UsdOpening::Def, "SkelAnimation", "Motion", {});
         tokens(false, true, "joints", paths);
         QVector<Local> shown;
         for (qsizetype i = 0; i < frames; ++i) {
@@ -1138,7 +1139,7 @@ void Writer::skeleton(const QByteArray &path, const Bones &rig, const QVector<in
 
 // A SkelRoot with its skeleton; what follows it comes next.
 void Writer::startBones(const Bones &rig) {
-    m_sink.open(UsdSpec::Def, "SkelRoot", rig.name, {metaString("displayName", rig.called)});
+    m_sink.open(UsdOpening::Def, "SkelRoot", rig.name, {metaString("displayName", rig.called)});
     if (!rig.meshes.isEmpty()) {
         // Around all that follow it, wherever they go.
         const auto around = [&](qsizetype frame) {
@@ -1180,8 +1181,8 @@ void Writer::skinOf(int row) {
     const QByteArray root = node.skinned ? "/Scene/" + m_rigs[skin.rig].name : pathOf(row) + '/' + node.name;
     m_sink.relationship("skel:skeleton", {root + "/Skeleton"}, false);
     if (node.skinned) {
-        UsdValue bound;
-        bound.kind = UsdValue::Kind::Matrix;
+        UsdSent bound;
+        bound.kind = UsdSent::Kind::Matrix;
         bound.matrix = objectTransform(m_objects[row]);
         field(false, false, UsdType::Matrix4d, false, "primvars:skel:geomBindTransform", bound);
         // As many for each point as the most any has.
@@ -1249,7 +1250,7 @@ void Writer::blendShapes(int row, const QByteArray &path) {
                 normalOffsets[i] = turned[points[i]];
             indices[i] = points[i];
         }
-        m_sink.open(UsdSpec::Def, "BlendShape", names[s], {metaString("displayName", mesh.shapes[s].name)});
+        m_sink.open(UsdOpening::Def, "BlendShape", names[s], {metaString("displayName", mesh.shapes[s].name)});
         field(false, true, UsdType::Vector3f, true, "offsets", usdVec3s(offsets));
         if (on.points)
             field(false, true, UsdType::Vector3f, true, "normalOffsets", usdVec3s(normalOffsets));
@@ -1309,7 +1310,7 @@ void Writer::material(const Material &material) {
     QVector<UsdMeta> meta;
     if (material.look.part > 0)
         meta << metaString("displayName", material.look.name);
-    m_sink.open(UsdSpec::Def, "Material", name, meta);
+    m_sink.open(UsdOpening::Def, "Material", name, meta);
     m_sink.connection(UsdType::Token, "outputs:surface", "/Scene/Materials/" + name + "/Surface.outputs:surface");
     // What a UsdPreviewSurface has no place for, or, as with glass, mixes with
     // something else.
@@ -1325,7 +1326,7 @@ void Writer::material(const Material &material) {
     for (const LayerColor &layer : layerColors())
         if (kept(layer.name))
             field(true, false, UsdType::Color3f, false, "userProperties:omablend:" + layer.name.toLatin1(), usdVec3(linear(layers.*layer.value)));
-    m_sink.open(UsdSpec::Def, "Shader", "Surface", {});
+    m_sink.open(UsdOpening::Def, "Shader", "Surface", {});
     field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPreviewSurface")));
     const auto from = [&](UsdType type, QByteArrayView input, const char *output) {
         m_sink.connection(type, input, "/Scene/Materials/" + name + '/' + output);
@@ -1371,7 +1372,7 @@ void Writer::material(const Material &material) {
     field(false, false, UsdType::Token, false, "outputs:surface", {});
     m_sink.close();
     if (maps.any()) {
-        m_sink.open(UsdSpec::Def, "Shader", "Coordinates", {});
+        m_sink.open(UsdOpening::Def, "Shader", "Coordinates", {});
         field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPrimvarReader_float2")));
         field(false, false, UsdType::String, false, "inputs:varname", usdString(QStringLiteral("st")));
         field(false, false, UsdType::Float2, false, "outputs:result", {});
@@ -1406,7 +1407,7 @@ void Writer::material(const Material &material) {
 template <typename Of>
 void Writer::image(const Material &material, const char *name, const QString &file, const char *space, UsdType output, const char *outputName, const Of &scale,
                    const char *second) {
-    m_sink.open(UsdSpec::Def, "Shader", name, {});
+    m_sink.open(UsdOpening::Def, "Shader", name, {});
     field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdUVTexture")));
     field(false, false, UsdType::Asset, false, "inputs:file", usdAsset(file));
     field(false, false, UsdType::Token, false, "inputs:sourceColorSpace", usdToken(QString::fromLatin1(space)));
@@ -1427,7 +1428,7 @@ void Writer::image(const Material &material, const char *name, const QString &fi
 void Writer::startObject(int row) {
     const SceneObject &object = m_objects[row];
     const Node &node = m_nodes[row];
-    m_sink.open(UsdSpec::Def, "Xform", node.name, {metaString("displayName", object.name)});
+    m_sink.open(UsdOpening::Def, "Xform", node.name, {metaString("displayName", object.name)});
     field(true, false, UsdType::String, false, "userProperties:omablend:id", usdString(object.key));
     field(true, false, UsdType::String, false, "userProperties:omablend:name", usdString(object.name));
     // What the file's own tree doesn't say of whose child it is.
@@ -1550,7 +1551,7 @@ void Writer::light(int row) {
     if (!object.castsShadow)
         schemas << QStringLiteral("ShadowAPI");
     const char *type = sun ? "DistantLight" : !panel ? "SphereLight" : object.panel.disc ? "DiskLight" : "RectLight";
-    m_sink.open(UsdSpec::Def, type, m_nodes[row].name, schemas.isEmpty() ? QVector<UsdMeta>{} : QVector<UsdMeta>{metaSchemas(schemas)});
+    m_sink.open(UsdOpening::Def, type, m_nodes[row].name, schemas.isEmpty() ? QVector<UsdMeta>{} : QVector<UsdMeta>{metaSchemas(schemas)});
     varying(false, false, UsdType::Color3f, "inputs:color", row, [](const Pose &pose) { return linear(pose.color); });
     // See usdexport.h for where these come from.
     const float share = float(sun ? M_PI : panel ? 5 * M_PI : 4 * M_PI * lampReach2 / (1 + lampReach2 / LightLevel::fadeDistance2));
@@ -1587,7 +1588,7 @@ void Writer::camera(int row) {
     constexpr float width = 0.36f;
     const float height = width / m_stage.aspect;
     const auto length = [height](const Pose &pose) { return height / 2 / std::tan(qDegreesToRadians(pose.fieldOfView) / 2); };
-    m_sink.open(UsdSpec::Def, "Camera", m_nodes[row].name, {});
+    m_sink.open(UsdOpening::Def, "Camera", m_nodes[row].name, {});
     field(false, false, UsdType::Float2, false, "clippingRange", usdVec2({0.01f, 10000}));
     varying(false, false, UsdType::Float, "focalLength", row, length);
     // How wide the lens is open, as a share of its length; 0 is no blur.
@@ -1621,7 +1622,7 @@ void Writer::surface(int row) {
     // How much of its shapes shows is told by a skeleton, so one that only has
     // shapes gets one that never moves, and both are in a SkelRoot.
     if (node.shaped) {
-        m_sink.open(UsdSpec::Def, "SkelRoot", node.name, {});
+        m_sink.open(UsdOpening::Def, "SkelRoot", node.name, {});
         const Skin &skin = *m_skins.constFind(row);
         const Points extent = extentOf(shapedBy(mesh.mesh, skin.rest).vertices);
         sampled(false, false, UsdType::Float3, true, "extent", extent, skin.extents.size(), [&](qsizetype i) { return skin.extents[i]; });
@@ -1640,7 +1641,7 @@ void Writer::surface(int row) {
         metadata[0].tokens << QStringLiteral("SkelBindingAPI");
     if (mesh.users > 1)
         metadata << metaReference("/Meshes/" + mesh.name);
-    m_sink.open(UsdSpec::Def, "Mesh", node.name, metadata);
+    m_sink.open(UsdOpening::Def, "Mesh", node.name, metadata);
     m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node.materials.first()].name}, false);
     visibility(row);
     if (leads && !node.shaped) {
@@ -1654,7 +1655,7 @@ void Writer::surface(int row) {
     // The pieces of a shared one are there already, and what each is of is the
     // object's own.
     for (qsizetype i = 0; mesh.users > 1 && i < mesh.parts.size(); ++i) {
-        m_sink.open(UsdSpec::Over, QByteArrayView(), "Part_" + QByteArray::number(mesh.parts[i]), {metaSchemas({QStringLiteral("MaterialBindingAPI")})});
+        m_sink.open(UsdOpening::Over, QByteArrayView(), "Part_" + QByteArray::number(mesh.parts[i]), {metaSchemas({QStringLiteral("MaterialBindingAPI")})});
         m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node.materials[i]].name}, false);
         m_sink.close();
     }
@@ -1791,7 +1792,7 @@ void Writer::subsets(const Shape &shape, const Node *node) {
         for (qsizetype f = 0; f < shape.ofFaces.size(); ++f)
             if (shape.ofFaces[f] == part)
                 faces << int(f);
-        m_sink.open(UsdSpec::Def, "GeomSubset", "Part_" + QByteArray::number(part),
+        m_sink.open(UsdOpening::Def, "GeomSubset", "Part_" + QByteArray::number(part),
                     node ? QVector<UsdMeta>{metaSchemas({QStringLiteral("MaterialBindingAPI")})} : QVector<UsdMeta>{});
         if (node)
             m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node->materials[i]].name}, false);
@@ -1859,8 +1860,8 @@ void Writer::coordinates(const Shape &shape) {
     laid.reserve(shape.mesh.faces.cornerCount());
     for (const QVector<QVector2D> &face : corners)
         laid += face;
-    UsdValue st;
-    st.kind = UsdValue::Kind::Vec2s;
+    UsdSent st;
+    st.kind = UsdSent::Kind::Vec2s;
     st.vec2s = laid;
     field(false, false, UsdType::TexCoord2f, true, "primvars:st", st, {metaToken("interpolation", QStringLiteral("faceVarying"))});
 }
@@ -1884,30 +1885,30 @@ void Writer::attribute(const PolyMesh &mesh, const Attribute &attribute, QSet<QS
     const int width = attribute.width();
     const qsizetype count = attribute.values.size() / width;
     const float *values = attribute.values.constData();
-    UsdValue made;
+    UsdSent made;
     if (attribute.type == AttributeType::Flag) {
-        made.kind = UsdValue::Kind::Bools;
+        made.kind = UsdSent::Kind::Bools;
         for (qsizetype i = 0; i < count; ++i)
             made.flags << char(values[i * width] != 0);
     } else if (attribute.type == AttributeType::Whole) {
-        made.kind = UsdValue::Kind::Ints;
+        made.kind = UsdSent::Kind::Ints;
         constexpr double low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
         for (qsizetype i = 0; i < count; ++i)
             made.ints << int(std::clamp(std::round(double(values[i * width])), low, high));
     } else if (width == 1) {
-        made.kind = UsdValue::Kind::Floats;
+        made.kind = UsdSent::Kind::Floats;
         for (qsizetype i = 0; i < count; ++i)
             made.floats << values[i];
     } else if (width == 2) {
-        made.kind = UsdValue::Kind::Vec2s;
+        made.kind = UsdSent::Kind::Vec2s;
         for (qsizetype i = 0; i < count; ++i)
             made.vec2s << QVector2D(values[i * 2], values[i * 2 + 1]);
     } else if (width == 3) {
-        made.kind = UsdValue::Kind::Vec3s;
+        made.kind = UsdSent::Kind::Vec3s;
         for (qsizetype i = 0; i < count; ++i)
             made.vec3s << QVector3D(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);
     } else {
-        made.kind = UsdValue::Kind::Vec4s;
+        made.kind = UsdSent::Kind::Vec4s;
         for (qsizetype i = 0; i < count; ++i)
             made.vec4s << QVector4D(values[i * width], values[i * width + 1], values[i * width + 2], values[i * width + 3]);
     }
@@ -2043,6 +2044,10 @@ bool sendBeside(QSaveFile *file, const QVector<SceneObject> &objects, const UsdS
         *why = detail;
         return {};
     };
+    if (file->fileName().endsWith(QLatin1String(".usdc"), Qt::CaseInsensitive)) {
+        UsdcFile crate(file);
+        return sendUsd(crate, objects, stage, place, leftOut) && why->isEmpty();
+    }
     const SceneSink sink = [&](QByteArrayView piece) { return why->isEmpty() && file->write(piece.data(), piece.size()) == piece.size(); };
     return sendUsda(sink, objects, stage, place, leftOut) && why->isEmpty();
 }

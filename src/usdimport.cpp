@@ -1984,8 +1984,10 @@ bool Reader::keysOf(int row, const std::vector<double> &frames, double speed, do
         if (carried) {
             Place undone;
             if (!inverse(worldAt(aboveLink, time), &undone)) {
-                // Squashed flat, it can't say where others are under it.
+                // Squashed flat, it can't say where others are under it. This one goes
+                // by itself from here on, or the same would be found again without end.
                 object.parent = 0;
+                m_items[size_t(row)].above = -1;
                 return keysOf(row, frames, speed, shift);
             }
             at = m_links[size_t(aboveLink)].rest * undone * at;

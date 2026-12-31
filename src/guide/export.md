@@ -105,6 +105,9 @@ in one collection alone:
   materials or visibility, keeps its own frame rate, and makes a USD sun
   four times too bright: divide its strength by 4 there. The environment
   isn't in the file, so a scene lit by it alone is dark there.
+- `.usdc` is that same USD as a crate, the binary form: smaller than the text,
+  and read without parsing it. Images still go in `textures` beside it, and
+  `--json` reports it as the others do.
 - `.usdz` is the same USD with its images in one file, to send to someone.
   Of either, `leftOut` in `--json` (and stderr) has a sentence for each kind
   of thing left out or changed, and for sheen and subsurface, which are kept

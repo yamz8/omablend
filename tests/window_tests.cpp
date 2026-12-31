@@ -514,9 +514,9 @@ private slots:
         w.click(w.item("menu_Ctrl+E"));
         QTRY_VERIFY(w.window->findChild<QObject *>("exportMenu")->property("opened").toBool());
         // Its last format has a digit too, and the keyboard stays with it.
-        w.key(Qt::Key_5);
+        w.key(Qt::Key_6);
         QTRY_COMPARE(w.picker.last(), QString("export"));
-        QVERIFY(w.picker.suggested.last().endsWith("usdz"));
+        QVERIFY2(w.picker.suggested.last().endsWith("usdc"), qPrintable(w.picker.suggested.last()));
         w.picker.dismiss();
         QTRY_VERIFY(w.idle());
         QVERIFY(w.clean());
