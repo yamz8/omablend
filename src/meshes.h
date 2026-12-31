@@ -138,3 +138,16 @@ void layTangents(Mesh *mesh);
 
 // triangulate(makePrimitive(kind)).
 Mesh makeMesh(const QString &kind);
+
+// One shape of letter, and where each copy of it stands, in the text's own
+// space. Drawn instead of the whole mesh when a text is long: the letters are
+// the same shape, so the picture is the mesh's and the points are held once.
+struct LetterRun {
+    PolyMesh glyph;
+    QVector<QVector3D> places;
+};
+// Empty when the mesh isn't a text, or is short enough that drawing it whole
+// is as cheap, or when OMABLEND_WHOLE_TEXT is set so a picture can be compared
+// with the letters drawn apart. A letter's points are shared by every text that
+// draws that letter at the same size.
+QVector<LetterRun> letterRuns(const PolyMesh &mesh);

@@ -5,7 +5,9 @@
 #include <utility>
 
 #include "materialparts.h"
+#include "objectgroups.h"
 #include "sculpttool.h"
+#include "text.h"
 #include "texcoords.h"
 
 namespace {
@@ -479,6 +481,62 @@ void MeshGeometry::draw(const Mesh &triangles) {
     putAll(this, triangles, floatsIn(triangles), mirrors(m_scale), [&](float *out, qsizetype i) { return write(out, triangles, i); });
     layOut(this, triangles);
     update();
+}
+
+GlyphList::GlyphList(QObject *parent) : QAbstractListModel(parent) {}
+
+int GlyphList::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : int(m_runs.size()); }
+
+QVariant GlyphList::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_runs.size())
+        return {};
+    const Run &run = m_runs.at(index.row());
+    if (role == Qt::UserRole + 1)
+        return QVariant::fromValue(run.glyph);
+    if (role == Qt::UserRole + 2)
+        return QVariant::fromValue(run.places);
+    return {};
+}
+
+QHash<int, QByteArray> GlyphList::roleNames() const {
+    return {{Qt::UserRole + 1, "glyphMesh"}, {Qt::UserRole + 2, "glyphPlaces"}};
+}
+
+void GlyphList::setMesh(const QVariant &value) {
+    const PolyMesh mesh = value.value<PolyMesh>();
+    const QVector<LetterRun> runs = letterRuns(mesh);
+    if (runs.isEmpty() && !m_active)
+        return;
+    beginResetModel();
+    // Models may be drawing from the old places until the list has been reset.
+    const QVector<Run> before = std::exchange(m_runs, {});
+    for (const LetterRun &run : runs) {
+        if (run.glyph.vertices.isEmpty() || run.places.isEmpty())
+            continue;
+        // InstanceTable's parent is a 3D object; this list is not one, so the
+        // table is owned here as a plain QObject.
+        auto *table = new InstanceTable;
+        table->setParent(this);
+        std::vector<InstanceTable::Entry> entries;
+        entries.reserve(size_t(run.places.size()));
+        for (const QVector3D &at : run.places)
+            entries.push_back(InstanceTable::entry(at, {}, {1, 1, 1}, Qt::white));
+        table->put(entries);
+        Run made;
+        made.glyph = run.glyph;
+        made.places = table;
+        m_runs.append(made);
+    }
+    const bool on = !m_runs.isEmpty();
+    endResetModel();
+    for (const Run &run : before)
+        run.places->deleteLater();
+    if (on != m_active) {
+        m_active = on;
+        emit activeChanged();
+    } else {
+        m_active = on;
+    }
 }
 
 void putSurface(QQuick3DGeometry *geometry, const Mesh &triangles) {

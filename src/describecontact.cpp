@@ -1,9 +1,12 @@
 #include "describeparts.h"
 
+#include <QHash>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <numeric>
 #include <unordered_map>
@@ -16,6 +19,13 @@
 // What touches, overlaps and rests on what, part by part.
 
 using namespace describing;
+
+namespace {
+std::atomic<qint64> comparisons{0};
+}
+
+qint64 describing::describeComparisons() { return comparisons.load(); }
+void describing::resetDescribeComparisons() { comparisons.store(0); }
 
 namespace {
 
@@ -193,6 +203,7 @@ PairResult compareParts(const Shape &a, int i, const Shape &b, int j, float tol,
 } // namespace
 
 PairResult compare(const Shape &a, const Shape &b, double pairBudget, double mostParts) {
+    comparisons.fetch_add(1);
     const float tol = toleranceOf(a, b);
     PairResult result;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
@@ -502,6 +513,68 @@ std::vector<int> firstInPlace(const QVector<Shape> &shapes) {
 
 } // namespace
 
+namespace {
+
+// Copies of one shape that differ only by where they stand meet in the same
+// way, so a row of them is compared once per distance, not once per pair. The
+// where-box is moved with them; the depth is not, it is how far. The turn is
+// the nine numbers of each 3x3, not a hash of them, so two that are not the
+// same way are never taken for one. The slide is left as it is: pairs come
+// with the lower index first, and swapping them would be a different meeting.
+struct SlideKey {
+    const Cast *a = nullptr;
+    const Cast *b = nullptr;
+    std::array<quint32, 9> turnA{}, turnB{};
+    quint32 dx = 0, dy = 0, dz = 0;
+    bool operator==(const SlideKey &other) const {
+        return a == other.a && b == other.b && turnA == other.turnA && turnB == other.turnB && dx == other.dx && dy == other.dy && dz == other.dz;
+    }
+};
+quint32 bitsOf(float value) {
+    quint32 bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+std::array<quint32, 9> turnBits(const QMatrix4x4 &place) {
+    std::array<quint32, 9> bits{};
+    int n = 0;
+    for (int column = 0; column < 3; ++column)
+        for (int row = 0; row < 3; ++row)
+            bits[size_t(n++)] = bitsOf(place(row, column));
+    return bits;
+}
+SlideKey slideKey(const Shape &a, const Shape &b) {
+    SlideKey key;
+    key.a = a.cast.get();
+    key.b = b.cast.get();
+    key.turnA = turnBits(a.transform);
+    key.turnB = turnBits(b.transform);
+    key.dx = bitsOf(b.transform(0, 3) - a.transform(0, 3));
+    key.dy = bitsOf(b.transform(1, 3) - a.transform(1, 3));
+    key.dz = bitsOf(b.transform(2, 3) - a.transform(2, 3));
+    return key;
+}
+size_t qHash(const SlideKey &key, size_t seed = 0) {
+    seed = qHashMulti(seed, quint64(reinterpret_cast<uintptr_t>(key.a)), quint64(reinterpret_cast<uintptr_t>(key.b)), key.dx, key.dy, key.dz);
+    for (quint32 bits : key.turnA)
+        seed = qHashMulti(seed, bits);
+    for (quint32 bits : key.turnB)
+        seed = qHashMulti(seed, bits);
+    return seed;
+}
+QVector3D originOf(const Shape &shape) { return QVector3D(shape.transform(0, 3), shape.transform(1, 3), shape.transform(2, 3)); }
+struct SlideHeld {
+    PairContact contact;
+    QVector3D origin;
+};
+PairContact moved(PairContact contact, const QVector3D &by) {
+    contact.result.where.min += by;
+    contact.result.where.max += by;
+    return contact;
+}
+
+} // namespace
+
 void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
               const std::function<void(int a, int b, const PairContact &)> &tell, bool resting) {
     // Counted whether listed or not, so a pair gets the same answer with
@@ -515,20 +588,43 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
     constexpr qsizetype stretch = 1 << 16;
     std::vector<PairContact> contacts(size_t(std::min(stretch, pairs.size())));
     // Copies left in one place meet each other, and all else, in the same way, so
-    // a thousand of them are compared once and not half a million times.
+    // a thousand of them are compared once and not half a million times. Two
+    // casts slid apart, as a row of the same array, meet as the first of that
+    // slide does: the where-box moves with them and nothing else does. A pair
+    // with no cast, or only one, is the first of those in one place, as before.
     const std::vector<int> first = firstInPlace(shapes);
     std::vector<qsizetype> alike(contacts.size()), distinct;
+    std::vector<QVector3D> origin(contacts.size());
+    std::vector<char> haveOrigin(contacts.size(), 0);
     std::unordered_map<quint64, qsizetype> compared;
+    QHash<SlideKey, SlideHeld> known;
     for (qsizetype from = 0; from < pairs.size(); from += stretch) {
         const qsizetype count = std::min(stretch, pairs.size() - from);
         std::fill(contacts.begin(), contacts.end(), PairContact());
+        std::fill(haveOrigin.begin(), haveOrigin.begin() + count, char(0));
         compared.clear();
         distinct.clear();
+        QHash<SlideKey, qsizetype> fresh;
         for (qsizetype i = 0; i < count; ++i) {
             const auto [a, b] = pairs[from + i];
             alike[size_t(i)] = i;
             if (!listed[a] && !listed[b])
                 continue;
+            if (shapes[a].cast && shapes[b].cast) {
+                const SlideKey key = slideKey(shapes[a], shapes[b]);
+                if (known.contains(key))
+                    continue;
+                const auto had = fresh.constFind(key);
+                if (had == fresh.constEnd()) {
+                    fresh.insert(key, i);
+                    haveOrigin[size_t(i)] = 1;
+                    origin[size_t(i)] = originOf(shapes[a]);
+                    distinct.push_back(i);
+                } else {
+                    alike[size_t(i)] = *had;
+                }
+                continue;
+            }
             const quint64 key = quint64(first[size_t(a)]) << 32 | quint64(first[size_t(b)]);
             alike[size_t(i)] = compared.try_emplace(key, i).first->second;
             if (alike[size_t(i)] == i)
@@ -547,8 +643,26 @@ void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pair
                 one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact, mostParts);
             }
         });
-        for (qsizetype i = 0; i < count; ++i)
-            tell(pairs[from + i].first, pairs[from + i].second, contacts[size_t(alike[size_t(i)])]);
+        for (auto it = fresh.cbegin(); it != fresh.cend(); ++it) {
+            const qsizetype i = it.value();
+            if (haveOrigin[size_t(i)])
+                known.insert(it.key(), SlideHeld{contacts[size_t(i)], origin[size_t(i)]});
+        }
+        for (qsizetype i = 0; i < count; ++i) {
+            const auto [a, b] = pairs[from + i];
+            if (!listed[a] && !listed[b]) {
+                tell(a, b, contacts[size_t(i)]);
+                continue;
+            }
+            if (shapes[a].cast && shapes[b].cast) {
+                const auto found = known.constFind(slideKey(shapes[a], shapes[b]));
+                if (found != known.constEnd()) {
+                    tell(a, b, moved(found->contact, originOf(shapes[a]) - found->origin));
+                    continue;
+                }
+            }
+            tell(a, b, contacts[size_t(alike[size_t(i)])]);
+        }
     }
 }
 

@@ -593,10 +593,31 @@ Item {
 
                 visible: (itemVisible || itemOutlined) && hasMesh
                 castsShadows: !itemOutlined
+                // A long text, when it isn't being sculpted or drawn as lines,
+                // is its letters: the same picture, held once per shape.
+                readonly property bool byLetter: letters.active && !itemParts.length && !sculpted && !inLines && !itemTexture.image && itemEmission <= 0
+                GlyphList { id: letters; mesh: itemMesh }
+                Q3D.Repeater3D {
+                    model: byLetter ? letters : 0
+                    delegate: Q3D.Model {
+                        required property var glyphMesh
+                        required property var glyphPlaces
+                        geometry: MeshGeometry {
+                            mesh: glyphMesh
+                            shading: itemShading
+                            texture: itemTexture
+                            kind: itemKind
+                            objectScale: itemScale
+                        }
+                        instancing: glyphPlaces
+                        materials: drawn
+                        castsShadows: !itemOutlined
+                    }
+                }
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
-                    mesh: itemParts.length ? undefined : itemMesh
+                    mesh: itemParts.length || byLetter ? undefined : itemMesh
                     shading: itemShading
                     texture: itemTexture
                     kind: itemKind

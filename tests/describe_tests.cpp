@@ -17,6 +17,7 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "describeparts.h"
 #include "meshes.h"
 #include "modifiers.h"
 #include "scenefile.h"
@@ -180,6 +181,26 @@ private slots:
         const QJsonArray min = cube.value("bounds").toObject().value("min").toArray();
         QCOMPARE(min[1].toDouble(), 0.0);
         QCOMPARE(min[0].toDouble(), -0.70711);
+    }
+
+    // A row of the same shape, each cutting into the next: one meeting is worked
+    // out and the others are it, moved along, with where it is moved as well.
+    void aRowIsComparedOnce() {
+        QJsonArray row;
+        for (int i = 0; i < 40; ++i)
+            row.append(item(QString("Block %1").arg(i), "cube", v3(0.75 * i, 0.5, 0)));
+        describing::resetDescribeComparisons();
+        const QJsonObject d = describe(row);
+        QVERIFY2(describing::describeComparisons() <= 4, qPrintable(QString::number(describing::describeComparisons())));
+        const QJsonArray overlaps = d.value("relations").toObject().value("overlaps").toArray();
+        QCOMPARE(overlaps.size(), 39);
+        for (const QJsonValue &one : overlaps) {
+            const QJsonObject where = one.toObject().value("where").toObject();
+            const QString first = one.toObject().value("a").toObject().value("name").toString(one.toObject().value("a").toString());
+            const int at = first.section(' ', 1).toInt();
+            QVERIFY2(std::abs(where.value("min").toArray()[0].toDouble() - (0.75 * at + 0.25)) < 1e-3, QJsonDocument(one.toObject()).toJson());
+            QVERIFY2(std::abs(where.value("max").toArray()[0].toDouble() - (0.75 * at + 0.5)) < 1e-3, QJsonDocument(one.toObject()).toJson());
+        }
     }
 
     // A child carried by its moving parent, at its own scale.

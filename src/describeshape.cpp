@@ -535,7 +535,19 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
     std::vector<Scaled> casts;
     std::vector<std::pair<int, int>> wanted; // Which row has which of the casts.
     QHash<const void *, QVector<int>> meshesAt;
+    // The same shape built apart, as two texts of the same words, or two arrays
+    // whose points were copied: told by a few of the points, then compared whole.
+    QHash<size_t, QVector<int>> meshesLike;
     std::map<std::array<float, 3>, QVector<int>> castsAt;
+    const auto contentHash = [](const PolyMesh &mesh) {
+        size_t hash = qHashMulti(0, mesh.vertices.size(), mesh.faces.size());
+        const qsizetype step = std::max<qsizetype>(1, mesh.vertices.size() / 16);
+        for (qsizetype i = 0; i < mesh.vertices.size(); i += step) {
+            const QVector3D &v = mesh.vertices.at(i);
+            hash = qHashMulti(hash, v.x(), v.y(), v.z());
+        }
+        return hash;
+    };
     for (int row : rows) {
         const SceneObject &object = objects[row];
         Shape &shape = made[row];
@@ -553,9 +565,16 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
             if (meshes[one].mesh.faces.isSameAs(mesh.faces) && meshes[one].mesh.vertices.size() == mesh.vertices.size())
                 which = one;
         if (which < 0) {
-            which = int(meshes.size());
+            QVector<int> &like = meshesLike[contentHash(mesh)];
+            for (int one : std::as_const(like))
+                if (meshes[one].mesh == mesh)
+                    which = one;
+            if (which < 0) {
+                which = int(meshes.size());
+                like << which;
+                meshes.push_back({mesh, nullptr});
+            }
             same << which;
-            meshes.push_back({mesh, nullptr});
         }
         const QVector3D scale = object.scale;
         const float largest = std::max({std::abs(scale.x()), std::abs(scale.y()), std::abs(scale.z())});
