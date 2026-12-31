@@ -11,6 +11,7 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "meshes.h"
 #include "modifiers.h"
 #include "parallel.h"
 #include "picking.h"
@@ -112,7 +113,7 @@ void joinHollows(Form &form, const QVector<Box> &boxes) {
 // The pieces of a mesh: vertices joined by sharing a face. Numbered in the
 // order their first faces come, so the original of an array is piece 0 and its
 // copies follow.
-std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
+std::shared_ptr<const Form> formOfMesh(const PolyMesh &mesh) {
     auto form = std::make_shared<Form>();
     form->mesh.vertices = mesh.vertices;
     form->mesh.faces = mesh.faces;
@@ -198,6 +199,176 @@ std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
     return form;
 }
 
+bool bendsNowhereInwards(const PolyMesh &mesh, const Piece &piece, bool inward, float longest);
+bool isFlatHull(const PolyMesh &mesh, const Piece &piece, float longest);
+
+// The glyph's pieces, and whether each is its own hull. A uniform scale does
+// not change that, so every copy of the letter can take the answer.
+struct GlyphMade {
+    std::shared_ptr<const Form> form;
+    std::vector<signed char> convex;
+};
+
+GlyphMade glyphMadeOf(const PolyMesh &glyph) {
+    GlyphMade made;
+    made.form = formOfMesh(glyph);
+    made.convex.assign(made.form->pieces.size(), 0);
+    for (size_t p = 0; p < made.form->pieces.size(); ++p) {
+        const Piece &piece = made.form->pieces[p];
+        if (piece.wall || (piece.closed && !piece.plain))
+            continue;
+        Box box;
+        for (int v : piece.points)
+            box.add(glyph.vertices[v]);
+        const QVector3D size = box.size();
+        const float longest = std::max({size.x(), size.y(), size.z(), 0.f});
+        const bool hull = piece.closed ? bendsNowhereInwards(glyph, piece, piece.inward, longest) : isFlatHull(glyph, piece, longest);
+        made.convex[p] = hull ? 1 : 0;
+    }
+    return made;
+}
+
+// A long text is the same few letters, each stood somewhere else. Measuring
+// every copy as a new shape is most of the time; the glyph, measured once,
+// has the same pieces. Empty when this mesh is not such a text, or the letters
+// do not land on it, in which case the whole mesh is measured as before.
+std::shared_ptr<const Form> formOfLetters(const PolyMesh &mesh) {
+    const QVector<LetterRun> runs = letterRuns(mesh);
+    if (runs.isEmpty())
+        return nullptr;
+    const Attribute *letters = nullptr;
+    for (const Attribute &one : mesh.attributes)
+        if (one.name == QStringLiteral("letter") && one.on == AttributeOn::Face && one.values.size() == mesh.faces.size())
+            letters = &one;
+    if (!letters)
+        return nullptr;
+    struct Glyph {
+        const LetterRun *run = nullptr;
+        std::shared_ptr<const Form> form;
+        std::vector<signed char> convex;
+    };
+    std::vector<Glyph> glyphs;
+    glyphs.reserve(size_t(runs.size()));
+    for (const LetterRun &run : runs) {
+        // A space is a letter with nothing to draw. It is not in the mesh.
+        if (run.glyph.vertices.isEmpty() || run.glyph.faces.isEmpty())
+            continue;
+        GlyphMade made = glyphMadeOf(run.glyph);
+        glyphs.push_back({&run, made.form, std::move(made.convex)});
+    }
+    const auto samePoint = [](const QVector3D &got, const QVector3D &want, const QVector3D &place) {
+        const float room = 1e-6f * (std::abs(place.x()) + std::abs(place.y()) + std::abs(place.z()) + 1.f);
+        return std::abs(got.x() - want.x()) <= room && std::abs(got.y() - want.y()) <= room && std::abs(got.z() - want.z()) <= room;
+    };
+    struct Span {
+        int face = 0, base = 0;
+        const Glyph *glyph = nullptr;
+    };
+    std::vector<Span> spans;
+    for (int f = 0; f < mesh.faces.size();) {
+        const float mark = letters->values.at(f);
+        int end = f + 1;
+        while (end < mesh.faces.size() && letters->values.at(end) == mark)
+            ++end;
+        const Glyph *found = nullptr;
+        int base = 0;
+        for (const Glyph &glyph : glyphs) {
+            if (glyph.run->glyph.faces.size() != end - f)
+                continue;
+            // The first face says where the glyph was appended. A different
+            // letter fails that, or the points, without walking every face.
+            const Face first = mesh.faces[f], local = glyph.run->glyph.faces[0];
+            if (first.size() != local.size() || first.isEmpty())
+                continue;
+            int at = first[0] - local[0];
+            bool fits = at >= 0;
+            for (int c = 1; c < first.size() && fits; ++c)
+                fits = first[c] - local[c] == at;
+            if (!fits || at + glyph.run->glyph.vertices.size() > mesh.vertices.size())
+                continue;
+            const QVector3D place = mesh.vertices[at] - glyph.run->glyph.vertices[0];
+            const qsizetype step = std::max<qsizetype>(1, glyph.run->glyph.vertices.size() / 4);
+            for (qsizetype v = 0; v < glyph.run->glyph.vertices.size() && fits; v += step)
+                fits = samePoint(mesh.vertices[at + int(v)], glyph.run->glyph.vertices[int(v)] + place, place);
+            if (!fits)
+                continue;
+            for (int i = f + 1; i < end && fits; ++i) {
+                const Face face = mesh.faces[i], own = glyph.run->glyph.faces[i - f];
+                if (face.size() != own.size()) {
+                    fits = false;
+                    break;
+                }
+                for (int c = 0; c < face.size() && fits; ++c)
+                    fits = face[c] - own[c] == at;
+            }
+            if (!fits)
+                continue;
+            found = &glyph;
+            base = at;
+            break;
+        }
+        if (!found)
+            return nullptr;
+        spans.push_back({f, base, found});
+        f = end;
+    }
+    auto form = std::make_shared<Form>();
+    form->mesh.vertices = mesh.vertices;
+    form->mesh.faces = mesh.faces;
+    // A piece holds a mutex, so it is built in place, not moved.
+    size_t count = 0;
+    for (const Span &span : spans)
+        count += span.glyph->form->pieces.size();
+    form->pieces = std::vector<Piece>(count);
+    struct Seen {
+        const Form *form;
+        int piece, at;
+    };
+    std::vector<Seen> seen;
+    size_t at = 0;
+    for (const Span &span : spans) {
+        const Form &glyph = *span.glyph->form;
+        for (int p = 0; p < int(glyph.pieces.size()); ++p, ++at) {
+            const Piece &from = glyph.pieces[size_t(p)];
+            Piece &piece = form->pieces[at];
+            piece.triangles = from.triangles;
+            piece.closed = from.closed;
+            piece.inward = from.inward;
+            piece.wall = from.wall;
+            piece.plain = from.plain;
+            piece.points.reserve(from.points.size());
+            for (int v : from.points)
+                piece.points << v + span.base;
+            piece.faces.reserve(from.faces.size());
+            for (int face : from.faces)
+                piece.faces << face + span.face;
+            piece.seams.reserve(from.seams.size());
+            for (const auto &seam : from.seams)
+                piece.seams << std::pair(seam.first + span.face, seam.second + span.face);
+            piece.rim.reserve(from.rim.size());
+            for (const auto &edge : from.rim)
+                piece.rim << std::pair(edge.first + span.base, edge.second + span.base);
+            piece.convex = p < int(span.glyph->convex.size()) ? span.glyph->convex[size_t(p)] : -1;
+            piece.like = -1;
+            for (const Seen &one : seen)
+                if (one.form == span.glyph->form.get() && one.piece == p) {
+                    piece.like = one.at;
+                    break;
+                }
+            if (piece.like < 0)
+                seen.push_back({span.glyph->form.get(), p, int(at)});
+            form->used += int(piece.points.size());
+        }
+    }
+    return form;
+}
+
+std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
+    if (std::shared_ptr<const Form> letters = formOfLetters(mesh))
+        return letters;
+    return formOfMesh(mesh);
+}
+
 // Whether a closed piece is its own hull: each two faces that share an edge lean
 // away from each other all the way round.
 bool bendsNowhereInwards(const PolyMesh &mesh, const Piece &piece, bool inward, float longest) {
@@ -263,6 +434,20 @@ std::shared_ptr<const Cast> castOf(const std::shared_ptr<const Form> &form, cons
     const PolyMesh mesh = scaled(form->mesh, scale);
     for (size_t p = 0; p < form->pieces.size(); ++p) {
         const Piece &piece = form->pieces[p];
+        // Whether a letter is its own hull was worked out on the glyph. An even
+        // scale that doesn't mirror leaves that so, and no copy is walked again.
+        const float ax = std::abs(scale.x()), ay = std::abs(scale.y()), az = std::abs(scale.z());
+        const bool uniform = std::abs(ax - ay) <= 1e-5f * std::max(1.f, ax) && std::abs(ay - az) <= 1e-5f * std::max(1.f, ay);
+        if (piece.convex >= 0 && uniform && !cast->mirrored) {
+            cast->pieces[p].convex = piece.convex == 1;
+            continue;
+        }
+        // A later copy of a letter bends as the first one does: the test does
+        // not care where the letter stands.
+        if (piece.like >= 0) {
+            cast->pieces[p].convex = cast->pieces[size_t(piece.like)].convex;
+            continue;
+        }
         if (piece.wall || (piece.closed && !piece.plain))
             continue;
         Box box;
@@ -461,35 +646,39 @@ QVector<QVector3D> worldVertices(const Shape &shape) {
 
 std::shared_ptr<const Placed> placedOf(const Shape &shape) {
     return shape.kept->of<Placed>(*shape.placed, [&] {
-        const Form &form = *shape.cast->form;
         Placed placed;
+        // Vertices only. A long text has thousands of letters and a question
+        // about one of them must not copy every letter's points and directions.
         placed.vertices = worldVertices(shape);
-        placed.pieces.resize(form.pieces.size());
-        for (size_t p = 0; p < form.pieces.size(); ++p) {
-            Placed::Piece &piece = placed.pieces[p];
-            const QVector<int> &points = form.pieces[p].points;
-            if (points.size() == placed.vertices.size()) {
-                piece.points = placed.vertices;
-            } else {
-                piece.points.reserve(points.size());
-                for (int v : points)
-                    piece.points << placed.vertices[v];
-            }
-            const auto ways = shape.kept->of<Cast::Ways>(shape.cast->pieces[p].ways, [&] {
-                const auto mesh = shape.kept->of<PolyMesh>(shape.cast->mesh, [&] { return scaled(form.mesh, shape.cast->scale); });
-                return waysOf(*shape.cast, *mesh, p);
-            });
-            piece.normals = ways->normals;
-            piece.edges = ways->edges;
-            piece.manyEdges = ways->manyEdges;
-            if (!shape.turn.isIdentity()) {
-                for (QVector<QVector3D> *list : {&piece.normals, &piece.edges})
-                    for (QVector3D &way : *list)
-                        way = shape.turn.mapVector(way);
-            }
-        }
         return placed;
     });
+}
+
+Placed::Piece placedPiece(const Shape &shape, int part) {
+    Placed::Piece piece;
+    const Form &form = *shape.cast->form;
+    const QVector<QVector3D> &vertices = placedOf(shape)->vertices;
+    const QVector<int> &points = form.pieces[size_t(part)].points;
+    if (points.size() == vertices.size()) {
+        piece.points = vertices;
+    } else {
+        piece.points.reserve(points.size());
+        for (int v : points)
+            piece.points << vertices[v];
+    }
+    const auto ways = shape.kept->of<Cast::Ways>(shape.cast->pieces[size_t(part)].ways, [&] {
+        const auto mesh = shape.kept->of<PolyMesh>(shape.cast->mesh, [&] { return scaled(form.mesh, shape.cast->scale); });
+        return waysOf(*shape.cast, *mesh, size_t(part));
+    });
+    piece.normals = ways->normals;
+    piece.edges = ways->edges;
+    piece.manyEdges = ways->manyEdges;
+    if (!shape.turn.isIdentity()) {
+        for (QVector<QVector3D> *list : {&piece.normals, &piece.edges})
+            for (QVector3D &way : *list)
+                way = shape.turn.mapVector(way);
+    }
+    return piece;
 }
 
 std::shared_ptr<const TriangleTree> surfaceOf(const Shape &shape, int part) {
@@ -591,9 +780,14 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
         }
         wanted.push_back({row, cast});
     }
-    const auto each = [](size_t count, const auto &work) {
+    qsizetype faces = 0;
+    for (const auto &one : meshes)
+        faces += one.mesh.faces.size();
+    // A handful of boxes is not worth a thread; a scene of long texts is.
+    const qsizetype least = faces >= 50000 ? 1 : 8;
+    const auto each = [&](size_t count, const auto &work) {
         std::atomic<size_t> next{0};
-        inRuns(qsizetype(count), 8, [&](qsizetype, qsizetype, int) {
+        inRuns(qsizetype(count), least, [&](qsizetype, qsizetype, int) {
             for (size_t i; (i = next++) < count;)
                 work(i);
         });
