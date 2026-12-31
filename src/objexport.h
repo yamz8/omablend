@@ -7,7 +7,11 @@
 
 // Wavefront OBJ export: one `o` group per object, its own mesh with the
 // object's transform applied, its faces as the polygons they are (a quad
-// stays a quad), the normals the viewport draws with, and a material per
+// stays a quad), the normals the viewport draws with, and `s` smoothing
+// groups for that same split, so a file read without the normals keeps it
+// (`s off` where every internal edge is sharp, one group where none is, and
+// more than one number on a face where a sharp edge sits inside a smooth run),
+// and a material per
 // object in an .mtl file beside the .obj carrying its colour, its roughness
 // and metallic (as Pr and Pm), its glow (as Ke), and its glass, coat and sheen
 // (as Ni, Tf, Pc, Pcr and Ps). What it can't have, objLeftOut() says. A textured object

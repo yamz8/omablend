@@ -1,5 +1,7 @@
 #include "usdexport.h"
 
+#include "usdawrite.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -72,21 +74,6 @@ QByteArray freeOf(const QString &name, QSet<QString> *taken) {
         free = QStringLiteral("%1_%2").arg(name).arg(n);
     taken->insert(free);
     return free.toLatin1();
-}
-
-QByteArray quoted(const QString &text) {
-    QByteArray out = "\"";
-    for (const char c : text.toUtf8()) {
-        if (c == '"' || c == '\\')
-            out += '\\', out += c;
-        else if (c == '\n')
-            out += "\\n";
-        else if (uchar(c) < 32 || c == 127)
-            out += "\\x" + QByteArray::number(uchar(c), 16).rightJustified(2, '0');
-        else
-            out += c;
-    }
-    return out + '"';
 }
 
 // Where a position and a rotation put an object, the angles being, as Qt
@@ -215,8 +202,8 @@ private:
 
 class Writer {
 public:
-    Writer(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place)
-        : m_objects(objects), m_stage(stage), m_place(place), m_out(sink) {}
+    Writer(UsdSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place)
+        : m_objects(objects), m_stage(stage), m_place(place), m_sink(sink) {}
     bool write();
     QStringList leftOut() const;
 
@@ -319,66 +306,50 @@ private:
     void joinBones();
     QVector3D boundScale(int row) const;
     Local localsAt(const Bones &rig, qsizetype frame) const;
-    void skeleton(int depth, const QByteArray &path, const Bones &rig, const QVector<int> &shaped);
-    void startBones(int depth, const Bones &rig);
-    void skinOf(int depth, int row);
-    void blendShapes(int depth, int row, const QByteArray &path);
+    void skeleton(const QByteArray &path, const Bones &rig, const QVector<int> &shaped);
+    void startBones(const Bones &rig);
+    void skinOf(int row);
+    void blendShapes(int row, const QByteArray &path);
     QByteArray pathOf(int row) const;
-    void words(int depth, QByteArrayView field, const QStringList &all);
-    void matrices(int depth, QByteArrayView field, const std::vector<Place> &all);
+    void tokens(bool custom, bool uniform, QByteArrayView name, const QStringList &all);
+    void matrices(QByteArrayView name, const std::vector<Place> &all);
     QStringList saidOfSkins() const;
     void nameShapes();
     QString imageNamed(const QString &path);
     int materialOf(int row, const WornMaterial &look, QHash<QString, QVector<int>> *known, QSet<QString> *taken);
     std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Material &material) const;
-    void line(int depth, QByteArrayView text);
-    void open(int depth, QByteArrayView prim, const QList<QByteArray> &metadata = {});
-    // A value, as a field has it.
-    void write(float number) { m_out.number(number); }
-    void write(const QVector3D &v);
-    void write(const QVector4D &v);
-    void write(const Points &all) { writeAll(all); }
-    void write(const QVector<QVector4D> &all) { writeAll(all); }
-    void write(const QVector<float> &all) { writeAll(all); }
-    template <typename Each>
-    void writeAll(const QVector<Each> &all);
-    void write(bool shown) { m_out.add(shown ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); }
-    template <typename Value>
-    void value(int depth, QByteArrayView field, const Value &value);
-    // What the field is at each frame, where it is ever anything but rest.
+    void field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, const QVector<UsdMeta> &meta = {});
     template <typename Value, typename At>
-    void samples(int depth, QByteArrayView field, const Value &rest, qsizetype count, const At &at);
-    // Both, for one that is worked out from the pose of the object in a row.
+    void sampled(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const Value &rest, qsizetype count, const At &at,
+                 const QVector<UsdMeta> &meta = {});
     template <typename Of>
-    void varying(int depth, QByteArrayView field, int row, const Of &of);
-    // For a material: a part's never changes, as keys are on the object's own.
+    void varying(bool custom, bool uniform, UsdType type, QByteArrayView name, int row, const Of &of);
     template <typename Of>
-    void varying(int depth, QByteArrayView field, const Material &material, const Of &of);
-    template <typename Entry>
-    void list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata = {});
+    void varying(bool custom, bool uniform, UsdType type, QByteArrayView name, const Material &material, const Of &of);
 
-    void material(int depth, const Material &material);
+    void material(const Material &material);
     template <typename Of>
-    void image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale, const char *second = nullptr);
-    void startObject(int depth, int row);
-    void visibility(int depth, int row);
-    void surface(int depth, int row);
-    void light(int depth, int row);
-    void camera(int depth, int row);
+    void image(const Material &material, const char *name, const QString &file, const char *space, UsdType output, const char *outputName, const Of &scale,
+               const char *second = nullptr);
+    void startObject(int row);
+    void visibility(int row);
+    void surface(int row);
+    void light(int row);
+    void camera(int row);
     float lampRadius() const;
-    void shape(int depth, const Shape &shape, int row = -1);
-    void subsets(int depth, const Shape &shape, const Node *node);
+    void shape(const Shape &shape, int row = -1);
+    void subsets(const Shape &shape, const Node *node);
     void bend(int row);
     Points pointsAt(int row, qsizetype i) const;
-    void normals(int depth, const Shape &shape, int row);
-    void coordinates(int depth, const Shape &shape);
-    void attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
-    void creases(int depth, const PolyMesh &mesh, const Attribute &attribute);
+    void normals(const Shape &shape, int row);
+    void coordinates(const Shape &shape);
+    void attribute(const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
+    void creases(const PolyMesh &mesh, const Attribute &attribute);
 
     const QVector<SceneObject> &m_objects;
     const UsdStage &m_stage;
     const UsdImagePlacer &m_place;
-    scenefile::TextOut m_out;
+    UsdSink &m_sink;
     QVector<Node> m_nodes;
     QVector<int> m_roots;
     QSet<QString> m_taken{QStringLiteral("Materials")}; // Names of prims under /Scene.
@@ -407,101 +378,134 @@ private:
     QStringList m_edgeAttributes, m_unfit;
 };
 
-void Writer::line(int depth, QByteArrayView text) {
-    // Objects may be nested deeper than a line is worth starting in.
-    m_out.spaces(4 * std::min(depth, 16));
-    m_out.add(text);
-    m_out.add('\n');
-}
+namespace {
 
-void Writer::open(int depth, QByteArrayView prim, const QList<QByteArray> &metadata) {
-    if (metadata.isEmpty()) {
-        line(depth, prim);
-    } else {
-        line(depth, prim.toByteArray() + " (");
-        for (const QByteArray &entry : metadata)
-            line(depth + 1, entry);
-        line(depth, ")");
-    }
-    line(depth, "{");
+UsdValue usdFloat(float value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Float;
+    out.number = value;
+    return out;
 }
-
-void Writer::write(const QVector3D &v) {
-    m_out.add('(');
-    m_out.number(v.x());
-    m_out.add(", ");
-    m_out.number(v.y());
-    m_out.add(", ");
-    m_out.number(v.z());
-    m_out.add(')');
+UsdValue usdBool(bool value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Bool;
+    out.boolean = value;
+    return out;
 }
-
-void Writer::write(const QVector4D &v) {
-    m_out.add('(');
-    for (int i = 0; i < 4; ++i) {
-        if (i)
-            m_out.add(", ");
-        m_out.number(v[i]);
-    }
-    m_out.add(')');
+UsdValue usdToken(const QString &text) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Token;
+    out.text = text;
+    return out;
 }
-
-template <typename Each>
-void Writer::writeAll(const QVector<Each> &all) {
-    m_out.add('[');
-    for (qsizetype i = 0; i < all.size(); ++i) {
-        if (i)
-            m_out.add(", ");
-        write(all[i]);
-    }
-    m_out.add(']');
+UsdValue usdString(const QString &text) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::String;
+    out.text = text;
+    return out;
 }
+UsdValue usdAsset(const QString &text) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Asset;
+    out.text = text;
+    return out;
+}
+UsdValue usdVis(bool shown) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Visibility;
+    out.boolean = shown;
+    return out;
+}
+UsdValue usdVec2(const QVector2D &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Vec2;
+    out.vec2 = value;
+    return out;
+}
+UsdValue usdVec3(const QVector3D &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Vec3;
+    out.vec3 = value;
+    return out;
+}
+UsdValue usdVec4(const QVector4D &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Vec4;
+    out.vec4 = value;
+    return out;
+}
+UsdValue usdVec3s(const QVector<QVector3D> &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Vec3s;
+    out.vec3s = value;
+    return out;
+}
+UsdValue usdVec4s(const QVector<QVector4D> &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Vec4s;
+    out.vec4s = value;
+    return out;
+}
+UsdValue usdFloats(const QVector<float> &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Floats;
+    out.floats = value;
+    return out;
+}
+UsdValue usdInts(const QVector<int> &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Ints;
+    out.ints = value;
+    return out;
+}
+UsdValue usdTokens(const QStringList &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Tokens;
+    out.texts = value;
+    return out;
+}
+UsdValue usdStrings(const QStringList &value) {
+    UsdValue out;
+    out.kind = UsdValue::Kind::Strings;
+    out.texts = value;
+    return out;
+}
+UsdValue box(float value) { return usdFloat(value); }
+UsdValue box(const QVector3D &value) { return usdVec3(value); }
+UsdValue box(const QVector4D &value) { return usdVec4(value); }
+UsdValue box(const Points &value) { return usdVec3s(value); }
+UsdValue box(const QVector<QVector4D> &value) { return usdVec4s(value); }
+UsdValue box(const QVector<float> &value) { return usdFloats(value); }
 
-template <typename Value>
-void Writer::value(int depth, QByteArrayView field, const Value &value) {
-    m_out.spaces(4 * std::min(depth, 16));
-    m_out.add(field);
-    m_out.add(" = ");
-    write(value);
-    m_out.add('\n');
+UsdMeta metaString(const char *key, const QString &text) { return {QByteArray(key), UsdMetaKind::String, false, text, 0, {}, {}}; }
+UsdMeta metaToken(const char *key, const QString &text) { return {QByteArray(key), UsdMetaKind::Token, false, text, 0, {}, {}}; }
+UsdMeta metaInt(const char *key, int value) { return {QByteArray(key), UsdMetaKind::Int, false, {}, value, {}, {}}; }
+UsdMeta metaSchemas(const QStringList &names) { return {QByteArray("apiSchemas"), UsdMetaKind::Tokens, true, {}, 0, names, {}}; }
+UsdMeta metaReference(const QByteArray &path) { return {QByteArray("references"), UsdMetaKind::Reference, true, {}, 0, {}, path}; }
+
+} // namespace
+
+void Writer::field(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, const QVector<UsdMeta> &meta) {
+    m_sink.attribute(custom, uniform, type, array, name, value, 0, 0, {}, meta);
 }
 
 template <typename Value, typename At>
-void Writer::samples(int depth, QByteArrayView field, const Value &rest, qsizetype count, const At &at) {
-    qsizetype same = 0;
-    while (same < count && at(same) == rest)
-        ++same;
-    if (same == count)
-        return;
-    m_out.spaces(4 * std::min(depth, 16));
-    m_out.add(field);
-    m_out.add(".timeSamples = {");
-    bool first = true;
-    for (qsizetype i = 0; i < count; ++i) {
-        // Of a stretch where nothing changes its two ends say it all.
-        if (i > 0 && i + 1 < count && at(i) == at(i - 1) && at(i) == at(i + 1))
-            continue;
-        m_out.add(first ? " " : ", ");
-        first = false;
-        m_out.number(m_stage.timing.first + int(i));
-        m_out.add(": ");
-        write(at(i));
-    }
-    m_out.add(" }\n");
+void Writer::sampled(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const Value &rest, qsizetype count, const At &at,
+                     const QVector<UsdMeta> &meta) {
+    m_sink.attribute(custom, uniform, type, array, name, box(rest), count ? m_stage.timing.first : 0, count, [&](qsizetype i) { return box(at(i)); }, meta);
 }
 
 template <typename Of>
-void Writer::varying(int depth, QByteArrayView field, int row, const Of &of) {
+void Writer::varying(bool custom, bool uniform, UsdType type, QByteArrayView name, int row, const Of &of) {
     const auto rest = of(restPose(m_objects[row]));
-    value(depth, field, rest);
     const QVector<Pose> &shown = m_shown[row];
-    samples(depth, field, rest, shown.size(), [&](qsizetype i) { return of(shown[i]); });
+    sampled(custom, uniform, type, false, name, rest, shown.size(), [&](qsizetype i) { return of(shown[i]); });
 }
 
 template <typename Of>
-void Writer::varying(int depth, QByteArrayView field, const Material &material, const Of &of) {
+void Writer::varying(bool custom, bool uniform, UsdType type, QByteArrayView name, const Material &material, const Of &of) {
     if (material.look.part == 0) {
-        varying(depth, field, material.row, of);
+        varying(custom, uniform, type, name, material.row, of);
         return;
     }
     Pose pose;
@@ -509,28 +513,7 @@ void Writer::varying(int depth, QByteArrayView field, const Material &material, 
     pose.metallic = material.look.material.metallic;
     pose.roughness = material.look.material.roughness;
     pose.emission = material.look.material.emission;
-    value(depth, field, of(pose));
-}
-
-template <typename Entry>
-void Writer::list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata) {
-    m_out.spaces(4 * std::min(depth, 16));
-    m_out.add(name);
-    m_out.add(" = [");
-    for (qsizetype i = 0; i < count; ++i) {
-        if (i)
-            m_out.add(", ");
-        entry(i);
-    }
-    m_out.add(']');
-    if (!metadata.isEmpty()) {
-        m_out.add(" (\n");
-        for (const QByteArray &said : metadata)
-            line(depth + 1, said);
-        line(depth, ")");
-    } else {
-        m_out.add('\n');
-    }
+    field(custom, uniform, type, false, name, box(of(pose)));
 }
 
 // Which rows are written, under which, and what each and its material is
@@ -704,74 +687,69 @@ bool Writer::write() {
     measure();
     joinBones();
     place();
-    m_out.add("#usda 1.0\n(\n    defaultPrim = \"Scene\"\n    doc = \"Omablend\"\n");
+    QVector<UsdMeta> meta{metaToken("defaultPrim", QStringLiteral("Scene")), metaString("doc", QStringLiteral("Omablend"))};
     if (isAnimated(m_objects)) {
         // A time is a frame, by its own number.
         const Timing &timing = m_stage.timing;
-        line(1, "endTimeCode = " + QByteArray::number(timing.last));
-        line(1, "framesPerSecond = " + QByteArray::number(timing.fps));
-        line(1, "metersPerUnit = 1");
-        line(1, "startTimeCode = " + QByteArray::number(timing.first));
-        line(1, "timeCodesPerSecond = " + QByteArray::number(timing.fps));
+        meta << metaInt("endTimeCode", timing.last) << metaInt("framesPerSecond", timing.fps) << metaInt("metersPerUnit", 1)
+             << metaInt("startTimeCode", timing.first) << metaInt("timeCodesPerSecond", timing.fps);
     } else {
-        line(1, "metersPerUnit = 1");
+        meta << metaInt("metersPerUnit", 1);
     }
-    line(1, "upAxis = \"Y\"");
-    m_out.add(")\n");
+    meta << metaToken("upAxis", QStringLiteral("Y"));
+    m_sink.stage(meta);
     if (std::any_of(m_shapes.cbegin(), m_shapes.cend(), [](const Shape &shape) { return shape.users > 1; })) {
-        m_out.add('\n');
-        open(0, "class Scope \"Meshes\"");
+        m_sink.open(UsdSpec::Class, "Scope", "Meshes", {});
         for (const Shape &shared : std::as_const(m_shapes)) {
             if (shared.users < 2)
                 continue;
-            open(1, "def Mesh \"" + shared.name + '"');
-            shape(2, shared);
-            line(1, "}");
+            m_sink.open(UsdSpec::Def, "Mesh", shared.name, {});
+            shape(shared);
+            m_sink.close();
         }
-        line(0, "}");
+        m_sink.close();
     }
-    m_out.add('\n');
-    open(0, "def Xform \"Scene\"");
+    m_sink.open(UsdSpec::Def, "Xform", "Scene", {});
     if (!m_materials.isEmpty()) {
-        open(1, "def Scope \"Materials\"");
+        m_sink.open(UsdSpec::Def, "Scope", "Materials", {});
         for (const Material &one : std::as_const(m_materials))
-            material(2, one);
-        line(1, "}");
+            material(one);
+        m_sink.close();
     }
     // Rows still to write, last first, and between them the ends of those
     // whose children are done; a chain of parents may be too long to call
     // down.
     struct Step {
-        int row, depth;
+        int row;
         bool end = false;
     };
     QVector<Step> steps;
-    const auto push = [&](const QVector<int> &rows, int depth) {
+    const auto push = [&](const QVector<int> &rows) {
         for (auto row = rows.crbegin(); row != rows.crend(); ++row)
-            steps.append({*row, depth});
+            steps.append(Step{*row});
     };
-    const auto writeUnder = [&](const QVector<int> &rows, int depth) {
-        push(rows, depth);
+    const auto writeUnder = [&](const QVector<int> &rows) {
+        push(rows);
         while (!steps.isEmpty()) {
             const Step step = steps.takeLast();
             if (step.end) {
-                line(step.depth, "}");
+                m_sink.close();
                 m_moved[step.row] = {};
                 continue;
             }
-            startObject(step.depth, step.row);
-            steps.append({step.row, step.depth, true});
-            push(m_nodes[step.row].children, step.depth + 1);
+            startObject(step.row);
+            steps.append(Step{step.row, true});
+            push(m_nodes[step.row].children);
         }
     };
-    writeUnder(m_roots, 1);
+    writeUnder(m_roots);
     for (const Bones &rig : std::as_const(m_rigs)) {
-        startBones(1, rig);
-        writeUnder(rig.meshes, 2);
-        line(1, "}");
+        startBones(rig);
+        writeUnder(rig.meshes);
+        m_sink.close();
     }
-    line(0, "}");
-    return m_out.finish();
+    m_sink.close();
+    return m_sink.finish();
 }
 
 // Finds how the mesh of this row goes with its bones and its shapes, if it can,
@@ -1056,34 +1034,24 @@ Writer::Local Writer::localsAt(const Bones &rig, qsizetype frame) const {
     return out;
 }
 
-void Writer::words(int depth, QByteArrayView field, const QStringList &all) {
-    list(depth, field, all.size(), [&](qsizetype i) { m_out.add(quoted(all[i])); });
+void Writer::tokens(bool custom, bool uniform, QByteArrayView name, const QStringList &all) {
+    field(custom, uniform, UsdType::Token, true, name, usdTokens(all));
 }
 
-void Writer::matrices(int depth, QByteArrayView field, const std::vector<Place> &all) {
-    list(depth, field, qsizetype(all.size()), [&](qsizetype i) {
-        // USD's work on rows, so they lie on their side there.
-        const Place &place = all[size_t(i)];
-        m_out.add("( ");
-        for (int column = 0; column < 4; ++column) {
-            m_out.add(column ? ", (" : "(");
-            for (int r = 0; r < 3; ++r) {
-                m_out.number(float(column < 3 ? place.m[r][column] : place.at[r]));
-                m_out.add(", ");
-            }
-            m_out.add(column < 3 ? "0)" : "1)");
-        }
-        m_out.add(" )");
-    });
+void Writer::matrices(QByteArrayView name, const std::vector<Place> &all) {
+    // USD's matrices work on rows, so a place lies on its side there.
+    UsdValue value;
+    value.kind = UsdValue::Kind::Matrices;
+    for (const Place &place : all)
+        value.matrices << matrixOf(place);
+    field(false, true, UsdType::Matrix4d, true, name, value);
 }
 
 // The joints with how they stand and move, and how much of each shape of the
 // meshes in these rows shows. With no bones at all it has one that never moves,
 // as a skeleton without joints is none.
-void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const QVector<int> &shaped) {
-    m_out.add('\n');
-    open(depth, "def Skeleton \"Skeleton\"", {"prepend apiSchemas = [\"SkelBindingAPI\"]"});
-    ++depth;
+void Writer::skeleton(const QByteArray &path, const Bones &rig, const QVector<int> &shaped) {
+    m_sink.open(UsdSpec::Def, "Skeleton", "Skeleton", {metaSchemas({QStringLiteral("SkelBindingAPI")})});
     QStringList paths, names, ids, parents;
     std::vector<Place> bound;
     QVector<float> lengths;
@@ -1110,23 +1078,21 @@ void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const
         bound.emplace_back();
         still = {{QVector3D()}, {QVector3D(1, 1, 1)}, {QVector4D(1, 0, 0, 0)}, {Place()}};
     }
-    const auto tokens = [&](QByteArrayView field, const QStringList &all) { words(depth, field, all); };
-    tokens("uniform token[] joints", paths);
-    matrices(depth, "uniform matrix4d[] bindTransforms", bound);
-    matrices(depth, "uniform matrix4d[] restTransforms", still.whole);
+    tokens(false, true, "joints", paths);
+    matrices("bindTransforms", bound);
+    matrices("restTransforms", still.whole);
     if (!rig.joints.isEmpty()) {
-        words(depth, "custom string[] userProperties:omablend:names", names);
-        words(depth, "custom string[] userProperties:omablend:ids", ids);
+        field(true, false, UsdType::String, true, "userProperties:omablend:names", usdStrings(names));
+        field(true, false, UsdType::String, true, "userProperties:omablend:ids", usdStrings(ids));
         if (odd)
-            words(depth, "custom string[] userProperties:omablend:parents", parents);
-        value(depth, "custom float[] userProperties:omablend:lengths", lengths);
+            field(true, false, UsdType::String, true, "userProperties:omablend:parents", usdStrings(parents));
+        field(true, false, UsdType::Float, true, "userProperties:omablend:lengths", usdFloats(lengths));
     } else {
         // So that reading it back makes no bone of it.
-        words(depth, "custom string[] userProperties:omablend:ids", {QString()});
+        field(true, false, UsdType::String, true, "userProperties:omablend:ids", usdStrings({QString()}));
     }
 
     QStringList shapes;
-    QVector<QPair<int, qsizetype>> counts; // The rows, and how many each has.
     for (const int row : shaped)
         for (const QByteArray &name : m_shapeNames[row])
             shapes << QString::fromLatin1(name);
@@ -1134,11 +1100,9 @@ void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const
     for (const Joint &joint : rig.joints)
         frames = std::max(frames, m_shown[joint.row].size());
     if (frames > 0 || !shapes.isEmpty()) {
-        line(depth, "rel skel:animationSource = <" + path + "/Skeleton/Motion>");
-        m_out.add('\n');
-        open(depth, "def SkelAnimation \"Motion\"");
-        ++depth;
-        tokens("uniform token[] joints", paths);
+        m_sink.relationship("skel:animationSource", {path + "/Skeleton/Motion"}, false);
+        m_sink.open(UsdSpec::Def, "SkelAnimation", "Motion", {});
+        tokens(false, true, "joints", paths);
         QVector<Local> shown;
         for (qsizetype i = 0; i < frames; ++i) {
             shown << localsAt(rig, i);
@@ -1149,12 +1113,9 @@ void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const
                 if (QVector4D &turn = shown[i].turns[j]; QVector4D::dotProduct(turn, last[j]) < 0)
                     turn = -turn;
         }
-        value(depth, "float3[] translations", still.moves);
-        samples(depth, "float3[] translations", still.moves, frames, [&](qsizetype i) { return shown[i].moves; });
-        value(depth, "quatf[] rotations", still.turns);
-        samples(depth, "quatf[] rotations", still.turns, frames, [&](qsizetype i) { return shown[i].turns; });
-        value(depth, "half3[] scales", still.sizes);
-        samples(depth, "half3[] scales", still.sizes, frames, [&](qsizetype i) { return shown[i].sizes; });
+        sampled(false, false, UsdType::Float3, true, "translations", still.moves, frames, [&](qsizetype i) { return shown[i].moves; });
+        sampled(false, false, UsdType::Quatf, true, "rotations", still.turns, frames, [&](qsizetype i) { return shown[i].turns; });
+        sampled(false, false, UsdType::Half3, true, "scales", still.sizes, frames, [&](qsizetype i) { return shown[i].sizes; });
         if (!shapes.isEmpty()) {
             const auto weightsOf = [&](qsizetype frame) {
                 QVector<float> all;
@@ -1166,21 +1127,18 @@ void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const
                 }
                 return all;
             };
-            tokens("uniform token[] blendShapes", shapes);
+            tokens(false, true, "blendShapes", shapes);
             const QVector<float> rested = weightsOf(-1);
-            value(depth, "float[] blendShapeWeights", rested);
-            samples(depth, "float[] blendShapeWeights", rested, m_skins.constFind(shaped.first())->shown.size(), weightsOf);
+            sampled(false, false, UsdType::Float, true, "blendShapeWeights", rested, m_skins.constFind(shaped.first())->shown.size(), weightsOf);
         }
-        --depth;
-        line(depth, "}");
+        m_sink.close();
     }
-    line(depth - 1, "}");
+    m_sink.close();
 }
 
 // A SkelRoot with its skeleton; what follows it comes next.
-void Writer::startBones(int depth, const Bones &rig) {
-    m_out.add('\n');
-    open(depth, "def SkelRoot \"" + rig.name + '"', {"displayName = " + quoted(rig.called)});
+void Writer::startBones(const Bones &rig) {
+    m_sink.open(UsdSpec::Def, "SkelRoot", rig.name, {metaString("displayName", rig.called)});
     if (!rig.meshes.isEmpty()) {
         // Around all that follow it, wherever they go.
         const auto around = [&](qsizetype frame) {
@@ -1200,8 +1158,7 @@ void Writer::startBones(int depth, const Bones &rig) {
             return extentOf(corners);
         };
         const Points rest = around(-1);
-        value(depth + 1, "float3[] extent", rest);
-        samples(depth + 1, "float3[] extent", rest, m_skins.constFind(rig.meshes.first())->extents.size(), around);
+        sampled(false, false, UsdType::Float3, true, "extent", rest, m_skins.constFind(rig.meshes.first())->extents.size(), around);
     }
     QVector<int> shaped;
     QSet<QString> taken;
@@ -1213,52 +1170,56 @@ void Writer::startBones(int depth, const Bones &rig) {
         for (const ShapeKey &shape : std::as_const(m_shapes[m_nodes[row].shape].mesh.shapes))
             m_shapeNames[row] << freeOf(plainName(shape.name, QStringLiteral("Shape")), &taken);
     }
-    skeleton(depth + 1, "/Scene/" + rig.name, rig, shaped);
+    skeleton("/Scene/" + rig.name, rig, shaped);
 }
 
 // What ties a mesh to its skeleton.
-void Writer::skinOf(int depth, int row) {
+void Writer::skinOf(int row) {
     const Node &node = m_nodes[row];
     const Skin &skin = *m_skins.constFind(row);
     const QByteArray root = node.skinned ? "/Scene/" + m_rigs[skin.rig].name : pathOf(row) + '/' + node.name;
-    line(depth, "rel skel:skeleton = <" + root + "/Skeleton>");
+    m_sink.relationship("skel:skeleton", {root + "/Skeleton"}, false);
     if (node.skinned) {
-        const QMatrix4x4 stands = objectTransform(m_objects[row]);
-        QByteArray field = "matrix4d primvars:skel:geomBindTransform";
-        m_out.spaces(4 * std::min(depth, 16));
-        m_out.add(field + " = ( ");
-        for (int column = 0; column < 4; ++column) {
-            m_out.add(column ? ", (" : "(");
-            for (int r = 0; r < 4; ++r) {
-                m_out.number(stands(r, column));
-                m_out.add(r < 3 ? ", " : ")");
-            }
-        }
-        m_out.add(" )\n");
+        UsdValue bound;
+        bound.kind = UsdValue::Kind::Matrix;
+        bound.matrix = objectTransform(m_objects[row]);
+        field(false, false, UsdType::Matrix4d, false, "primvars:skel:geomBindTransform", bound);
         // As many for each point as the most any has.
         int width = 1;
         for (const auto &weights : skin.weights.weights)
             while (width < mostInfluences && weights[size_t(width)] > 0)
                 ++width;
-        const QList<QByteArray> metadata{"elementSize = " + QByteArray::number(width), "interpolation = \"vertex\""};
+        const QVector<UsdMeta> meta{metaInt("elementSize", width), metaToken("interpolation", QStringLiteral("vertex"))};
         const qsizetype count = skin.weights.size() * width;
-        list(depth, "int[] primvars:skel:jointIndices", count, [&](qsizetype i) { m_out.number(int(skin.weights.bones[i / width][size_t(i % width)])); }, metadata);
-        list(depth, "float[] primvars:skel:jointWeights", count, [&](qsizetype i) { m_out.number(skin.weights.weights[i / width][size_t(i % width)]); }, metadata);
+        QVector<int> indices(count);
+        QVector<float> weights(count);
+        for (qsizetype i = 0; i < count; ++i) {
+            indices[i] = int(skin.weights.bones[i / width][size_t(i % width)]);
+            weights[i] = skin.weights.weights[i / width][size_t(i % width)];
+        }
+        field(false, false, UsdType::Int, true, "primvars:skel:jointIndices", usdInts(indices), meta);
+        field(false, false, UsdType::Float, true, "primvars:skel:jointWeights", usdFloats(weights), meta);
         if (skin.method != SkinMethod::Linear)
-            line(depth, "uniform token primvars:skel:skinningMethod = \"dualQuaternion\"");
+            field(false, true, UsdType::Token, false, "primvars:skel:skinningMethod", usdToken(QStringLiteral("dualQuaternion")));
     }
     if (!m_shapes[node.shape].mesh.shapes.isEmpty())
-        blendShapes(depth, row, root + '/' + node.name + (node.skinned ? '/' + node.name : QByteArray()));
+        blendShapes(row, root + '/' + node.name + (node.skinned ? '/' + node.name : QByteArray()));
 }
 
 // How far each shape takes the points it moves, and their normals where each
 // point has one.
-void Writer::blendShapes(int depth, int row, const QByteArray &path) {
+void Writer::blendShapes(int row, const QByteArray &path) {
     const Shape &shape = m_shapes[m_nodes[row].shape];
     const PolyMesh &mesh = shape.mesh;
     const QVector<QByteArray> &names = m_shapeNames[row];
-    list(depth, "uniform token[] skel:blendShapes", names.size(), [&](qsizetype i) { m_out.add('"' + names[i] + '"'); });
-    list(depth, "rel skel:blendShapeTargets", names.size(), [&](qsizetype i) { m_out.add('<' + path + '/' + names[i] + '>'); });
+    QStringList shapeNames;
+    QVector<QByteArray> targets;
+    for (const QByteArray &name : names) {
+        shapeNames << QString::fromLatin1(name);
+        targets << path + '/' + name;
+    }
+    tokens(false, true, "skel:blendShapes", shapeNames);
+    m_sink.relationship("skel:blendShapeTargets", targets, true);
     NormalsOn on;
     on.faces = false;
     const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shape.shading);
@@ -1279,12 +1240,21 @@ void Writer::blendShapes(int depth, int row, const QByteArray &path) {
         for (qsizetype i = 0; i < moves.size(); ++i)
             if (!moves[i].isNull() || turned[i].lengthSquared() > 1e-10f)
                 points << int(i);
-        open(depth, "def BlendShape \"" + names[s] + '"', {"displayName = " + quoted(mesh.shapes[s].name)});
-        list(depth + 1, "uniform vector3f[] offsets", points.size(), [&](qsizetype i) { write(moves[points[i]]); });
+        Points offsets(points.size());
+        Points normalOffsets(on.points ? points.size() : 0);
+        QVector<int> indices(points.size());
+        for (qsizetype i = 0; i < points.size(); ++i) {
+            offsets[i] = moves[points[i]];
+            if (on.points)
+                normalOffsets[i] = turned[points[i]];
+            indices[i] = points[i];
+        }
+        m_sink.open(UsdSpec::Def, "BlendShape", names[s], {metaString("displayName", mesh.shapes[s].name)});
+        field(false, true, UsdType::Vector3f, true, "offsets", usdVec3s(offsets));
         if (on.points)
-            list(depth + 1, "uniform vector3f[] normalOffsets", points.size(), [&](qsizetype i) { write(turned[points[i]]); });
-        list(depth + 1, "uniform int[] pointIndices", points.size(), [&](qsizetype i) { m_out.number(points[i]); });
-        line(depth, "}");
+            field(false, true, UsdType::Vector3f, true, "normalOffsets", usdVec3s(normalOffsets));
+        field(false, true, UsdType::Int, true, "pointIndices", usdInts(indices));
+        m_sink.close();
     }
 }
 
@@ -1330,141 +1300,139 @@ QStringList Writer::saidOfSkins() const {
     return said;
 }
 
-void Writer::material(int depth, const Material &material) {
+void Writer::material(const Material &material) {
     const QByteArray &name = material.name;
     const Maps &maps = material.maps;
     const SurfaceMaterial &surface = material.look.material;
     const auto colorOf = [](const Pose &pose) { return linear(pose.color); };
-    const auto numeric = [&](QByteArrayView field, float number) {
-        value(depth + 1, field, number);
-    };
-    open(depth, "def Material \"" + name + '"',
-         material.look.part > 0 ? QList<QByteArray>{"displayName = " + quoted(material.look.name)} : QList<QByteArray>());
-    line(depth + 1, "token outputs:surface.connect = </Scene/Materials/" + name + "/Surface.outputs:surface>");
+    const auto numeric = [&](bool custom, QByteArrayView fieldName, float number) { field(custom, false, UsdType::Float, false, fieldName, usdFloat(number)); };
+    QVector<UsdMeta> meta;
+    if (material.look.part > 0)
+        meta << metaString("displayName", material.look.name);
+    m_sink.open(UsdSpec::Def, "Material", name, meta);
+    m_sink.connection(UsdType::Token, "outputs:surface", "/Scene/Materials/" + name + "/Surface.outputs:surface");
     // What a UsdPreviewSurface has no place for, or, as with glass, mixes with
     // something else.
     if (surface.transmission > 0)
-        numeric("custom float userProperties:omablend:transmission", surface.transmission);
+        numeric(true, "userProperties:omablend:transmission", surface.transmission);
     const MaterialLayers &layers = surface.layers;
-    const auto kept = [&](const QString &field) {
-        return (layers.sheen > 0 && field.startsWith("sheen")) || (layers.subsurface > 0 && field.startsWith("subsurface"));
+    const auto kept = [&](const QString &fieldName) {
+        return (layers.sheen > 0 && fieldName.startsWith("sheen")) || (layers.subsurface > 0 && fieldName.startsWith("subsurface"));
     };
     for (const LayerNumber &number : layerNumbers())
         if (kept(number.name))
-            numeric("custom float userProperties:omablend:" + number.name.toLatin1(), layers.*number.value);
+            numeric(true, "userProperties:omablend:" + number.name.toLatin1(), layers.*number.value);
     for (const LayerColor &layer : layerColors())
         if (kept(layer.name))
-            value(depth + 1, "custom color3f userProperties:omablend:" + layer.name.toLatin1(), linear(layers.*layer.value));
-    m_out.add('\n');
-    open(depth + 1, "def Shader \"Surface\"");
-    ++depth;
-    line(depth + 1, "uniform token info:id = \"UsdPreviewSurface\"");
-    const auto from = [&](const QByteArray &input, const QByteArray &output) {
-        line(depth + 1, input + ".connect = </Scene/Materials/" + name + '/' + output + '>');
+            field(true, false, UsdType::Color3f, false, "userProperties:omablend:" + layer.name.toLatin1(), usdVec3(linear(layers.*layer.value)));
+    m_sink.open(UsdSpec::Def, "Shader", "Surface", {});
+    field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPreviewSurface")));
+    const auto from = [&](UsdType type, QByteArrayView input, const char *output) {
+        m_sink.connection(type, input, "/Scene/Materials/" + name + '/' + output);
     };
     if (maps.color.isEmpty())
-        varying(depth + 1, "color3f inputs:diffuseColor", material, colorOf);
+        varying(false, false, UsdType::Color3f, "inputs:diffuseColor", material, colorOf);
     else
-        from("color3f inputs:diffuseColor", "Color.outputs:rgb");
+        from(UsdType::Color3f, "inputs:diffuseColor", "Color.outputs:rgb");
     const bool glows = surface.emission > 0 || (material.look.part == 0 && changes(m_objects[material.row], Channel::Emission));
     if (glows && !(maps.color.isEmpty() && maps.emission.isEmpty()))
-        from("color3f inputs:emissiveColor", "Glow.outputs:rgb");
+        from(UsdType::Color3f, "inputs:emissiveColor", "Glow.outputs:rgb");
     else if (glows)
-        varying(depth + 1, "color3f inputs:emissiveColor", material, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
+        varying(false, false, UsdType::Color3f, "inputs:emissiveColor", material, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
     if (maps.metallic.isEmpty())
-        varying(depth + 1, "float inputs:metallic", material, [](const Pose &pose) { return pose.metallic; });
+        varying(false, false, UsdType::Float, "inputs:metallic", material, [](const Pose &pose) { return pose.metallic; });
     else
-        from("float inputs:metallic", "Metallic.outputs:r");
+        from(UsdType::Float, "inputs:metallic", "Metallic.outputs:r");
     if (maps.roughness.isEmpty())
-        varying(depth + 1, "float inputs:roughness", material, [](const Pose &pose) { return pose.roughness; });
+        varying(false, false, UsdType::Float, "inputs:roughness", material, [](const Pose &pose) { return pose.roughness; });
     else
-        from("float inputs:roughness", "Roughness.outputs:r");
+        from(UsdType::Float, "inputs:roughness", "Roughness.outputs:r");
     if (!maps.normal.isEmpty())
-        from("normal3f inputs:normal", "Normal.outputs:rgb");
+        from(UsdType::Normal3f, "inputs:normal", "Normal.outputs:rgb");
     if (surface.ior != SurfaceMaterial::defaultIor)
-        numeric("float inputs:ior", surface.ior);
+        numeric(false, "inputs:ior", surface.ior);
     if (!maps.occlusion.isEmpty())
-        from("float inputs:occlusion", "Occlusion.outputs:r");
+        from(UsdType::Float, "inputs:occlusion", "Occlusion.outputs:r");
     const float opacity = float(material.look.color.alphaF()) * (1 - surface.transmission);
     // What is clear is in the colour image's own alpha, or in a picture of its own.
     const bool ownAlpha = surface.texture.isClear() && surface.texture.opacity.isEmpty() && !maps.color.isEmpty();
     if (ownAlpha)
-        from("float inputs:opacity", "Color.outputs:a");
+        from(UsdType::Float, "inputs:opacity", "Color.outputs:a");
     else if (!maps.opacity.isEmpty())
-        from("float inputs:opacity", "Opacity.outputs:r");
+        from(UsdType::Float, "inputs:opacity", "Opacity.outputs:r");
     else if (opacity < 1)
-        numeric("float inputs:opacity", opacity);
+        numeric(false, "inputs:opacity", opacity);
     if ((ownAlpha || !maps.opacity.isEmpty()) && surface.texture.alpha == TextureAlpha::Cut)
-        numeric("float inputs:opacityThreshold", surface.texture.cutoff * opacity);
+        numeric(false, "inputs:opacityThreshold", surface.texture.cutoff * opacity);
     if (layers.clearcoat > 0) {
-        numeric("float inputs:clearcoat", layers.clearcoat);
-        numeric("float inputs:clearcoatRoughness", layers.clearcoatRoughness);
+        numeric(false, "inputs:clearcoat", layers.clearcoat);
+        numeric(false, "inputs:clearcoatRoughness", layers.clearcoatRoughness);
     }
-    line(depth + 1, "token outputs:surface");
-    line(depth, "}");
+    field(false, false, UsdType::Token, false, "outputs:surface", {});
+    m_sink.close();
     if (maps.any()) {
-        open(depth, "def Shader \"Coordinates\"");
-        line(depth + 1, "uniform token info:id = \"UsdPrimvarReader_float2\"");
-        line(depth + 1, "string inputs:varname = \"st\"");
-        line(depth + 1, "float2 outputs:result");
-        line(depth, "}");
+        m_sink.open(UsdSpec::Def, "Shader", "Coordinates", {});
+        field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPrimvarReader_float2")));
+        field(false, false, UsdType::String, false, "inputs:varname", usdString(QStringLiteral("st")));
+        field(false, false, UsdType::Float2, false, "outputs:result", {});
+        m_sink.close();
     }
     // An image's numbers are multiplied by the material's own.
     if (!maps.color.isEmpty())
-        image(depth, material, "Color", maps.color, "sRGB", "float3 outputs:rgb",
-              [=](const Pose &pose) { return QVector4D(linear(pose.color), ownAlpha ? opacity : 1); }, ownAlpha ? "float outputs:a" : nullptr);
+        image(material, "Color", maps.color, "sRGB", UsdType::Float3, "outputs:rgb",
+              [=](const Pose &pose) { return QVector4D(linear(pose.color), ownAlpha ? opacity : 1); }, ownAlpha ? "outputs:a" : nullptr);
     // The same image again, as strong as the object glows.
     if (glows && !maps.emission.isEmpty())
-        image(depth, material, "Glow", maps.emission, "sRGB", "float3 outputs:rgb",
+        image(material, "Glow", maps.emission, "sRGB", UsdType::Float3, "outputs:rgb",
               [](const Pose &pose) { return QVector4D(pose.emission, pose.emission, pose.emission, 1); });
     else if (glows && !maps.color.isEmpty())
-        image(depth, material, "Glow", maps.color, "sRGB", "float3 outputs:rgb",
+        image(material, "Glow", maps.color, "sRGB", UsdType::Float3, "outputs:rgb",
               [](const Pose &pose) { return QVector4D(linear(pose.color) * pose.emission, 1); });
     if (!maps.normal.isEmpty())
-        image(depth, material, "Normal", maps.normal, "raw", "float3 outputs:rgb", [](const Pose &) { return QVector4D(2, 2, 2, 1); });
+        image(material, "Normal", maps.normal, "raw", UsdType::Float3, "outputs:rgb", [](const Pose &) { return QVector4D(2, 2, 2, 1); });
     if (!maps.roughness.isEmpty())
-        image(depth, material, "Roughness", maps.roughness, "raw", "float outputs:r",
+        image(material, "Roughness", maps.roughness, "raw", UsdType::Float, "outputs:r",
               [](const Pose &pose) { return QVector4D(pose.roughness, pose.roughness, pose.roughness, 1); });
     if (!maps.metallic.isEmpty())
-        image(depth, material, "Metallic", maps.metallic, "raw", "float outputs:r",
+        image(material, "Metallic", maps.metallic, "raw", UsdType::Float, "outputs:r",
               [](const Pose &pose) { return QVector4D(pose.metallic, pose.metallic, pose.metallic, 1); });
     if (!maps.occlusion.isEmpty())
-        image(depth, material, "Occlusion", maps.occlusion, "raw", "float outputs:r", [](const Pose &) { return QVector4D(1, 1, 1, 1); });
+        image(material, "Occlusion", maps.occlusion, "raw", UsdType::Float, "outputs:r", [](const Pose &) { return QVector4D(1, 1, 1, 1); });
     if (!maps.opacity.isEmpty())
-        image(depth, material, "Opacity", maps.opacity, "raw", "float outputs:r", [=](const Pose &) { return QVector4D(opacity, opacity, opacity, 1); });
-    line(depth - 1, "}");
+        image(material, "Opacity", maps.opacity, "raw", UsdType::Float, "outputs:r", [=](const Pose &) { return QVector4D(opacity, opacity, opacity, 1); });
+    m_sink.close();
 }
 
 template <typename Of>
-void Writer::image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale, const char *second) {
-    open(depth, QByteArray("def Shader \"") + name + '"');
-    line(depth + 1, "uniform token info:id = \"UsdUVTexture\"");
-    line(depth + 1, "asset inputs:file = @" + file.toUtf8() + '@');
-    line(depth + 1, QByteArray("token inputs:sourceColorSpace = \"") + space + '"');
-    line(depth + 1, "float2 inputs:st.connect = </Scene/Materials/" + material.name + "/Coordinates.outputs:result>");
-    const QByteArray wrap = material.maps.once ? "\"clamp\"" : "\"repeat\"";
-    line(depth + 1, "token inputs:wrapS = " + wrap);
-    line(depth + 1, "token inputs:wrapT = " + wrap);
-    varying(depth + 1, "float4 inputs:scale", material, scale);
+void Writer::image(const Material &material, const char *name, const QString &file, const char *space, UsdType output, const char *outputName, const Of &scale,
+                   const char *second) {
+    m_sink.open(UsdSpec::Def, "Shader", name, {});
+    field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdUVTexture")));
+    field(false, false, UsdType::Asset, false, "inputs:file", usdAsset(file));
+    field(false, false, UsdType::Token, false, "inputs:sourceColorSpace", usdToken(QString::fromLatin1(space)));
+    m_sink.connection(UsdType::Float2, "inputs:st", "/Scene/Materials/" + material.name + "/Coordinates.outputs:result");
+    const QString wrap = material.maps.once ? QStringLiteral("clamp") : QStringLiteral("repeat");
+    field(false, false, UsdType::Token, false, "inputs:wrapS", usdToken(wrap));
+    field(false, false, UsdType::Token, false, "inputs:wrapT", usdToken(wrap));
+    varying(false, false, UsdType::Float4, "inputs:scale", material, scale);
     // A normal map's 0 to 1 stands for -1 to 1.
     if (qstrcmp(name, "Normal") == 0)
-        line(depth + 1, "float4 inputs:bias = (-1, -1, -1, 0)");
-    line(depth + 1, output);
+        field(false, false, UsdType::Float4, false, "inputs:bias", usdVec4({-1, -1, -1, 0}));
+    field(false, false, output, false, outputName, {});
     if (second)
-        line(depth + 1, second);
-    line(depth, "}");
+        field(false, false, UsdType::Float, false, second, {});
+    m_sink.close();
 }
 
-void Writer::startObject(int depth, int row) {
+void Writer::startObject(int row) {
     const SceneObject &object = m_objects[row];
     const Node &node = m_nodes[row];
-    m_out.add('\n');
-    open(depth, "def Xform \"" + node.name + '"', {"displayName = " + quoted(object.name)});
-    line(depth + 1, "custom string userProperties:omablend:id = " + quoted(object.key));
-    line(depth + 1, "custom string userProperties:omablend:name = " + quoted(object.name));
+    m_sink.open(UsdSpec::Def, "Xform", node.name, {metaString("displayName", object.name)});
+    field(true, false, UsdType::String, false, "userProperties:omablend:id", usdString(object.key));
+    field(true, false, UsdType::String, false, "userProperties:omablend:name", usdString(object.name));
     // What the file's own tree doesn't say of whose child it is.
     if (node.over >= 0 && (node.over != node.parent || m_objects[node.over].isBone()))
-        line(depth + 1, "custom string userProperties:omablend:parent = " + quoted(m_objects[node.over].key));
+        field(true, false, UsdType::String, false, "userProperties:omablend:parent", usdString(m_objects[node.over].key));
 
     // Under a parent a place is the way there from the parent's, as that is
     // written, so what rounding takes never adds up.
@@ -1515,36 +1483,35 @@ void Writer::startObject(int depth, int row) {
                                    * placeOf(positions.last(), rotations.last()));
     }
 
-    value(depth + 1, "double3 xformOp:translate", position);
-    samples(depth + 1, "double3 xformOp:translate", position, positions.size(), [&](qsizetype i) { return positions[i]; });
-    value(depth + 1, "float3 xformOp:rotateZXY", rotation);
-    samples(depth + 1, "float3 xformOp:rotateZXY", rotation, rotations.size(), [&](qsizetype i) { return rotations[i]; });
+    sampled(false, false, UsdType::Double3, false, "xformOp:translate", position, positions.size(), [&](qsizetype i) { return positions[i]; });
+    sampled(false, false, UsdType::Float3, false, "xformOp:rotateZXY", rotation, rotations.size(), [&](qsizetype i) { return rotations[i]; });
     // A scale would stretch the children too, which it doesn't do here, so
     // one with children has it on its mesh.
     if (!leads && node.skinned)
-        value(depth + 1, "float3 xformOp:scale", object.scale);
+        field(false, false, UsdType::Float3, false, "xformOp:scale", usdVec3(object.scale));
     else if (!leads)
-        varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
-    line(depth + 1, QByteArray("uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateZXY\"")
-                        + (leads ? "]" : ", \"xformOp:scale\"]"));
+        varying(false, false, UsdType::Float3, "xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
+    QStringList order{QStringLiteral("xformOp:translate"), QStringLiteral("xformOp:rotateZXY")};
+    if (!leads)
+        order << QStringLiteral("xformOp:scale");
+    tokens(false, true, "xformOpOrder", order);
     if (node.shape >= 0)
-        surface(depth + 1, row);
+        surface(row);
     else if (isWritten(object) && object.isLight())
-        light(depth + 1, row);
+        light(row);
     else if (isWritten(object) && object.isCamera())
-        camera(depth + 1, row);
+        camera(row);
 }
 
 // Only what is drawn is hidden, never the Xform with what is under it.
-void Writer::visibility(int depth, int row) {
+void Writer::visibility(int row) {
     const SceneObject &object = m_objects[row];
     const QVector<Pose> &shown = m_shown[row];
     const bool rest = object.visible && !object.withheld;
     const bool changes = !object.withheld && std::any_of(shown.cbegin(), shown.cend(), [rest](const Pose &pose) { return pose.visible != rest; });
     if (!rest || changes)
-        value(depth, "token visibility", rest);
-    if (changes)
-        samples(depth, "token visibility", rest, shown.size(), [&](qsizetype i) { return shown[i].visible; });
+        m_sink.attribute(false, false, UsdType::Token, false, "visibility", usdVis(rest), m_stage.timing.first, changes ? shown.size() : 0,
+                         [&](qsizetype i) { return usdVis(shown[i].visible); }, {});
 }
 
 // As the traced render has it: a bulb's size, and less among small things.
@@ -1574,134 +1541,126 @@ float Writer::lampRadius() const {
     return any ? std::clamp(0.05f * (high - low).length() / 4, 0.0005f, 0.05f) : 0.05f;
 }
 
-void Writer::light(int depth, int row) {
+void Writer::light(int row) {
     const SceneObject &object = m_objects[row];
     const bool sun = object.kind == u"sun", spot = object.kind == u"spot", panel = object.kind == u"area";
-    QByteArray schemas;
+    QStringList schemas;
     if (spot)
-        schemas = "\"ShapingAPI\"";
+        schemas << QStringLiteral("ShapingAPI");
     if (!object.castsShadow)
-        schemas += QByteArray(schemas.isEmpty() ? "" : ", ") + "\"ShadowAPI\"";
-    m_out.add('\n');
-    open(depth, QByteArray(sun     ? "def DistantLight \""
-                                : !panel ? "def SphereLight \""
-                                : object.panel.disc ? "def DiskLight \""
-                                                    : "def RectLight \"") + m_nodes[row].name + '"',
-         schemas.isEmpty() ? QList<QByteArray>() : QList<QByteArray>{"prepend apiSchemas = [" + schemas + ']'});
-    varying(depth + 1, "color3f inputs:color", row, [](const Pose &pose) { return linear(pose.color); });
+        schemas << QStringLiteral("ShadowAPI");
+    const char *type = sun ? "DistantLight" : !panel ? "SphereLight" : object.panel.disc ? "DiskLight" : "RectLight";
+    m_sink.open(UsdSpec::Def, type, m_nodes[row].name, schemas.isEmpty() ? QVector<UsdMeta>{} : QVector<UsdMeta>{metaSchemas(schemas)});
+    varying(false, false, UsdType::Color3f, "inputs:color", row, [](const Pose &pose) { return linear(pose.color); });
     // See usdexport.h for where these come from.
     const float share = float(sun ? M_PI : panel ? 5 * M_PI : 4 * M_PI * lampReach2 / (1 + lampReach2 / LightLevel::fadeDistance2));
-    varying(depth + 1, "float inputs:intensity", row, [&](const Pose &pose) { return pose.strength * share; });
-    line(depth + 1, "bool inputs:normalize = 1");
+    varying(false, false, UsdType::Float, "inputs:intensity", row, [&](const Pose &pose) { return pose.strength * share; });
+    field(false, false, UsdType::Bool, false, "inputs:normalize", usdBool(true));
     if (sun) {
-        line(depth + 1, "float inputs:angle = 1"); // As wide as the traced render's.
+        field(false, false, UsdType::Float, false, "inputs:angle", usdFloat(1)); // As wide as the traced render's.
     } else if (panel && object.panel.disc) {
-        value(depth + 1, "float inputs:radius", object.panel.width / 2);
+        field(false, false, UsdType::Float, false, "inputs:radius", usdFloat(object.panel.width / 2));
     } else if (panel) {
-        value(depth + 1, "float inputs:height", object.panel.height);
-        value(depth + 1, "float inputs:width", object.panel.width);
+        field(false, false, UsdType::Float, false, "inputs:height", usdFloat(object.panel.height));
+        field(false, false, UsdType::Float, false, "inputs:width", usdFloat(object.panel.width));
     } else {
         if (m_lampRadius == 0)
             m_lampRadius = lampRadius();
-        value(depth + 1, "float inputs:radius", m_lampRadius);
+        field(false, false, UsdType::Float, false, "inputs:radius", usdFloat(m_lampRadius));
     }
     if (spot) {
         // Half of it, and as here a rim as wide as its last quarter.
-        value(depth + 1, "float inputs:shaping:cone:angle", object.spotAngle / 2);
-        line(depth + 1, "float inputs:shaping:cone:softness = 0.25");
+        field(false, false, UsdType::Float, false, "inputs:shaping:cone:angle", usdFloat(object.spotAngle / 2));
+        field(false, false, UsdType::Float, false, "inputs:shaping:cone:softness", usdFloat(0.25f));
     }
     if (!object.castsShadow)
-        line(depth + 1, "bool inputs:shadow:enable = 0");
-    visibility(depth + 1, row);
-    varying(depth + 1, "custom float userProperties:omablend:strength", row, [](const Pose &pose) { return pose.strength; });
-    line(depth, "}");
+        field(false, false, UsdType::Bool, false, "inputs:shadow:enable", usdBool(false));
+    visibility(row);
+    varying(true, false, UsdType::Float, "userProperties:omablend:strength", row, [](const Pose &pose) { return pose.strength; });
+    m_sink.close();
 }
 
-void Writer::camera(int depth, int row) {
+void Writer::camera(int row) {
     const SceneObject &object = m_objects[row];
     // The film is 36 mm wide, in tenths of a unit as USD counts it, and as high
     // as the picture's shape has it; the lens is then what gives the angle.
     constexpr float width = 0.36f;
     const float height = width / m_stage.aspect;
     const auto length = [height](const Pose &pose) { return height / 2 / std::tan(qDegreesToRadians(pose.fieldOfView) / 2); };
-    m_out.add('\n');
-    open(depth, "def Camera \"" + m_nodes[row].name + '"');
-    line(depth + 1, "float2 clippingRange = (0.01, 10000)");
-    varying(depth + 1, "float focalLength", row, length);
+    m_sink.open(UsdSpec::Def, "Camera", m_nodes[row].name, {});
+    field(false, false, UsdType::Float2, false, "clippingRange", usdVec2({0.01f, 10000}));
+    varying(false, false, UsdType::Float, "focalLength", row, length);
     // How wide the lens is open, as a share of its length; 0 is no blur.
-    varying(depth + 1, "float fStop", row, [&](const Pose &pose) { return pose.blur > 0 ? length(pose) / 10 / pose.blur : 0; });
+    varying(false, false, UsdType::Float, "fStop", row, [&](const Pose &pose) { return pose.blur > 0 ? length(pose) / 10 / pose.blur : 0; });
     float focus = object.focus;
     if (focus <= 0 && object.blur > 0)
         focus = float(focusOf(shownScene(m_objects, m_stage.timing.first), object));
-    value(depth + 1, "float focusDistance", focus);
-    samples(depth + 1, "float focusDistance", focus, m_shown[row].size(), [&](qsizetype i) { return m_shown[row][i].focus; });
+    sampled(false, false, UsdType::Float, false, "focusDistance", focus, m_shown[row].size(), [&](qsizetype i) { return m_shown[row][i].focus; });
     if (object.parallelHeight > 0 || changes(object, Channel::Height)) {
         // The film is then as large as what it shows, in tenths of a unit too.
         const auto high = [&object](const Pose &pose) { return 10 * (pose.parallelHeight > 0 ? pose.parallelHeight : std::max(object.parallelHeight, 1.0f)); };
-        varying(depth + 1, "float horizontalAperture", row, [&](const Pose &pose) { return high(pose) * m_stage.aspect; });
-        line(depth + 1, "token projection = \"orthographic\"");
-        varying(depth + 1, "float verticalAperture", row, high);
+        varying(false, false, UsdType::Float, "horizontalAperture", row, [&](const Pose &pose) { return high(pose) * m_stage.aspect; });
+        field(false, false, UsdType::Token, false, "projection", usdToken(QStringLiteral("orthographic")));
+        varying(false, false, UsdType::Float, "verticalAperture", row, high);
         if (object.fieldOfView != SceneObject().fieldOfView)
-            value(depth + 1, "custom float userProperties:omablend:fov", object.fieldOfView);
+            field(true, false, UsdType::Float, false, "userProperties:omablend:fov", usdFloat(object.fieldOfView));
     } else {
-        value(depth + 1, "float horizontalAperture", width);
-        line(depth + 1, "token projection = \"perspective\"");
-        value(depth + 1, "float verticalAperture", height);
+        field(false, false, UsdType::Float, false, "horizontalAperture", usdFloat(width));
+        field(false, false, UsdType::Token, false, "projection", usdToken(QStringLiteral("perspective")));
+        field(false, false, UsdType::Float, false, "verticalAperture", usdFloat(height));
     }
-    line(depth + 1, QByteArray("custom bool userProperties:omablend:renders = ") + (object.activeCamera ? '1' : '0'));
-    line(depth, "}");
+    field(true, false, UsdType::Bool, false, "userProperties:omablend:renders", usdBool(object.activeCamera));
+    m_sink.close();
 }
 
 // The object's mesh: its own, or the shared one with what is this object's.
-void Writer::surface(int depth, int row) {
+void Writer::surface(int row) {
     const Node &node = m_nodes[row];
     const Shape &mesh = m_shapes[node.shape];
     const bool leads = !node.children.isEmpty();
     // How much of its shapes shows is told by a skeleton, so one that only has
     // shapes gets one that never moves, and both are in a SkelRoot.
     if (node.shaped) {
-        m_out.add('\n');
-        open(depth, "def SkelRoot \"" + node.name + '"');
+        m_sink.open(UsdSpec::Def, "SkelRoot", node.name, {});
         const Skin &skin = *m_skins.constFind(row);
         const Points extent = extentOf(shapedBy(mesh.mesh, skin.rest).vertices);
-        value(depth + 1, "float3[] extent", extent);
-        samples(depth + 1, "float3[] extent", extent, skin.extents.size(), [&](qsizetype i) { return skin.extents[i]; });
+        sampled(false, false, UsdType::Float3, true, "extent", extent, skin.extents.size(), [&](qsizetype i) { return skin.extents[i]; });
         if (leads) {
-            varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
-            line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
+            varying(false, false, UsdType::Float3, "xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
+            tokens(false, true, "xformOpOrder", {QStringLiteral("xformOp:scale")});
         }
         QSet<QString> taken;
         for (const ShapeKey &one : std::as_const(mesh.mesh.shapes))
             m_shapeNames[row] << freeOf(plainName(one.name, QStringLiteral("Shape")), &taken);
-        skeleton(depth + 1, pathOf(row) + '/' + node.name, {}, {row});
-        ++depth;
+        skeleton(pathOf(row) + '/' + node.name, {}, {row});
     }
     const bool bound = node.skinned || node.shaped;
-    QList<QByteArray> metadata{bound ? "prepend apiSchemas = [\"MaterialBindingAPI\", \"SkelBindingAPI\"]" : "prepend apiSchemas = [\"MaterialBindingAPI\"]"};
+    QVector<UsdMeta> metadata{metaSchemas({QStringLiteral("MaterialBindingAPI")})};
+    if (bound)
+        metadata[0].tokens << QStringLiteral("SkelBindingAPI");
     if (mesh.users > 1)
-        metadata << "prepend references = </Meshes/" + mesh.name + '>';
-    m_out.add('\n');
-    open(depth, "def Mesh \"" + node.name + '"', metadata);
-    line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.materials.first()].name + '>');
-    visibility(depth + 1, row);
+        metadata << metaReference("/Meshes/" + mesh.name);
+    m_sink.open(UsdSpec::Def, "Mesh", node.name, metadata);
+    m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node.materials.first()].name}, false);
+    visibility(row);
     if (leads && !node.shaped) {
-        varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
-        line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
+        varying(false, false, UsdType::Float3, "xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
+        tokens(false, true, "xformOpOrder", {QStringLiteral("xformOp:scale")});
     }
     if (mesh.users == 1)
-        shape(depth + 1, mesh, row);
+        shape(mesh, row);
     if (bound)
-        skinOf(depth + 1, row);
+        skinOf(row);
     // The pieces of a shared one are there already, and what each is of is the
     // object's own.
     for (qsizetype i = 0; mesh.users > 1 && i < mesh.parts.size(); ++i) {
-        open(depth + 1, "over \"Part_" + QByteArray::number(mesh.parts[i]) + '"', {"prepend apiSchemas = [\"MaterialBindingAPI\"]"});
-        line(depth + 2, "rel material:binding = </Scene/Materials/" + m_materials[node.materials[i]].name + '>');
-        line(depth + 1, "}");
+        m_sink.open(UsdSpec::Over, QByteArrayView(), "Part_" + QByteArray::number(mesh.parts[i]), {metaSchemas({QStringLiteral("MaterialBindingAPI")})});
+        m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node.materials[i]].name}, false);
+        m_sink.close();
     }
-    line(depth, "}");
+    m_sink.close();
     if (node.shaped)
-        line(depth - 1, "}");
+        m_sink.close();
 }
 
 // Follows the mesh of this row through every frame, and as many more that bend
@@ -1754,7 +1713,7 @@ Points Writer::pointsAt(int row, qsizetype i) const {
 
 // A mesh, with what its pieces are of and how it bends when it is the one
 // object's in this row.
-void Writer::shape(int depth, const Shape &shape, int row) {
+void Writer::shape(const Shape &shape, int row) {
     const PolyMesh &mesh = shape.mesh;
     if (row >= 0 && m_nodes[row].bends && !m_bent.contains(row))
         bend(row);
@@ -1763,29 +1722,22 @@ void Writer::shape(int depth, const Shape &shape, int row) {
     const Points extent = extentOf(mesh.vertices);
     // Both sides are drawn, as here, so an open mesh doesn't vanish from
     // behind. These are the faces themselves, not a cage to be smoothed.
-    line(depth, "uniform bool doubleSided = 1");
-    line(depth, "uniform token subdivisionScheme = \"none\"");
-    value(depth, "float3[] extent", extent);
-    if (bends)
-        samples(depth, "float3[] extent", extent, bent->extents.size(), [&](qsizetype i) { return bent->extents[i]; });
-    list(depth, "int[] faceVertexCounts", mesh.faces.size(), [&](qsizetype i) { m_out.number(int(mesh.faces[i].size())); });
-    m_out.spaces(4 * std::min(depth, 16));
-    m_out.add("int[] faceVertexIndices = [");
-    bool first = true;
-    for (const Face face : mesh.faces) {
-        for (const int corner : face) {
-            if (!first)
-                m_out.add(", ");
-            first = false;
-            m_out.number(corner);
-        }
+    field(false, true, UsdType::Bool, false, "doubleSided", usdBool(true));
+    field(false, true, UsdType::Token, false, "subdivisionScheme", usdToken(QStringLiteral("none")));
+    sampled(false, false, UsdType::Float3, true, "extent", extent, bends ? bent->extents.size() : 0, [&](qsizetype i) { return bent->extents[i]; });
+    QVector<int> counts(mesh.faces.size());
+    QVector<int> corners;
+    corners.reserve(mesh.faces.cornerCount());
+    for (qsizetype i = 0; i < mesh.faces.size(); ++i) {
+        counts[i] = int(mesh.faces[i].size());
+        for (const int corner : mesh.faces[i])
+            corners << corner;
     }
-    m_out.add("]\n");
-    value(depth, "point3f[] points", mesh.vertices);
-    if (bends)
-        samples(depth, "point3f[] points", mesh.vertices, bent->extents.size(), Recall([&](qsizetype i) { return pointsAt(row, i); }));
+    field(false, false, UsdType::Int, true, "faceVertexCounts", usdInts(counts));
+    field(false, false, UsdType::Int, true, "faceVertexIndices", usdInts(corners));
+    sampled(false, false, UsdType::Point3f, true, "points", mesh.vertices, bends ? bent->extents.size() : 0, Recall([&](qsizetype i) { return pointsAt(row, i); }));
     // Several shadings can give the same normals until the mesh bends.
-    line(depth, "custom string userProperties:omablend:shading = " + quoted(shadingName(shape.shading)));
+    field(true, false, UsdType::String, false, "userProperties:omablend:shading", usdString(shadingName(shape.shading)));
     // Normals say it too, but not of edges between faces that lie flat together
     // until the mesh bends.
     if (const QVector<float> *marks = sharpMarks(mesh)) {
@@ -1794,16 +1746,16 @@ void Writer::shape(int depth, const Shape &shape, int row) {
         for (qsizetype i = 0; i < std::min(edges.size(), marks->size()); ++i)
             if (marks->at(i) != 0)
                 ends << edges[i].a << edges[i].b;
-        list(depth, "custom int[] userProperties:omablend:sharpEdges", ends.size(), [&](qsizetype i) { m_out.number(ends[i]); });
+        field(true, false, UsdType::Int, true, "userProperties:omablend:sharpEdges", usdInts(ends));
     }
-    normals(depth, shape, row);
+    normals(shape, row);
     if (bends) {
         m_held -= bent->held;
         m_bent.erase(bent);
     }
     const bool laid = shape.isLaid();
     if (laid)
-        coordinates(depth, shape);
+        coordinates(shape);
 
     // Its own texture coordinates come first, so nothing else is called st.
     QSet<QString> taken{QStringLiteral("st"), QStringLiteral("normals"), QStringLiteral("displayColor"), QStringLiteral("displayOpacity")};
@@ -1817,42 +1769,42 @@ void Writer::shape(int depth, const Shape &shape, int row) {
         if (one.values.size() != countOn(mesh, one.on) * one.width())
             m_unfit << one.name;
         else if (one.on != AttributeOn::Edge)
-            attribute(depth, mesh, one, &taken);
+            attribute(mesh, one, &taken);
         else if (std::any_of(one.values.cbegin(), one.values.cend(), [](float value) { return value != 0; })) {
             if (one.name == u"crease" && one.type == AttributeType::Number)
-                creases(depth, mesh, one);
+                creases(mesh, one);
             else if (&one.values != sharpMarks(mesh) && !m_edgeAttributes.contains(one.name))
                 m_edgeAttributes << one.name;
         }
     }
-    subsets(depth, shape, row >= 0 ? &m_nodes[row] : nullptr);
+    subsets(shape, row >= 0 ? &m_nodes[row] : nullptr);
 }
 
 // The faces of each material, where there are several: every face in one.
-void Writer::subsets(int depth, const Shape &shape, const Node *node) {
+void Writer::subsets(const Shape &shape, const Node *node) {
     if (shape.parts.isEmpty())
         return;
-    line(depth, "uniform token subsetFamily:materialBind:familyType = \"partition\"");
+    field(false, true, UsdType::Token, false, "subsetFamily:materialBind:familyType", usdToken(QStringLiteral("partition")));
     for (qsizetype i = 0; i < shape.parts.size(); ++i) {
         const int part = shape.parts[i];
         QVector<int> faces;
         for (qsizetype f = 0; f < shape.ofFaces.size(); ++f)
             if (shape.ofFaces[f] == part)
                 faces << int(f);
-        open(depth, "def GeomSubset \"Part_" + QByteArray::number(part) + '"',
-             node ? QList<QByteArray>{"prepend apiSchemas = [\"MaterialBindingAPI\"]"} : QList<QByteArray>());
+        m_sink.open(UsdSpec::Def, "GeomSubset", "Part_" + QByteArray::number(part),
+                    node ? QVector<UsdMeta>{metaSchemas({QStringLiteral("MaterialBindingAPI")})} : QVector<UsdMeta>{});
         if (node)
-            line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node->materials[i]].name + '>');
-        line(depth + 1, "uniform token elementType = \"face\"");
-        line(depth + 1, "uniform token familyName = \"materialBind\"");
-        list(depth + 1, "int[] indices", faces.size(), [&](qsizetype at) { m_out.number(faces[at]); });
-        line(depth, "}");
+            m_sink.relationship("material:binding", {"/Scene/Materials/" + m_materials[node->materials[i]].name}, false);
+        field(false, true, UsdType::Token, false, "elementType", usdToken(QStringLiteral("face")));
+        field(false, true, UsdType::Token, false, "familyName", usdToken(QStringLiteral("materialBind")));
+        field(false, false, UsdType::Int, true, "indices", usdInts(faces));
+        m_sink.close();
     }
 }
 
 // The normals the window draws with. What they are said for can't change with
 // time, so it is what does for every frame of a mesh that bends.
-void Writer::normals(int depth, const Shape &shape, int row) {
+void Writer::normals(const Shape &shape, int row) {
     const QVector<QVector<QVector3D>> corners = cornerNormals(shape.mesh, shape.shading);
     const auto bent = m_bent.constFind(row);
     NormalsOn on = bent != m_bent.constEnd() ? bent->on : NormalsOn();
@@ -1861,20 +1813,23 @@ void Writer::normals(int depth, const Shape &shape, int row) {
         on.faces = false;
     on.narrow(shape.mesh, corners);
     const Points rest = on.of(shape.mesh, corners);
-    list(depth, "normal3f[] normals", rest.size(), [&](qsizetype i) { write(rest[i]); }, {"interpolation = \"" + on.interpolation() + '"'});
-    if (bent == m_bent.constEnd())
+    const QVector<UsdMeta> meta{metaToken("interpolation", QString::fromLatin1(on.interpolation()))};
+    if (bent == m_bent.constEnd()) {
+        field(false, false, UsdType::Normal3f, true, "normals", usdVec3s(rest), meta);
         return;
+    }
     PolyMesh mesh = shape.mesh;
-    samples(depth, "normal3f[] normals", rest, bent->extents.size(), Recall([&](qsizetype i) {
-        mesh.vertices = pointsAt(row, i);
-        return on.of(mesh, cornerNormals(mesh, shape.shading));
-    }));
+    sampled(false, false, UsdType::Normal3f, true, "normals", rest, bent->extents.size(), Recall([&](qsizetype i) {
+                mesh.vertices = pointsAt(row, i);
+                return on.of(mesh, cornerNormals(mesh, shape.shading));
+            }),
+            meta);
 }
 
 // Where the texture's images lie, a corner at a time, V up them as in USD. Each
 // face has them as its own material's texture lies, so that one set does for
 // all of them: many programs read no other than st.
-void Writer::coordinates(int depth, const Shape &shape) {
+void Writer::coordinates(const Shape &shape) {
     QVector<QVector<QVector2D>> corners;
     if (shape.parts.isEmpty()) {
         corners = textureCoordinates(shape.mesh, *shape.mappings.first());
@@ -1900,77 +1855,85 @@ void Writer::coordinates(int depth, const Shape &shape) {
                     corners[f] = laid[f];
         }
     }
-    qsizetype face = 0, corner = 0;
-    list(depth, "texCoord2f[] primvars:st", shape.mesh.faces.cornerCount(), [&](qsizetype) {
-        const QVector2D &at = corners[face][corner];
-        m_out.add('(');
-        m_out.number(at.x());
-        m_out.add(", ");
-        m_out.number(at.y());
-        m_out.add(')');
-        if (++corner == corners[face].size())
-            ++face, corner = 0;
-    }, {"interpolation = \"faceVarying\""});
+    QVector<QVector2D> laid;
+    laid.reserve(shape.mesh.faces.cornerCount());
+    for (const QVector<QVector2D> &face : corners)
+        laid += face;
+    UsdValue st;
+    st.kind = UsdValue::Kind::Vec2s;
+    st.vec2s = laid;
+    field(false, false, UsdType::TexCoord2f, true, "primvars:st", st, {metaToken("interpolation", QStringLiteral("faceVarying"))});
 }
 
-void Writer::attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken) {
+void Writer::attribute(const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken) {
     const bool coordinates = &attribute == ownTextureCoordinates(mesh);
     const QByteArray name = coordinates ? QByteArray("st") : freeOf(plainName(attribute.name, QStringLiteral("attribute")), taken);
-    const auto type = [&]() -> QByteArray {
-        switch (attribute.type) {
-        case AttributeType::Number: return "float";
-        case AttributeType::Whole: return "int";
-        case AttributeType::Flag: return "bool";
-        case AttributeType::Vector2: return coordinates ? "texCoord2f" : "float2";
-        case AttributeType::Vector3: return "float3";
-        case AttributeType::Color: return "color4f";
-        }
-        return {};
-    };
-    QList<QByteArray> metadata;
+    UsdType type = UsdType::Float;
+    switch (attribute.type) {
+    case AttributeType::Number: type = UsdType::Float; break;
+    case AttributeType::Whole: type = UsdType::Int; break;
+    case AttributeType::Flag: type = UsdType::Bool; break;
+    case AttributeType::Vector2: type = coordinates ? UsdType::TexCoord2f : UsdType::Float2; break;
+    case AttributeType::Vector3: type = UsdType::Float3; break;
+    case AttributeType::Color: type = UsdType::Color4f; break;
+    }
+    QVector<UsdMeta> meta;
     if (attribute.name.toUtf8() != name)
-        metadata << "displayName = " + quoted(attribute.name);
-    metadata << QByteArray("interpolation = \"")
-            + (attribute.on == AttributeOn::Point ? "vertex" : attribute.on == AttributeOn::Face ? "uniform" : "faceVarying") + '"';
+        meta << metaString("displayName", attribute.name);
+    meta << metaToken("interpolation", QString::fromLatin1(attribute.on == AttributeOn::Point ? "vertex" : attribute.on == AttributeOn::Face ? "uniform" : "faceVarying"));
     const int width = attribute.width();
+    const qsizetype count = attribute.values.size() / width;
     const float *values = attribute.values.constData();
-    list(depth, type() + "[] primvars:" + name, attribute.values.size() / width, [&](qsizetype i) {
-        const float *value = values + i * width;
-        if (attribute.type == AttributeType::Flag) {
-            m_out.add(*value != 0 ? '1' : '0');
-        } else if (attribute.type == AttributeType::Whole) {
-            constexpr double low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
-            m_out.number(int(std::clamp(std::round(double(*value)), low, high)));
-        } else if (width == 1) {
-            m_out.number(*value);
-        } else {
-            for (int part = 0; part < width; ++part) {
-                m_out.add(part ? ", " : "(");
-                m_out.number(value[part]);
-            }
-            m_out.add(')');
-        }
-    }, metadata);
+    UsdValue made;
+    if (attribute.type == AttributeType::Flag) {
+        made.kind = UsdValue::Kind::Bools;
+        for (qsizetype i = 0; i < count; ++i)
+            made.flags << char(values[i * width] != 0);
+    } else if (attribute.type == AttributeType::Whole) {
+        made.kind = UsdValue::Kind::Ints;
+        constexpr double low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
+        for (qsizetype i = 0; i < count; ++i)
+            made.ints << int(std::clamp(std::round(double(values[i * width])), low, high));
+    } else if (width == 1) {
+        made.kind = UsdValue::Kind::Floats;
+        for (qsizetype i = 0; i < count; ++i)
+            made.floats << values[i];
+    } else if (width == 2) {
+        made.kind = UsdValue::Kind::Vec2s;
+        for (qsizetype i = 0; i < count; ++i)
+            made.vec2s << QVector2D(values[i * 2], values[i * 2 + 1]);
+    } else if (width == 3) {
+        made.kind = UsdValue::Kind::Vec3s;
+        for (qsizetype i = 0; i < count; ++i)
+            made.vec3s << QVector3D(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);
+    } else {
+        made.kind = UsdValue::Kind::Vec4s;
+        for (qsizetype i = 0; i < count; ++i)
+            made.vec4s << QVector4D(values[i * width], values[i * width + 1], values[i * width + 2], values[i * width + 3]);
+    }
+    field(false, false, type, true, "primvars:" + name, made, meta);
 }
 
 // USD's sharpness goes to 10, for an edge that stays as it is however often
 // the mesh is smoothed. It grows with the square of a crease of 0 to 1, as
 // Blender has it, so that what is half a crease here is half a one there.
-void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute) {
+void Writer::creases(const PolyMesh &mesh, const Attribute &attribute) {
     const QVector<MeshEdge> edges = meshEdges(mesh);
     QVector<qsizetype> said;
     for (qsizetype i = 0; i < edges.size(); ++i)
         if (attribute.values[i] > 0)
             said << i;
-    list(depth, "int[] creaseIndices", said.size() * 2, [&](qsizetype i) {
-        const MeshEdge &edge = edges[said[i / 2]];
-        m_out.number(i % 2 ? edge.b : edge.a);
-    });
-    list(depth, "int[] creaseLengths", said.size(), [&](qsizetype) { m_out.add('2'); });
-    list(depth, "float[] creaseSharpnesses", said.size(), [&](qsizetype i) {
+    QVector<int> indices;
+    QVector<int> lengths(said.size(), 2);
+    QVector<float> sharp;
+    for (qsizetype i = 0; i < said.size(); ++i) {
+        indices << edges[said[i]].a << edges[said[i]].b;
         const float crease = std::min(attribute.values[said[i]], 1.0f);
-        m_out.number(10 * crease * crease);
-    });
+        sharp << 10 * crease * crease;
+    }
+    field(false, false, UsdType::Int, true, "creaseIndices", usdInts(indices));
+    field(false, false, UsdType::Int, true, "creaseLengths", usdInts(lengths));
+    field(false, false, UsdType::Float, true, "creaseSharpnesses", usdFloats(sharp));
 }
 
 QStringList Writer::leftOut() const {
@@ -2034,12 +1997,17 @@ QStringList Writer::leftOut() const {
 }
 } // namespace
 
-bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place, QStringList *leftOut) {
+bool sendUsd(UsdSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place, QStringList *leftOut) {
     Writer writer(sink, objects, stage, place);
     const bool taken = writer.write();
     if (leftOut)
         *leftOut = leftOutForRoom(objects) + writer.leftOut();
     return taken;
+}
+
+bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place, QStringList *leftOut) {
+    UsdaText text(sink);
+    return sendUsd(text, objects, stage, place, leftOut);
 }
 
 namespace {
