@@ -118,9 +118,9 @@ in one collection alone:
   slicers read as a millimetre: give `--scale 1000` for a scene in metres.
   The result's `size` is how large it comes out.
 
-What a material varies by formulas (`vary`) is in none of these yet: they have
-the plain material, and `leftOut` names the objects. `omablend bake` puts it in
-pictures first, which all but `.stl` carry.
+What a material varies by formulas (`vary`) is worked out into pictures for the
+file, in all but `.stl`. `leftOut` names what there was no room for, which
+`omablend bake` can do at a size you choose.
 
 An image that can't be read is left out of an export: stderr says which, and
 `--json` lists them as `missingImages`.

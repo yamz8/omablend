@@ -181,6 +181,11 @@ struct SceneObject {
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
     // What was worked out and found too much for the scene, without the mesh.
     mutable std::shared_ptr<const EvaluatedMeshCache> refused;
+    // Only on what is about to be written to a file, never in a scene: the texture
+    // coordinates evaluatedMesh() has, corner by corner, in place of the mesh's own
+    // (see varyexport.h). Pictures are laid on the finished shape, which no modifier
+    // would carry them to.
+    std::shared_ptr<const QVector<float>> laid;
 
     // Whether it has a surface; what hasn't is a light, a camera or a bone,
     // so never take one of them for another by what it isn't.

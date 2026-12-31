@@ -47,5 +47,7 @@ and textures.
   with `random(object)`, or `bake`. `describe` says which. Noise finer than a
   texel is lost in the quick one; the traced one keeps it. Glass, coats and sheen
   don't vary, nor do hair and particles but for copies.
-- Exports leave it out and say so. `bake` puts the look into pictures, which every
-  program shows. Edges and hollows are not part of a vary yet.
+- `.glb`, USD and `.obj` files get it as pictures, made for the export, with texture
+  coordinates to lay them by; the scene keeps its formulas. `leftOut` names those it
+  was left out for: no room, or in USD a colour, roughness, metallic or glow that
+  changes over time. `.stl` has no materials. Edges and hollows are not part of a vary yet.

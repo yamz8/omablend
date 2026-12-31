@@ -205,6 +205,7 @@ bool shapesThrough(const SceneObject &object, qsizetype count, PolyMesh *made, Q
     const bool changes = std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Skin; });
     *made = withoutShapes(mesh);
     if (!changes) {
+        *made = asLaid(object, *made);
         *shapes = mesh.shapes;
         return true;
     }
@@ -223,6 +224,7 @@ bool shapesThrough(const SceneObject &object, qsizetype count, PolyMesh *made, Q
             moves[i] = shown.vertices[i] - made->vertices[i];
         *shapes << shapeKeyOf(mesh.shapes[s].name, moves);
     }
+    *made = asLaid(object, *made);
     return true;
 }
 

@@ -75,37 +75,6 @@ QString some(QRandomGenerator &chance, int deep) {
 const QStringList names{"x", "y", "z", "height", "up", "object", "wear"};
 int inputOf(const QString &name) { return name == "wear" ? int(vary::firstPainted) : int(varyNames().indexOf(name)); }
 
-// Packed as the pictures pack a layout (see meshgeometry.cpp). That reader is
-// private, and a test has to use the same bytes the geometry is drawn with.
-QVector<QVector<QVector2D>> coordinatesOf(const QByteArray &bytes) {
-    QVector<QVector<QVector2D>> coordinates;
-    const char *p = bytes.constData(), *end = p + bytes.size();
-    const auto take = [&](void *out, int size) {
-        if (p + size > end)
-            return false;
-        std::memcpy(out, p, size_t(size));
-        p += size;
-        return true;
-    };
-    int faces = 0;
-    if (!take(&faces, int(sizeof faces)) || faces < 0)
-        return {};
-    coordinates.resize(faces);
-    for (int f = 0; f < faces; ++f) {
-        int corners = 0;
-        if (!take(&corners, int(sizeof corners)) || corners < 0)
-            return {};
-        coordinates[f].resize(corners);
-        for (int c = 0; c < corners; ++c) {
-            float u = 0, v = 0;
-            if (!take(&u, int(sizeof u)) || !take(&v, int(sizeof v)))
-                return {};
-            coordinates[f][c] = QVector2D(u, v);
-        }
-    }
-    return p == end ? coordinates : QVector<QVector<QVector2D>>();
-}
-
 float linearOf(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 float srgbOf(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(std::max(0.0f, c), 1 / 2.4f) - 0.055f; }
 int byteOf(float value) { return std::clamp(int(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f)), 0, 255); }
@@ -879,22 +848,47 @@ private slots:
     }
 
     // No other program knows the formulas, which every kind of file says.
+    // Pictures would hold still what changes over time, so a file that has the change
+    // gets that and says what it lacks. A file without materials has neither.
     void exportsSayItIsLeftOut() {
         QTemporaryDir folder;
         const QString path = folder.filePath("a.omablend");
+        const auto left = [&](const char *kind) {
+            QProcess run;
+            run.start(OMABLEND, {"export", path, folder.filePath(QString("a.") + kind), "--json"});
+            run.waitForFinished(60000);
+            QString said = run.exitCode() == 0 ? QString() : QString("failed");
+            for (const QJsonValue &one : QJsonDocument::fromJson(run.readAllStandardOutput()).object()["leftOut"].toArray())
+                said += one.toString() + '\n';
+            return said;
+        };
+        const auto says = [](const QString &said) { return said.contains("varies by formulas") && said.contains("\"Mossy\"") && !said.contains("\"Even\""); };
         Backend backend;
         QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Mossy', 'vary': [{'where': 'up', 'color': '#ffffff'}]}, {'op': 'add', 'kind': 'cube', 'name': 'Even'}]"), QString());
         QVERIFY(backend.saveAs(path));
-        for (const char *kind : {"glb", "usda", "usdz", "obj", "stl"}) {
-            QProcess run;
-            run.start(OMABLEND, {"export", path, folder.filePath(QString("a.") + kind), "--json"});
-            QVERIFY(run.waitForFinished(60000));
-            QCOMPARE(run.exitCode(), 0);
-            QString said;
-            for (const QJsonValue &one : QJsonDocument::fromJson(run.readAllStandardOutput()).object()["leftOut"].toArray())
-                said += one.toString() + '\n';
-            QVERIFY2(said.contains("varies by formulas") && said.contains("\"Mossy\"") && !said.contains("\"Even\""), qPrintable(kind + (": " + said)));
-        }
+        for (const char *kind : {"glb", "usda", "usdz", "obj"})
+            QCOMPARE(kind + left(kind), QString(kind));
+        QVERIFY2(says(left("stl")), qPrintable(left("stl")));
+        QCOMPARE(tried(backend, "[{'op': 'key', 'object': 'Mossy', 'channel': 'color', 'frame': 1, 'value': '#ff0000'}, {'op': 'key', 'object': 'Mossy', 'channel': 'color', 'frame': 20, 'value': '#00ff00'}]"), QString());
+        QVERIFY(backend.save());
+        QVERIFY2(says(left("usda")), qPrintable(left("usda")));
+        QVERIFY2(!left("glb").contains("varies by formulas"), qPrintable(left("glb")));
+    }
+
+    // Other programs repeat a picture and show it from afar, where what lies at one
+    // edge is mixed with what lies at the other: nothing is laid against an edge.
+    void picturesForFilesHaveABorder() {
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Pipe', 'scale': [0.7, 2.4, 0.7], 'vary': [{'where': '(y * 3 + 9) % 1 < 0.5', 'color': '#d02020'}]}]"), QString());
+        const VaryScene scene = varyPicturesForFile(backend.objects(), {{backend.objects()[0].id, 512}});
+        QCOMPARE(scene.draws.size(), 1);
+        const QVector<QVector<QVector2D>> laid = coordinatesOf(scene.draws[0].layout);
+        QVERIFY(!laid.isEmpty());
+        float low = 1, high = 0;
+        for (const QVector<QVector2D> &face : laid)
+            for (const QVector2D &at : face)
+                low = std::min({low, at.x(), at.y()}), high = std::max({high, at.x(), at.y()});
+        QVERIFY2(low > 0.015f && high < 0.985f, qPrintable(QString("%1 to %2").arg(low).arg(high)));
     }
 
     // What varies has a shader of its own, which has to draw all else as the one for
@@ -1456,6 +1450,62 @@ private slots:
         qInfo("%d apart, tilted by up to %d", apart, tilted);
         QVERIFY(tilted > 6);
         QVERIFY2(apart <= 3, qPrintable(QString::number(apart)));
+    }
+
+    // A file for another program has the pictures and lays them where they belong,
+    // on a shape that modifiers finish, and beside a part that doesn't vary. Read
+    // back in, it is drawn as the scene was.
+    void filesHaveWhatVaries_data() {
+        QTest::addColumn<QString>("name");
+        for (const char *name : {"a.glb", "a.usda", "a.usdc", "a.obj"})
+            QTest::newRow(name) << name;
+    }
+    void filesHaveWhatVaries() {
+        QFETCH(QString, name);
+        QTemporaryDir folder;
+        const QString path = folder.filePath("a.omablend"), file = folder.filePath(name), back = folder.filePath("back.omablend");
+        const QByteArray eye = "{'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 3, 6], 'lookAt': [0, 0.4, 0]},"
+                               "{'op': 'add', 'kind': 'sun', 'name': 'S', 'rotation': [-50, 30, 0], 'strength': 1}";
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'position': [-1.2, 0.5, 0], 'color': '#c03010', 'modifiers': [{'type': 'subdivision', 'levels': 2}],"
+                                "  'vary': [{'where': 'x > 0', 'color': '#1030c0', 'roughness': 0.2}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'B', 'position': [1.2, 0.5, 0], 'vary': [{'along': 'height', 'ramp': [[0, '#c03010'], [1, '#20a040']]}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0.5, 0], 'color': '#808080', 'vary': [{'color': '#c0a010'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'D', 'position': [-3, 0.5, 0], 'texture': {'image': 'builtin:wood', 'size': 0.7, 'rotation': 90}},"
+                                " {'op': 'paint', 'object': 'D', 'faces': 'top', 'material': 'Lid', 'color': '#30a0c0', 'vary': [{'where': 'x > 0', 'color': '#c030a0'}]}," + eye + "]"), QString());
+        QVERIFY(backend.saveAs(path));
+        QVERIFY(name.endsWith(".glb") ? backend.exportGltf(file) : name.endsWith(".obj") ? backend.exportObj(file) : backend.exportUsd(file));
+        QVERIFY2(backend.leftOut().filter("varies").isEmpty(), qPrintable(backend.leftOut().join("\n")));
+        // The scene has its formulas still.
+        QVERIFY(backend.objects()[0].material.vary.isSet() && !backend.objects()[0].laid);
+        Backend other;
+        QVERIFY(other.importModel(file));
+        QCOMPARE(tried(other, "[" + (name.endsWith(".obj") ? eye : QByteArray("{'op': 'set', 'object': 0, 'visible': true}")) + "]"), QString());
+        QVERIFY(other.saveAs(back));
+        const auto drawn = [&](const QString &scene, const QString &out) {
+            QProcess run;
+            run.start(OMABLEND, {"render", scene, folder.filePath(out), "--size", "240x135"});
+            run.waitForFinished(60000);
+            return QImage(folder.filePath(out)).convertToFormat(QImage::Format_RGB32);
+        };
+        const QImage before = drawn(path, "before.png");
+        if (before.isNull())
+            SKIP_WITHOUT_GPU("There is no GPU renderer here.");
+        const QImage after = drawn(back, "after.png");
+        QCOMPARE(after.size(), before.size());
+        int looked = 0, others = 0;
+        for (int y = 0; y < before.height(); ++y)
+            for (int x = 0; x < before.width(); ++x) {
+                const QColor a = before.pixelColor(x, y), b = after.pixelColor(x, y);
+                if (a.saturation() < 60)
+                    continue;
+                ++looked;
+                const int apart = std::abs(a.hue() - b.hue());
+                others += b.saturation() < 40 || std::min(apart, 360 - apart) > 20;
+            }
+        if (const QString out = qEnvironmentVariable("OMABLEND_TEST_OUT"); !out.isEmpty())
+            before.save(out + "/file-before.png"), after.save(out + "/file-" + name + ".png");
+        QVERIFY2(looked > 2000 && others < looked * 0.04, qPrintable(QString("%1 of %2 are of another colour").arg(others).arg(looked)));
     }
 
     // look's own views lay the pictures where the render does: a plane of two colours
