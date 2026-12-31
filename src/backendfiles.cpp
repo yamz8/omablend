@@ -212,6 +212,8 @@ void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
 
 void Backend::chooseExportUsd() { m_exportFormat = "usda", choose("export"); }
 
+void Backend::chooseExportUsdc() { m_exportFormat = "usdc", choose("export"); }
+
 void Backend::chooseExportUsdz() { m_exportFormat = "usdz", choose("export"); }
 
 void Backend::chooseTextureImage(const QString &field) {

@@ -96,6 +96,11 @@ target_link_libraries(omablend PRIVATE omablend_core)
 # translator and the catalogs; the scene; the viewport; and the flows that
 # cross all three. Each loads the real QML, so each carries the resources.
 enable_testing()
+# Two types of one name in different files link, and break one of them.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME names COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/names.py)
+endif()
 foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)

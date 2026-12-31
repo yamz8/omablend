@@ -745,6 +745,8 @@ ApplicationWindow {
                 backend.chooseExportStl()
             else if (format === "usda")
                 backend.chooseExportUsd()
+            else if (format === "usdc")
+                backend.chooseExportUsdc()
             else if (format === "usdz")
                 backend.chooseExportUsdz()
             else

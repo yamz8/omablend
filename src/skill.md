@@ -4,7 +4,7 @@ description: |
   Build, change, check, export, import and render Omablend 3D scenes
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
-  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda, .usdz) or STL for
+  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda, .usdc, .usdz) or STL for
   another 3D tool or a 3D printer, to turn a glTF, FBX, USD or OBJ into a scene, to
   work on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an

@@ -46,11 +46,11 @@ QByteArrayView typeName(UsdType type) {
     return {};
 }
 
-QByteArrayView specName(UsdSpec spec) {
+QByteArrayView specName(UsdOpening spec) {
     switch (spec) {
-    case UsdSpec::Def: return "def";
-    case UsdSpec::Class: return "class";
-    case UsdSpec::Over: return "over";
+    case UsdOpening::Def: return "def";
+    case UsdOpening::Class: return "class";
+    case UsdOpening::Over: return "over";
     }
     return {};
 }
@@ -65,7 +65,7 @@ bool sameMatrix(const QMatrix4x4 &a, const QMatrix4x4 &b) {
 
 } // namespace
 
-bool UsdValue::operator==(const UsdValue &other) const {
+bool UsdSent::operator==(const UsdSent &other) const {
     if (kind != other.kind)
         return false;
     switch (kind) {
@@ -157,7 +157,7 @@ void UsdaText::addMatrix(const QMatrix4x4 &matrix) {
     m_out.add(" )");
 }
 
-void UsdaText::addValue(const UsdValue &value) {
+void UsdaText::addValue(const UsdSent &value) {
     const auto list = [&](qsizetype count, const auto &each) {
         m_out.add('[');
         for (qsizetype i = 0; i < count; ++i) {
@@ -193,31 +193,31 @@ void UsdaText::addValue(const UsdValue &value) {
         m_out.add(')');
     };
     switch (value.kind) {
-    case UsdValue::Kind::Empty: break;
-    case UsdValue::Kind::Bool: m_out.add(value.boolean ? '1' : '0'); break;
-    case UsdValue::Kind::Int: m_out.number(value.integer); break;
-    case UsdValue::Kind::Float: m_out.number(value.number); break;
-    case UsdValue::Kind::String:
-    case UsdValue::Kind::Token: m_out.add(quoted(value.text)); break;
-    case UsdValue::Kind::Asset:
+    case UsdSent::Kind::Empty: break;
+    case UsdSent::Kind::Bool: m_out.add(value.boolean ? '1' : '0'); break;
+    case UsdSent::Kind::Int: m_out.number(value.integer); break;
+    case UsdSent::Kind::Float: m_out.number(value.number); break;
+    case UsdSent::Kind::String:
+    case UsdSent::Kind::Token: m_out.add(quoted(value.text)); break;
+    case UsdSent::Kind::Asset:
         m_out.add('@');
         m_out.add(value.text.toUtf8());
         m_out.add('@');
         break;
-    case UsdValue::Kind::Visibility: m_out.add(value.boolean ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); break;
-    case UsdValue::Kind::Vec2: vec2(value.vec2); break;
-    case UsdValue::Kind::Vec3: vec3(value.vec3); break;
-    case UsdValue::Kind::Vec4: vec4(value.vec4); break;
-    case UsdValue::Kind::Ints: list(value.ints.size(), [&](qsizetype i) { m_out.number(value.ints[i]); }); break;
-    case UsdValue::Kind::Floats: list(value.floats.size(), [&](qsizetype i) { m_out.number(value.floats[i]); }); break;
-    case UsdValue::Kind::Bools: list(value.flags.size(), [&](qsizetype i) { m_out.add(value.flags[i] ? '1' : '0'); }); break;
-    case UsdValue::Kind::Tokens:
-    case UsdValue::Kind::Strings: list(value.texts.size(), [&](qsizetype i) { m_out.add(quoted(value.texts[i])); }); break;
-    case UsdValue::Kind::Vec2s: list(value.vec2s.size(), [&](qsizetype i) { vec2(value.vec2s[i]); }); break;
-    case UsdValue::Kind::Vec3s: list(value.vec3s.size(), [&](qsizetype i) { vec3(value.vec3s[i]); }); break;
-    case UsdValue::Kind::Vec4s: list(value.vec4s.size(), [&](qsizetype i) { vec4(value.vec4s[i]); }); break;
-    case UsdValue::Kind::Matrix: addMatrix(value.matrix); break;
-    case UsdValue::Kind::Matrices: list(value.matrices.size(), [&](qsizetype i) { addMatrix(value.matrices[i]); }); break;
+    case UsdSent::Kind::Visibility: m_out.add(value.boolean ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); break;
+    case UsdSent::Kind::Vec2: vec2(value.vec2); break;
+    case UsdSent::Kind::Vec3: vec3(value.vec3); break;
+    case UsdSent::Kind::Vec4: vec4(value.vec4); break;
+    case UsdSent::Kind::Ints: list(value.ints.size(), [&](qsizetype i) { m_out.number(value.ints[i]); }); break;
+    case UsdSent::Kind::Floats: list(value.floats.size(), [&](qsizetype i) { m_out.number(value.floats[i]); }); break;
+    case UsdSent::Kind::Bools: list(value.flags.size(), [&](qsizetype i) { m_out.add(value.flags[i] ? '1' : '0'); }); break;
+    case UsdSent::Kind::Tokens:
+    case UsdSent::Kind::Strings: list(value.texts.size(), [&](qsizetype i) { m_out.add(quoted(value.texts[i])); }); break;
+    case UsdSent::Kind::Vec2s: list(value.vec2s.size(), [&](qsizetype i) { vec2(value.vec2s[i]); }); break;
+    case UsdSent::Kind::Vec3s: list(value.vec3s.size(), [&](qsizetype i) { vec3(value.vec3s[i]); }); break;
+    case UsdSent::Kind::Vec4s: list(value.vec4s.size(), [&](qsizetype i) { vec4(value.vec4s[i]); }); break;
+    case UsdSent::Kind::Matrix: addMatrix(value.matrix); break;
+    case UsdSent::Kind::Matrices: list(value.matrices.size(), [&](qsizetype i) { addMatrix(value.matrices[i]); }); break;
     }
 }
 
@@ -234,12 +234,12 @@ bool UsdaText::stage(const QVector<UsdMeta> &meta) {
     return true;
 }
 
-bool UsdaText::open(UsdSpec spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) {
+bool UsdaText::open(UsdOpening spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) {
     // A blank line before the prims that have always had one, and not before a
     // mesh that is only a class's definition.
     const QByteArray parent = m_open.isEmpty() ? QByteArray() : m_open.last();
     const bool light = type.endsWith("Light");
-    const bool blank = spec == UsdSpec::Class || type == "Skeleton" || type == "SkelAnimation" || type == "SkelRoot" || type == "Xform" || type == "Camera" || light
+    const bool blank = spec == UsdOpening::Class || type == "Skeleton" || type == "SkelAnimation" || type == "SkelRoot" || type == "Xform" || type == "Camera" || light
         || (type == "Mesh" && parent != "Scope") || (type == "Shader" && name == "Surface");
     if (blank)
         m_out.add('\n');
@@ -272,11 +272,11 @@ bool UsdaText::open(UsdSpec spec, QByteArrayView type, QByteArrayView name, cons
     return true;
 }
 
-bool UsdaText::attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, int firstTime, qsizetype count,
+bool UsdaText::attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdSent &value, int firstTime, qsizetype count,
                          const UsdSampleAt &sampleAt, const QVector<UsdMeta> &meta) {
     indent();
     addType(custom, uniform, type, array, name);
-    if (value.kind != UsdValue::Kind::Empty) {
+    if (value.kind != UsdSent::Kind::Empty) {
         m_out.add(" = ");
         addValue(value);
     }
@@ -293,7 +293,7 @@ bool UsdaText::attribute(bool custom, bool uniform, UsdType type, bool array, QB
         m_out.add(')');
     }
     m_out.add('\n');
-    if (count == 0 || !sampleAt || value.kind == UsdValue::Kind::Empty)
+    if (count == 0 || !sampleAt || value.kind == UsdSent::Kind::Empty)
         return true;
     // A stretch where nothing changes is said by its two ends, and one that
     // never leaves the rest value is not said at all.
@@ -307,7 +307,7 @@ bool UsdaText::attribute(bool custom, bool uniform, UsdType type, bool array, QB
     m_out.add(".timeSamples = {");
     bool first = true;
     for (qsizetype i = 0; i < count; ++i) {
-        const UsdValue here = sampleAt(i);
+        const UsdSent here = sampleAt(i);
         if (i > 0 && i + 1 < count && here == sampleAt(i - 1) && here == sampleAt(i + 1))
             continue;
         m_out.add(first ? " " : ", ");

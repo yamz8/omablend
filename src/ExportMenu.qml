@@ -12,7 +12,7 @@ Popup {
     property bool rightToLeft: false
     property int current: 0
 
-    // The chosen format, "obj", "glb", "stl", "usda" or "usdz", for the window to export.
+    // The chosen format, "obj", "glb", "stl", "usda", "usdc" or "usdz", for the window to export.
     signal chosen(string format)
 
     // From the moment it starts to open until it starts to close. `opened`
@@ -44,6 +44,7 @@ Popup {
         { format: "glb", name: "glTF", detail: qsTr("One .glb, each object keeping its transform") },
         { format: "stl", name: "STL", detail: qsTr("One solid for 3D printing, Z up") },
         { format: "usda", name: "USD", detail: qsTr("One .usda, its images in a folder beside it") },
+        { format: "usdc", name: "USDC", detail: qsTr("One .usdc, the same USD in less space") },
         { format: "usdz", name: "USDZ", detail: qsTr("The same USD with its images in one file") }
     ]
 
@@ -72,6 +73,7 @@ Popup {
     Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.choose(2) }
     Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
     Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.choose(4) }
+    Shortcut { sequence: "6"; enabled: menu.active; onActivated: menu.choose(5) }
 
     ColumnLayout {
         spacing: 2
