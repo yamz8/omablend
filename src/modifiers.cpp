@@ -1,5 +1,7 @@
 #include "modifiers.h"
 
+#include "texcoords.h"
+
 #include "attributes.h"
 
 #include <QElapsedTimer>
@@ -691,7 +693,15 @@ std::shared_ptr<const EvaluatedMeshCache> EvaluatedMeshCache::again(const SceneO
     return fresh;
 }
 
-PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
+PolyMesh asLaid(const SceneObject &object, PolyMesh mesh) {
+    if (!object.laid || object.laid->size() != 2 * mesh.faces.cornerCount())
+        return mesh;
+    mesh.attributes.removeIf([](const Attribute &one) { return one.name == uvName; });
+    mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, *object.laid};
+    return mesh;
+}
+
+static PolyMesh madeMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = false;
     const QVector<float> shapes = shapeWeights(object);
@@ -758,6 +768,8 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         *cut = object.evaluated->cut;
     return object.evaluated->result;
 }
+
+PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) { return asLaid(object, madeMesh(object, cut)); }
 
 namespace {
 bool isBent(const SceneObject &object) {

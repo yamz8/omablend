@@ -10,41 +10,11 @@
 #include "sculpttool.h"
 #include "text.h"
 #include "texcoords.h"
+#include "varypictures.h"
 
 namespace {
 // How a texture as QML has it (see textureMap()) lies.
 TextureFit textureFit(const QVariantMap &texture) { return TextureFit(texture.value("fit").toInt()); }
-
-// The coordinates a vary picture was laid out on (see varypictures.h). Empty
-// when there are none, and the geometry is unchanged.
-QVector<QVector<QVector2D>> coordinatesOf(const QByteArray &bytes) {
-    QVector<QVector<QVector2D>> coordinates;
-    const char *p = bytes.constData(), *end = p + bytes.size();
-    const auto take = [&](void *out, int size) {
-        if (p + size > end)
-            return false;
-        std::memcpy(out, p, size_t(size));
-        p += size;
-        return true;
-    };
-    int faces = 0;
-    if (!take(&faces, int(sizeof faces)) || faces < 0)
-        return {};
-    coordinates.resize(faces);
-    for (int f = 0; f < faces; ++f) {
-        int corners = 0;
-        if (!take(&corners, int(sizeof corners)) || corners < 0)
-            return {};
-        coordinates[f].resize(corners);
-        for (int c = 0; c < corners; ++c) {
-            float u = 0, v = 0;
-            if (!take(&u, int(sizeof u)) || !take(&v, int(sizeof v)))
-                return {};
-            coordinates[f][c] = QVector2D(u, v);
-        }
-    }
-    return coordinates;
-}
 
 // A picture's layout belongs to the mesh it was made on. The window keeps the
 // last pictures while new ones are worked out, and a mesh that has since got

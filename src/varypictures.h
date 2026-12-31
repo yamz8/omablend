@@ -11,6 +11,7 @@
 #include <QVariant>
 #include <QVariantMap>
 #include <QVector>
+#include <QVector2D>
 #include <QVector3D>
 
 #include <memory>
@@ -25,8 +26,8 @@ class QThread;
 // an image texture. The traced render does not use these: it runs the formulas
 // itself, exactly.
 //
-// Edges, hollows and exports are not done here. What makes a picture is a
-// function of a mesh, a vary, a stance and a size, so those can call it later.
+// An export has them made too (see varyexport.h). Edges and hollows are not
+// done here yet.
 
 // How large one picture may be, and how much of them a scene may hold.
 struct VaryBudget {
@@ -92,6 +93,10 @@ struct VaryScene {
 VaryScene varyPictures(const QVector<SceneObject> &objects, const VaryView &view, qint64 budget = VaryBudget::mostBytes);
 // The same, with a footprint given for each object id. One with none gets 256.
 VaryScene varyPictures(const QVector<SceneObject> &objects, const QHash<int, int> &pixels, qint64 budget = VaryBudget::mostBytes);
+// The same for another program, which may show them from any distance: the charts
+// lie four times as far apart, so that a copy a quarter of the size still has none
+// of one chart's colour in another, and there is a border, as it may be repeated.
+VaryScene varyPicturesForFile(const QVector<SceneObject> &objects, const QHash<int, int> &pixels);
 // Triangle-texel tests the last varyPictures made, so a test can see the raster
 // walks the texels a triangle covers rather than every triangle at every texel.
 qint64 varyRasterTries();
@@ -99,6 +104,9 @@ qint64 varyRasterTries();
 // The coordinates layoutOf lays a picture on, so a test can time that alone
 // and check the charts. Empty, with why, when it can't.
 QVector<QVector<QVector2D>> pictureLayout(const PolyMesh &mesh, const QVector3D &scale, int size, QString *why = nullptr);
+// What VaryDraw::layout holds, unpacked: for each face its corners'. Empty when
+// there are none.
+QVector<QVector<QVector2D>> coordinatesOf(const QByteArray &layout);
 // Checks the last pictureLayout on this thread made. A test bounds this
 // instead of the clock. Zero when the mesh was small enough to keep the
 // careful unwrap.

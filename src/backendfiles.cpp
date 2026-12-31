@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QThread>
 #include <memory>
 #include <utility>
@@ -22,6 +23,7 @@
 #include "shownscene.h"
 #include "stlexport.h"
 #include "usdexport.h"
+#include "varyexport.h"
 
 // Backend's exports and imports, and the dialogs that choose their files.
 
@@ -60,12 +62,14 @@ bool Backend::exportObj(const QString &path) {
         return false;
     const QString name = QFileInfo(path).fileName();
     QString detail;
-    if (!writeObj(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, &detail)) {
+    const QTemporaryDir pictures;
+    const QVector<SceneObject> objects = withVaryAsPictures(m_objects, pictures, false);
+    if (!writeObj(meshObjects(aimedAtRest(objects, m_timing.first)), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
     clearError();
-    m_leftOut = objLeftOut(m_objects);
+    m_leftOut = objLeftOut(objects);
     return true;
 }
 
@@ -75,7 +79,8 @@ bool Backend::exportGltf(const QString &path, GltfCounts *counts) {
     const QString name = QFileInfo(path).fileName();
     QString detail;
     QStringList leftOut;
-    if (!writeSceneGlb(m_objects, m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut, counts)) {
+    const QTemporaryDir pictures;
+    if (!writeSceneGlb(withVaryAsPictures(m_objects, pictures, false), m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut, counts)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -109,7 +114,8 @@ bool Backend::exportUsd(const QString &path) {
     const QString name = QFileInfo(path).fileName();
     QString detail;
     QStringList leftOut;
-    if (!writeUsd(m_objects, {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
+    const QTemporaryDir pictures;
+    if (!writeUsd(withVaryAsPictures(m_objects, pictures, true), {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }

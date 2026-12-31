@@ -298,6 +298,11 @@ int sizeFromLayout(const PolyMesh &mesh, const QVector3D &scale, int footprint, 
 // of their own are still one shape, which takes far longer to unwrap than to look up.
 class Layouts {
 public:
+    // The gap between charts is that of a picture so large, or smaller where the
+    // picture is. With a border there is half of one along the picture's edges too:
+    // drawn repeating, as other programs do, a chart that reached one would get
+    // the colours at the far side.
+    explicit Layouts(int gapOf = 256, bool border = false) : m_gapOf(gapOf), m_border(border) {}
     const Layout &of(const PolyMesh &mesh, const QVector3D &scale, int size) {
         QCryptographicHash hash(QCryptographicHash::Sha1);
         const auto add = [&](const auto *data, qsizetype count) { hash.addData(QByteArrayView(reinterpret_cast<const char *>(data), count * qsizetype(sizeof *data))); };
@@ -313,16 +318,24 @@ public:
                 add(one->values.constData(), one->values.size());
             }
         // Only a small one has a margin of its own (see layoutOf()).
-        const int margin = std::min(size, 256);
+        const int margin = std::min(size, m_gapOf);
         add(&scale, 1), add(&margin, 1);
         const QByteArray key = hash.result();
         auto found = m_made.find(key);
-        if (found == m_made.end())
+        if (found == m_made.end()) {
             found = m_made.insert(key, layoutOf(mesh, scale, margin));
+            const float edge = 1.0f / float(margin);
+            if (m_border && !found->own)
+                for (QVector<QVector2D> &face : found->coordinates)
+                    for (QVector2D &corner : face)
+                        corner = QVector2D(edge, edge) + corner * (1 - 2 * edge);
+        }
         return *found;
     }
 
 private:
+    int m_gapOf;
+    bool m_border;
     QHash<QByteArray, Layout> m_made;
 };
 
@@ -1187,12 +1200,12 @@ Plan planOf(const QVector<Job> &jobs, qint64 budget, Layouts *layouts, const QHa
 
 // Works out the pictures there are none of yet, and says what each thing draws with.
 VaryScene picturesFrom(const QVector<Job> &jobs, qint64 budget, const QHash<QString, VaryPictureStore::Kept> *have = nullptr,
-                       QHash<QString, VaryPictureStore::Kept> *used = nullptr, const std::atomic<bool> *unwanted = nullptr) {
+                       QHash<QString, VaryPictureStore::Kept> *used = nullptr, const std::atomic<bool> *unwanted = nullptr, bool forFile = false) {
     const auto stopped = [&] { return unwanted && *unwanted; };
     VaryScene scene;
     if (jobs.isEmpty())
         return scene;
-    Layouts layouts;
+    Layouts layouts(forFile ? 64 : 256, forFile);
     Plan plan = planOf(jobs, budget, &layouts, have);
     QVector<Group> &groups = plan.groups;
     QVector<VaryDraw> &draws = plan.draws;
@@ -1454,6 +1467,10 @@ VaryScene varyPictures(const QVector<SceneObject> &objects, const QHash<int, int
     return picturesFrom(jobsOf(objects, pixels), budget);
 }
 
+VaryScene varyPicturesForFile(const QVector<SceneObject> &objects, const QHash<int, int> &pixels) {
+    return picturesFrom(jobsOf(objects, pixels), VaryBudget::mostBytes, nullptr, nullptr, nullptr, true);
+}
+
 VaryScene varyPictures(const QVector<SceneObject> &objects, const VaryView &view, qint64 budget) {
     QHash<int, int> pixels;
     for (const SceneObject &object : objects)
@@ -1568,6 +1585,35 @@ QByteArray packCoordinates(const QVector<QVector<QVector2D>> &coordinates) {
         }
     }
     return bytes;
+}
+
+QVector<QVector<QVector2D>> coordinatesOf(const QByteArray &bytes) {
+    QVector<QVector<QVector2D>> coordinates;
+    const char *p = bytes.constData(), *end = p + bytes.size();
+    const auto take = [&](void *out, int size) {
+        if (p + size > end)
+            return false;
+        std::memcpy(out, p, size_t(size));
+        p += size;
+        return true;
+    };
+    int faces = 0;
+    if (!take(&faces, int(sizeof faces)) || faces < 0)
+        return {};
+    coordinates.resize(faces);
+    for (int f = 0; f < faces; ++f) {
+        int corners = 0;
+        if (!take(&corners, int(sizeof corners)) || corners < 0)
+            return {};
+        coordinates[f].resize(corners);
+        for (int c = 0; c < corners; ++c) {
+            float u = 0, v = 0;
+            if (!take(&u, int(sizeof u)) || !take(&v, int(sizeof v)))
+                return {};
+            coordinates[f][c] = QVector2D(u, v);
+        }
+    }
+    return coordinates;
 }
 
 VaryPictureStore::VaryPictureStore(QObject *parent) : QObject(parent) {}

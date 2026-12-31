@@ -271,6 +271,10 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
 // is its own mesh with its shapes, and cut.
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 
+// The mesh with the coordinates the object has for a file (SceneObject::laid), where
+// it is of the shape they were made for. evaluatedMesh() has them already.
+PolyMesh asLaid(const SceneObject &object, PolyMesh mesh);
+
 // The same with no bone turned and no shape added.
 PolyMesh unbentMesh(const SceneObject &object);
 // evaluatedMesh() for drawing: one that is bent has its unbent points along,
