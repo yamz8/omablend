@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "shadercache.h"
 #include "exposure.h"
 #include "gpu.h"
 
@@ -989,6 +990,37 @@ private slots:
         const Result held = run(render, gpu);
         QVERIFY2(held.code == 0, held.err.constData());
         QCOMPARE(QImage(path("wait.png")).size(), QSize(80, 60));
+    }
+
+    // Qt reads and writes all the shaders it ever made at every render. They are
+    // begun again when they are of other shaders than the app's, or have piled up;
+    // never those a scene needs by itself, nor anything else in the folder.
+    void shadersDoNotPileUp() {
+        const QString folder = path("piled");
+        const QString shaders = folder + "/q3dshadercache-x/q3dshadercache.qsbc", made = folder + "/qtpipelinecache-x/qqpc_opengl", other = folder + "/builtins-1/brick.png";
+        const auto fill = [](const QString &file, int size) {
+            QDir().mkpath(QFileInfo(file).path());
+            QFile to(file);
+            return to.open(QIODevice::WriteOnly) && to.write(QByteArray(size, 'x')) == size;
+        };
+        QVERIFY(fill(shaders, 100) && fill(made, 100) && fill(other, 5000));
+        // Left by a version that kept no note.
+        QVERIFY(freshenShaders(folder, "one", 1000));
+        QVERIFY(!QFile::exists(shaders) && !QFile::exists(made) && QFile::exists(other));
+        QVERIFY(fill(shaders, 900) && fill(made, 5000));
+        for (int run = 0; run < 6; ++run)
+            QVERIFY(!freshenShaders(folder, "one", 1000));
+        QVERIFY(fill(shaders, 1100));
+        QVERIFY(freshenShaders(folder, "one", 1000));
+        QVERIFY(!QFile::exists(shaders) && !QFile::exists(made));
+        // One scene that needs more than that keeps it.
+        QVERIFY(fill(shaders, 1500));
+        for (int run = 0; run < 20; ++run)
+            QVERIFY(!freshenShaders(folder, "one", 1000));
+        QVERIFY(QFile::exists(shaders));
+        // Other shaders: these are of no use.
+        QVERIFY(freshenShaders(folder, "two", 1000));
+        QVERIFY(!QFile::exists(shaders) && QFile::exists(other));
     }
 
     // A box a tenth across casts the shadow one a unit across does, whatever
