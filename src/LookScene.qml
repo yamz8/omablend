@@ -134,8 +134,26 @@ Item {
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera" && itemKind !== "bone"
+                readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0
+                GlyphList { id: letters; mesh: itemMesh }
+                Q3D.Repeater3D {
+                    model: byLetter ? letters : 0
+                    delegate: Q3D.Model {
+                        required property var glyphMesh
+                        required property var glyphPlaces
+                        geometry: MeshGeometry {
+                            mesh: glyphMesh
+                            shading: itemShading
+                            texture: holed
+                            kind: itemKind
+                            objectScale: itemScale
+                        }
+                        instancing: glyphPlaces
+                        materials: lookMaterial
+                    }
+                }
                 geometry: MeshGeometry { 
-                    mesh: itemParts.length ? undefined : itemMesh
+                    mesh: itemParts.length || byLetter ? undefined : itemMesh
                     shading: itemShading
                     texture: holed
                     kind: itemKind
@@ -154,6 +172,7 @@ Item {
                 eulerRotation: itemRotation
                 scale: itemScale
                 materials: ObjectMaterial {
+                    id: lookMaterial
                     viewMode: "solid"
                     color: itemColor
                     roughness: itemRoughness

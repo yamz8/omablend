@@ -12,9 +12,12 @@
 #include <QRawFont>
 #include <QTextLayout>
 
+#include <QMutex>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 #include "attributes.h"
@@ -198,6 +201,152 @@ PolyMesh letterMesh(const QPainterPath &path, int steps, float depth, bool *whol
     }
     return mesh;
 }
+
+// A letter built once, for every text that draws it. Keyed by the font and
+// how finely it is cut, not by where it stands.
+struct GlyphKey {
+    QString family, styleName; // Condensed and wide are the same family, and told by the style's name.
+    int weight = 0, style = 0, steps = 0;
+    quint32 glyph = 0;
+    quint32 depth = 0;
+    bool operator==(const GlyphKey &other) const {
+        return glyph == other.glyph && steps == other.steps && depth == other.depth && weight == other.weight && style == other.style
+            && family == other.family && styleName == other.styleName;
+    }
+};
+GlyphKey glyphKey(const QRawFont &font, quint32 glyph, int steps, float depth) {
+    GlyphKey key;
+    key.family = font.familyName();
+    key.styleName = font.styleName();
+    key.weight = int(font.weight());
+    key.style = int(font.style());
+    key.steps = steps;
+    key.glyph = glyph;
+    std::memcpy(&key.depth, &depth, sizeof key.depth);
+    return key;
+}
+size_t qHash(const GlyphKey &key, size_t seed = 0) {
+    return qHashMulti(seed, key.family, key.styleName, key.weight, key.style, key.steps, key.glyph, key.depth);
+}
+
+QMutex glyphLock;
+QHash<GlyphKey, PolyMesh> glyphCache;
+
+// A letter scaled to a text's size, shared by every text that draws that letter
+// at that size. The points are what an instance is translated from, so two
+// texts of different words still hold one 'e' once.
+struct ScaledGlyph {
+    GlyphKey key;
+    quint32 size = 0;
+    bool operator==(const ScaledGlyph &other) const { return size == other.size && key == other.key; }
+};
+size_t qHash(const ScaledGlyph &key, size_t seed = 0) { return qHash(key.key, ::qHash(key.size, seed)); }
+QHash<ScaledGlyph, QVector<QVector3D>> scaledGlyphs;
+
+QVector<QVector3D> scaledVertices(const GlyphKey &key, const QVector<QVector3D> &vertices, float size) {
+    ScaledGlyph scaled;
+    scaled.key = key;
+    std::memcpy(&scaled.size, &size, sizeof scaled.size);
+    QVector<QVector3D> made;
+    {
+        const QMutexLocker lock(&glyphLock);
+        const auto found = scaledGlyphs.constFind(scaled);
+        if (found != scaledGlyphs.constEnd())
+            return *found;
+    }
+    made.reserve(vertices.size());
+    for (const QVector3D &vertex : vertices)
+        made << vertex * size;
+    const QMutexLocker lock(&glyphLock);
+    const auto found = scaledGlyphs.constFind(scaled);
+    if (found != scaledGlyphs.constEnd())
+        return *found;
+    if (scaledGlyphs.size() > 4096)
+        scaledGlyphs.clear();
+    return *scaledGlyphs.insert(scaled, made);
+}
+
+PolyMesh cachedGlyph(const QRawFont &font, quint32 glyph, int steps, float depth) {
+    const GlyphKey key = glyphKey(font, glyph, steps, depth);
+    {
+        const QMutexLocker lock(&glyphLock);
+        const auto found = glyphCache.constFind(key);
+        if (found != glyphCache.constEnd())
+            return *found;
+    }
+    PolyMesh mesh = letterMesh(font.pathForGlyph(glyph), steps, depth);
+    const QMutexLocker lock(&glyphLock);
+    // A few thousand distinct letters, and no more: a scene that uses every
+    // glyph of a font still fits, and an old one makes room.
+    if (glyphCache.size() > 4096)
+        glyphCache.clear();
+    return *glyphCache.insert(key, mesh);
+}
+
+// Below this a text is drawn whole: finding it costs more than making it
+// again, and the points are few.
+constexpr qsizetype longTextPoints = 8000;
+// Points of whole texts kept so a scene can draw them as letters. A long sign
+// is well under a couple of million points, so this holds the ones a scene is
+// showing — several dozen long texts — and an older one is dropped whole once
+// the newer ones fill it. The one just drawn is kept even past the limit, so
+// a single sign is never thrown out before it is shown. A test may state a
+// smaller limit in OMABLEND_HELD_TEXT_POINTS.
+constexpr qsizetype heldTextVertices = 80000000;
+
+qsizetype heldPointLimit() {
+    bool ok = false;
+    const int given = qEnvironmentVariableIntValue("OMABLEND_HELD_TEXT_POINTS", &ok);
+    return ok && given >= longTextPoints ? qsizetype(given) : heldTextVertices;
+}
+
+// The finished mesh of a text, shared by every copy of those words. Holding
+// the mesh here keeps its points alive, which is how a later copy is told to
+// be the same one. Only long ones are worth it; a title is made again faster
+// than it is found. One nobody holds any longer is dropped, so a scene of many
+// different texts keeps the ones it still draws.
+struct HeldText {
+    Text text;
+    PolyMesh mesh;
+    QVector<LetterRun> runs;
+    quint64 asked = 0;
+};
+QMutex textLock;
+QVector<HeldText> heldTexts;
+quint64 textAsked = 0;
+
+// Drops the least recently asked texts, each one whole, until the points that
+// remain fit. The newest is kept even if it alone is over the limit. Called
+// with textLock held. Nothing is left half-written: an entry is moved out
+// complete, or destroyed complete.
+void dropUnasked() {
+    if (heldTexts.isEmpty())
+        return;
+    const qsizetype limit = heldPointLimit();
+    qsizetype newest = 0;
+    for (qsizetype i = 1; i < heldTexts.size(); ++i)
+        if (heldTexts[i].asked >= heldTexts[newest].asked)
+            newest = i;
+    QVector<qsizetype> older;
+    older.reserve(heldTexts.size() - 1);
+    for (qsizetype i = 0; i < heldTexts.size(); ++i)
+        if (i != newest)
+            older.append(i);
+    std::sort(older.begin(), older.end(), [](qsizetype a, qsizetype b) { return heldTexts[a].asked > heldTexts[b].asked; });
+    QVector<HeldText> kept;
+    kept.reserve(heldTexts.size());
+    qsizetype verts = heldTexts[newest].mesh.vertices.size();
+    kept.append(std::move(heldTexts[newest]));
+    for (qsizetype i : older) {
+        const qsizetype count = heldTexts[i].mesh.vertices.size();
+        if (verts + count > limit)
+            continue;
+        verts += count;
+        kept.append(std::move(heldTexts[i]));
+    }
+    heldTexts = std::move(kept);
+}
+
 } // namespace
 
 PolyMesh textMesh(const Text &text, QString *why) {
@@ -208,6 +357,18 @@ PolyMesh textMesh(const Text &text, QString *why) {
     };
     if (!qGuiApp)
         return fail("there is no way to draw fonts here");
+    quint64 asked = 0;
+    {
+        const QMutexLocker lock(&textLock);
+        asked = ++textAsked;
+        for (HeldText &one : heldTexts)
+            if (one.text == text) {
+                one.asked = asked;
+                if (why)
+                    *why = {};
+                return one.mesh;
+            }
+    }
     PolyMesh mesh;
     // A letter that comes again is the same letter somewhere else.
     QVector<std::pair<QRawFont, QHash<quint32, PolyMesh>>> made;
@@ -216,17 +377,51 @@ PolyMesh textMesh(const Text &text, QString *why) {
     // by themselves (its "parts" node).
     QVector<qsizetype> letterOf;
     QVector<float> wordOf, lineOf;
+    // Where each copy of a letter stands, so a long text can be drawn from the
+    // letter once instead of from every point of every copy. exact stays true
+    // only while an instance of the scaled letter lands on the expanded point,
+    // but for rounding: at most sizes the two sums differ in their last digit,
+    // which is a few millionths of a letter and no picture shows it. Where it
+    // is more than that the letters are not drawn apart.
+    QHash<GlyphKey, int> runOf;
+    QVector<LetterRun> runs;
+    bool exact = true;
     for (const Placed &letter : laidOut(text)) {
         auto of = std::find_if(made.begin(), made.end(), [&](const auto &entry) { return entry.first == letter.font; });
         if (of == made.end())
             of = made.insert(made.end(), {letter.font, {}});
         auto known = of->second.constFind(letter.glyph);
         if (known == of->second.constEnd())
-            known = of->second.insert(letter.glyph, letterMesh(letter.font.pathForGlyph(letter.glyph), text.steps, depth));
+            known = of->second.insert(letter.glyph, cachedGlyph(letter.font, letter.glyph, text.steps, depth));
         const int before = int(mesh.vertices.size());
         const QVector3D at(float(letter.at.x() / unitsPerSize), float(-letter.at.y() / unitsPerSize), 0);
-        for (const QVector3D &vertex : known->vertices)
-            mesh.vertices << (vertex + at) * text.size;
+        const GlyphKey key = glyphKey(letter.font, letter.glyph, text.steps, depth);
+        const auto had = runOf.constFind(key);
+        const int index = had == runOf.constEnd() ? int(runs.size()) : *had;
+        if (had == runOf.constEnd()) {
+            runOf.insert(key, index);
+            LetterRun run;
+            run.glyph.faces = known->faces;
+            // The same letter at the same size is one set of points, whoever writes it.
+            run.glyph.vertices = scaledVertices(key, known->vertices, text.size);
+            runs << run;
+        }
+        const QVector3D scaledAt = at * text.size;
+        runs[index].places << scaledAt;
+        const QVector<QVector3D> &scaled = runs[index].glyph.vertices;
+        int n = 0;
+        for (const QVector3D &vertex : known->vertices) {
+            const QVector3D expanded = (vertex + at) * text.size;
+            if (exact && n < scaled.size()) {
+                const QVector3D apart = scaled[n] + scaledAt;
+                const float room = 1e-6f * (std::abs(scaledAt.x()) + std::abs(scaledAt.y()) + text.size);
+                exact = std::abs(expanded.x() - apart.x()) <= room && std::abs(expanded.y() - apart.y()) <= room && std::abs(expanded.z() - apart.z()) <= room;
+            } else {
+                exact = false;
+            }
+            mesh.vertices << expanded;
+            ++n;
+        }
         for (const Face face : known->faces) {
             QVector<int> corners;
             for (int corner : face)
@@ -256,7 +451,41 @@ PolyMesh textMesh(const Text &text, QString *why) {
                        {QStringLiteral("word"), AttributeOn::Face, AttributeType::Whole, wordOf},
                        {QStringLiteral("line"), AttributeOn::Face, AttributeType::Whole, lineOf}};
     mesh.text = std::make_shared<const Text>(text);
+    // A short title is made again faster than it is found, and drawn whole.
+    if (mesh.vertices.size() < longTextPoints)
+        return mesh;
+    // Runs that don't land on the mesh would draw a different picture.
+    if (!exact)
+        runs.clear();
+    const QMutexLocker lock(&textLock);
+    // Another thread may have finished this same text while it was built.
+    // Its mesh is the one already handed out; ours is dropped whole, never
+    // written over the entry a reader might be in.
+    for (HeldText &one : heldTexts)
+        if (one.text == text) {
+            one.asked = std::max(one.asked, asked);
+            if (why)
+                *why = {};
+            return one.mesh;
+        }
+    heldTexts.append(HeldText{text, mesh, std::move(runs), std::max(asked, textAsked)});
+    dropUnasked();
     return mesh;
+}
+
+QVector<LetterRun> letterRuns(const PolyMesh &mesh) {
+    // OMABLEND_WHOLE_TEXT draws the mesh as it was made, so a picture of the
+    // letters apart can be compared with one of the mesh.
+    if (!mesh.text || mesh.vertices.size() < longTextPoints || qEnvironmentVariableIsSet("OMABLEND_WHOLE_TEXT"))
+        return {};
+    const QMutexLocker lock(&textLock);
+    // The very points the letters were taken from, and nothing said about them
+    // since: a text bent by a skeleton has the same words and as many points.
+    for (const HeldText &one : heldTexts)
+        if (!one.runs.isEmpty() && one.mesh.vertices.constData() == mesh.vertices.constData() && one.mesh.vertices.size() == mesh.vertices.size()
+            && one.mesh.faces.isSameAs(mesh.faces) && one.mesh.attributes == mesh.attributes)
+            return one.runs;
+    return {};
 }
 
 const QStringList &textMarks() {

@@ -24,6 +24,7 @@
 
 void registerQmlTypes() {
     qmlRegisterType<MeshGeometry>("Omablend", 1, 0, "MeshGeometry");
+    qmlRegisterType<GlyphList>("Omablend", 1, 0, "GlyphList");
     qmlRegisterType<GroundGridGeometry>("Omablend", 1, 0, "GroundGridGeometry");
     qmlRegisterType<AxisLineGeometry>("Omablend", 1, 0, "AxisLineGeometry");
     qmlRegisterType<SelectionBoxGeometry>("Omablend", 1, 0, "SelectionBoxGeometry");

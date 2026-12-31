@@ -263,6 +263,26 @@ Q3D.View3D {
             // lights, and the camera is the eye.
             visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                      && itemKind !== "camera" && itemKind !== "bone"
+            // A long text is its letters, each shape once: the same picture,
+            // without a copy of every letter's points.
+            readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0
+            GlyphList { id: letters; mesh: itemMesh }
+            Q3D.Repeater3D {
+                model: byLetter ? letters : 0
+                delegate: Q3D.Model {
+                    required property var glyphMesh
+                    required property var glyphPlaces
+                    geometry: MeshGeometry {
+                        mesh: glyphMesh
+                        shading: itemShading
+                        texture: itemTexture
+                        kind: itemKind
+                        objectScale: itemScale
+                    }
+                    instancing: glyphPlaces
+                    materials: renderMaterial
+                }
+            }
             ObjectParts {
                 parts: itemParts
                 mesh: itemMesh
@@ -273,7 +293,7 @@ Q3D.View3D {
                 glowOff: view.glowOff
             }
             geometry: MeshGeometry {
-                mesh: itemParts.length ? undefined : itemMesh
+                mesh: itemParts.length || byLetter ? undefined : itemMesh
                 shading: itemShading
                 texture: itemTexture
                 kind: itemKind
@@ -284,6 +304,7 @@ Q3D.View3D {
             scale: itemScale
             // The material preview's material, so a render looks like it.
             materials: ObjectMaterial {
+                id: renderMaterial
                 viewMode: "material"
                 color: itemColor
                 metallic: itemMetallic
