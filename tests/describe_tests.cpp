@@ -203,6 +203,19 @@ private slots:
         }
     }
 
+    // Copies standing clear above something are not under it. Each one used to
+    // be measured as if it might be.
+    void partsAboveAreNotMeasuredAsSupport() {
+        const QJsonObject above = with(item("Row", "cube", v3(0, 4, 0)), "modifiers",
+                                        QJsonArray{QJsonObject{{"type", "array"}, {"count", 40}, {"offset", v3(0, 0, 0)}}});
+        describing::resetDescribeSupportChecks();
+        const QJsonObject d = describe({item("Base", "cube", v3(0, 0.5, 0)), above});
+        QVERIFY2(describing::describeSupportChecks() <= 50, qPrintable(QString::number(describing::describeSupportChecks())));
+        QCOMPARE(named(d, "Base").value("onFloor").toBool(), true);
+        QCOMPARE(named(d, "Row").value("below").toObject().value("object").toObject().value("name").toString(), QString("Base"));
+        QCOMPARE(named(d, "Base").value("above").toObject().value("object").toObject().value("name").toString(), QString("Row"));
+    }
+
     // A child carried by its moving parent, at its own scale.
     void aScaledParentedCarriedObject() {
         QJsonObject parent = item("Base", "cube", v3(0, 0.5, 0));
