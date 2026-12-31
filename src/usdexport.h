@@ -132,6 +132,14 @@ struct UsdStage {
 // then left out. Asked once for each.
 using UsdImagePlacer = std::function<QString(const QString &image)>;
 
+class UsdSink;
+
+// Walks the scene and hands each prim, attribute, relationship and connection
+// to sink, typed. False when sink.finish() is. leftOut gets a sentence, in
+// English, for each kind of thing that isn't in the file as it is in the scene.
+bool sendUsd(UsdSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage = {}, const UsdImagePlacer &place = {},
+             QStringList *leftOut = nullptr);
+
 // Hands a .usda's bytes to sink a piece at a time, given the whole scene as
 // stored: what isExported() is written. False as soon as sink is. leftOut gets
 // a sentence, in English, for each kind of thing that isn't in the file as it

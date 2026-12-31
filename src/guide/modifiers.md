@@ -44,7 +44,7 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
   the mark along the pieces. A bevel takes the edge away and its mark with it.
   Extruding, cutting, joining, mirroring and booleans keep the marks of the edges
   that stay. `remesh` and `simplify` make new edges, so they lose them and say so
-  in `lost`: mark them again. OBJ, glTF and USD take them out as normals.
+  in `lost`: mark them again. OBJ, glTF and USD take them out as normals, and an OBJ also writes them as `s` groups.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
   `max`, and for a flag on edges how many are `marked`; the values themselves are in the file.
 

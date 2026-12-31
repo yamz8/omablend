@@ -39,6 +39,7 @@
 #include "texcoords.h"
 #include "textureexport.h"
 #include "usdexport.h"
+#include "usdsink.h"
 
 namespace {
 // ---- The reader: only what the writer writes, a line at a time.
@@ -717,6 +718,8 @@ class UsdExportTests : public QObject {
 
 private slots:
     void init() { m_stage = {}; }
+
+    void valuesArriveTyped();
 
     void theReaderSeesWhatIsWrong() {
         // What usdchecker lets pass, this must not.
@@ -2109,6 +2112,185 @@ private slots:
         }
     }
 };
+
+void UsdExportTests::valuesArriveTyped() {
+    // A second writer that only remembers the calls, so a value can be seen to
+    // arrive as a number or a vector and not as the characters of the file.
+    struct Rec : UsdSink {
+        struct Call {
+            QByteArray kind, spec, type, name, target;
+            UsdType usdType = UsdType::Token;
+            bool custom = false, uniform = false, array = false, list = false;
+            UsdValue value;
+            QVector<int> times;
+            QVector<UsdValue> samples;
+            QVector<QByteArray> targets;
+            QVector<UsdMeta> meta;
+        };
+        QVector<Call> calls;
+        bool stage(const QVector<UsdMeta> &meta) override {
+            Call call;
+            call.kind = "stage";
+            call.meta = meta;
+            calls << call;
+            return true;
+        }
+        bool open(UsdSpec spec, QByteArrayView type, QByteArrayView name, const QVector<UsdMeta> &meta) override {
+            Call call;
+            call.kind = "open";
+            call.spec = spec == UsdSpec::Def ? "def" : spec == UsdSpec::Class ? "class" : "over";
+            call.type = QByteArray(type);
+            call.name = QByteArray(name);
+            call.meta = meta;
+            calls << call;
+            return true;
+        }
+        bool attribute(bool custom, bool uniform, UsdType type, bool array, QByteArrayView name, const UsdValue &value, int firstTime, qsizetype count,
+                       const UsdSampleAt &sampleAt, const QVector<UsdMeta> &meta) override {
+            Call call;
+            call.kind = "attr";
+            call.custom = custom;
+            call.uniform = uniform;
+            call.usdType = type;
+            call.array = array;
+            call.name = QByteArray(name);
+            call.value = value;
+            call.meta = meta;
+            for (qsizetype i = 0; i < count; ++i) {
+                call.times << firstTime + int(i);
+                call.samples << sampleAt(i);
+            }
+            calls << call;
+            return true;
+        }
+        bool relationship(QByteArrayView name, const QVector<QByteArray> &targets, bool list) override {
+            Call call;
+            call.kind = "rel";
+            call.name = QByteArray(name);
+            call.targets = targets;
+            call.list = list;
+            calls << call;
+            return true;
+        }
+        bool connection(UsdType type, QByteArrayView name, QByteArrayView target) override {
+            Call call;
+            call.kind = "conn";
+            call.usdType = type;
+            call.name = QByteArray(name);
+            call.target = QByteArray(target);
+            calls << call;
+            return true;
+        }
+        bool close() override {
+            Call call;
+            call.kind = "close";
+            calls << call;
+            return true;
+        }
+        bool finish() override { return true; }
+        const Call *named(const char *kind, const QByteArray &name) const {
+            for (const Call &call : calls)
+                if (call.kind == kind && call.name == name)
+                    return &call;
+            return nullptr;
+        }
+    };
+
+    SceneObject box = objectOf("Box", "mesh", {1, 2, 3});
+    box.mesh = marked();
+    box.visible = false;
+    QVERIFY(setKey(&box.tracks, Channel::Position, 1, {1, 2, 3}, Ease::Linear));
+    QVERIFY(setKey(&box.tracks, Channel::Position, 4, {4, 2, 3}, Ease::Linear));
+    Rec rec;
+    UsdStage stage;
+    stage.timing = {1, 4, 24};
+    QVERIFY(sendUsd(rec, numbered({box, objectOf("Lamp", "point", {0, 4, 0})}), stage));
+
+    QCOMPARE(rec.calls.first().kind, QByteArray("stage"));
+    QCOMPARE(rec.calls.first().meta.first().key, QByteArray("defaultPrim"));
+    QCOMPARE(rec.calls.first().meta.first().kind, UsdMetaKind::Token);
+    QCOMPARE(rec.calls.first().meta.first().text, QString("Scene"));
+    QVERIFY(!rec.calls.first().meta.first().text.contains('='));
+
+    const Rec::Call *mesh = nullptr;
+    for (const Rec::Call &call : rec.calls)
+        if (call.kind == "open" && call.type == "Mesh")
+            mesh = &call;
+    QVERIFY(mesh);
+    QCOMPARE(mesh->spec, QByteArray("def"));
+    QVERIFY(!mesh->name.contains('"') && !mesh->name.contains(' '));
+
+    const Rec::Call *points = rec.named("attr", "points");
+    QVERIFY(points);
+    QCOMPARE(points->usdType, UsdType::Point3f);
+    QVERIFY(points->array);
+    QCOMPARE(points->value.kind, UsdValue::Kind::Vec3s);
+    QCOMPARE(points->value.vec3s, marked().vertices);
+    QVERIFY(!points->name.contains('=') && !points->name.contains("point3f"));
+
+    const Rec::Call *moved = nullptr;
+    for (const Rec::Call &call : rec.calls)
+        if (call.kind == "attr" && call.name == "xformOp:translate" && !call.samples.isEmpty())
+            moved = &call;
+    QVERIFY(moved);
+    QCOMPARE(moved->usdType, UsdType::Double3);
+    QCOMPARE(moved->value.kind, UsdValue::Kind::Vec3);
+    QCOMPARE(moved->value.vec3, QVector3D(1, 2, 3));
+    QCOMPARE(moved->times.first(), 1);
+    QCOMPARE(moved->samples.first().kind, UsdValue::Kind::Vec3);
+    QCOMPARE(moved->samples.last().vec3, QVector3D(4, 2, 3));
+    QVERIFY(moved->samples.first().text.isEmpty());
+
+    const Rec::Call *hidden = rec.named("attr", "visibility");
+    QVERIFY(hidden);
+    QCOMPARE(hidden->value.kind, UsdValue::Kind::Visibility);
+    QCOMPARE(hidden->value.boolean, false);
+    QVERIFY(hidden->value.text.isEmpty());
+
+    const Rec::Call *binding = rec.named("rel", "material:binding");
+    QVERIFY(binding);
+    QVERIFY(binding->targets.value(0).startsWith("/Scene/Materials/"));
+    QVERIFY(!binding->targets.value(0).contains('<') && !binding->targets.value(0).contains("rel "));
+
+    const Rec::Call *surface = rec.named("conn", "outputs:surface");
+    QVERIFY(surface);
+    QCOMPARE(surface->usdType, UsdType::Token);
+    QVERIFY(surface->target.contains("Surface.outputs:surface"));
+    QVERIFY(!surface->target.contains(".connect") && !surface->target.contains('<'));
+
+    const Rec::Call *info = rec.named("attr", "info:id");
+    QVERIFY(info);
+    QVERIFY(info->uniform);
+    QCOMPARE(info->value.kind, UsdValue::Kind::Token);
+    QCOMPARE(info->value.text, QString("UsdPreviewSurface"));
+    QVERIFY(!info->value.text.contains('"'));
+
+    const Rec::Call *normalize = rec.named("attr", "inputs:normalize");
+    QVERIFY(normalize);
+    QCOMPARE(normalize->usdType, UsdType::Bool);
+    QCOMPARE(normalize->value.kind, UsdValue::Kind::Bool);
+    QCOMPARE(normalize->value.boolean, true);
+
+    const Rec::Call *part = rec.named("attr", "primvars:part");
+    QVERIFY(part);
+    QCOMPARE(part->usdType, UsdType::Int);
+    QCOMPARE(part->value.kind, UsdValue::Kind::Ints);
+    QVERIFY(!part->value.ints.isEmpty());
+
+    const Rec::Call *picked = rec.named("attr", "primvars:picked");
+    QVERIFY(picked);
+    QCOMPARE(picked->value.kind, UsdValue::Kind::Bools);
+    QCOMPARE(picked->value.flags.first(), char(0));
+
+    bool sawDisplay = false;
+    for (const Rec::Call &call : rec.calls)
+        for (const UsdMeta &meta : call.meta)
+            if (meta.key == "displayName" && meta.text == QString("Größe 2")) {
+                QCOMPARE(meta.kind, UsdMetaKind::String);
+                sawDisplay = true;
+            }
+    QVERIFY(sawDisplay);
+}
 
 QTEST_GUILESS_MAIN(UsdExportTests)
 #include "usdexport_tests.moc"

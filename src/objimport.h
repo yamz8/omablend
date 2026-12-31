@@ -11,7 +11,8 @@
 //
 // Read: `v` positions, `f` faces in every index form (`1`, `1/2`, `1/2/3`,
 // `1//3`, and negative indices counting back from the last vertex),
-// polygons of any size, `vt` texture coordinates, `o` and `g` names, and
+// polygons of any size, `vt` texture coordinates, `o` and `g` names, `s`
+// smoothing groups, and
 // `usemtl` with the material in the file's `mtllib`, or in the .mtl of the same
 // name beside it: colour, opacity, glow, roughness, metal, glass, coat and
 // sheen, and the images of its colour, normals and roughness, found beside the
@@ -20,7 +21,11 @@
 //
 // Left out, and said in leftOut: points, lines, curves and surfaces, vertex
 // colours, and images of anything else or that can't be read. Its normals, `vn`,
-// choose how it is shaded (see shadingBy()). Ignored: smoothing groups, and every other statement. A face that folds back on itself (fewer than
+// choose how it is shaded (see shadingBy()). With none, `s` groups do: faces
+// that share a group are smooth across the edge between them, several numbers
+// on one line are a set (a number is not a mask of bits), `s off` and `s 0`
+// share with none, and a file that never says `s` stays auto. Ignored: every
+// other statement. A face that folds back on itself (fewer than
 // three distinct corners, or a corner twice) can't be a polygon and is
 // dropped. An object that uses several materials is one object with a part
 // for each (see materialparts.h and wearMaterials()), in the .mtl's order. Its

@@ -8,8 +8,14 @@
 #include <QQuaternion>
 #include <QSaveFile>
 #include <QSet>
+#include <QtMath>
 #include <algorithm>
+#include <numeric>
+#include <vector>
 
+#include "smoothing.h"
+
+#include "attributes.h"
 #include "materialparts.h"
 #include "meshes.h"
 #include "sceneimage.h"
@@ -58,6 +64,175 @@ ObjCounts countObj(const QVector<SceneObject> &objects) {
     }
     return counts;
 }
+
+namespace {
+QString smoothLine(const QVector<int> &groups) {
+    if (groups.isEmpty())
+        return "s off\n";
+    QString line = "s";
+    for (int group : groups)
+        line += ' ' + QString::number(group);
+    return line + '\n';
+}
+
+// Groups that say the same split the drawn normals do. Empty shares with none
+// (`s off`): every internal edge is sharp. One number, where none is. A face
+// is in more than one only where a sharp edge sits inside a run of faces that
+// are smooth together, which one number can't say: a cube with a single sharp
+// edge. Two faces then share an edge where their lists overlap.
+QVector<QVector<int>> smoothingGroups(const PolyMesh &mesh, Shading shading) {
+    const int faceCount = int(mesh.faces.size());
+    QVector<QVector<int>> groups(faceCount);
+    if (faceCount == 0)
+        return groups;
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    const int edgeCount = int(edges.size());
+    if (edgeCount == 0) {
+        for (QVector<int> &set : groups)
+            set = QVector<int>{1};
+        return groups;
+    }
+    const auto atEdge = [&](int a, int b) { return edgeNumber(edges, makeEdge(a, b)); };
+    std::vector<int> first(size_t(edgeCount) + 1, 0);
+    for (int f = 0; f < faceCount; ++f) {
+        const Face face = mesh.faces[f];
+        for (qsizetype c = 0; c < face.size(); ++c)
+            if (const qsizetype at = atEdge(face[c], face[(c + 1) % face.size()]); at >= 0)
+                ++first[size_t(at) + 1];
+    }
+    for (int e = 0; e < edgeCount; ++e)
+        first[size_t(e) + 1] += first[size_t(e)];
+    std::vector<int> listed(size_t(first.back()));
+    {
+        std::vector<int> next(first.begin(), first.end() - 1);
+        for (int f = 0; f < faceCount; ++f) {
+            const Face face = mesh.faces[f];
+            for (qsizetype c = 0; c < face.size(); ++c)
+                if (const qsizetype at = atEdge(face[c], face[(c + 1) % face.size()]); at >= 0)
+                    listed[size_t(next[size_t(at)]++)] = f;
+        }
+    }
+    // The distinct faces on each edge. One that walks an edge twice is still one.
+    std::vector<int> span(size_t(edgeCount) + 1), on;
+    on.reserve(listed.size());
+    for (int e = 0; e < edgeCount; ++e) {
+        span[size_t(e)] = int(on.size());
+        int *begin = listed.data() + first[size_t(e)], *end = listed.data() + first[size_t(e) + 1];
+        std::sort(begin, end);
+        for (int *p = begin; p != end; ++p)
+            if (p == begin || *p != p[-1])
+                on.push_back(*p);
+    }
+    span[size_t(edgeCount)] = int(on.size());
+
+    const QVector<float> *marks = sharpMarks(mesh);
+    if (!marks || marks->size() != edges.size() || shading == Shading::Flat)
+        marks = nullptr;
+    const bool byAngle = shading != Shading::Flat && shading != Shading::Smooth;
+    const float limit = std::cos(qDegreesToRadians(shading == Shading::Rounded ? roundedAngle : smoothAngle));
+    QVector<QVector3D> ways;
+    if (byAngle) {
+        ways.resize(faceCount);
+        for (int f = 0; f < faceCount; ++f)
+            ways[f] = faceNormal(mesh, f);
+    }
+    std::vector<char> sharp(size_t(edgeCount), 0);
+    bool anySharp = false, anySmooth = false;
+    for (int e = 0; e < edgeCount; ++e) {
+        const int count = span[size_t(e) + 1] - span[size_t(e)];
+        if (count < 2)
+            continue;
+        bool isSharp = shading == Shading::Flat || (marks && marks->at(e) != 0);
+        if (!isSharp && byAngle) {
+            const int *faces = on.data() + span[size_t(e)];
+            for (int i = 0; i < count && !isSharp; ++i) {
+                const QVector3D &a = ways[faces[i]];
+                if (a.isNull())
+                    continue;
+                for (int j = i + 1; j < count; ++j) {
+                    const QVector3D &b = ways[faces[j]];
+                    if (!b.isNull() && QVector3D::dotProduct(a, b) < limit) {
+                        isSharp = true;
+                        break;
+                    }
+                }
+            }
+        }
+        sharp[size_t(e)] = char(isSharp);
+        anySharp = anySharp || isSharp;
+        anySmooth = anySmooth || !isSharp;
+    }
+    // None sharp, including a face that meets no other: one group. Every
+    // internal edge sharp is off.
+    if (!anySharp) {
+        for (QVector<int> &set : groups)
+            set = QVector<int>{1};
+        return groups;
+    }
+    if (!anySmooth)
+        return groups;
+
+    std::vector<int> parent(static_cast<size_t>(faceCount));
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto find = [&](int f) {
+        int root = f;
+        while (parent[size_t(root)] != root)
+            root = parent[size_t(root)];
+        while (f != root) {
+            const int up = parent[size_t(f)];
+            parent[size_t(f)] = root;
+            f = up;
+        }
+        return root;
+    };
+    for (int e = 0; e < edgeCount; ++e) {
+        if (sharp[size_t(e)] || span[size_t(e) + 1] - span[size_t(e)] < 2)
+            continue;
+        const int *faces = on.data() + span[size_t(e)];
+        const int root = find(faces[0]);
+        for (int i = 1; i < span[size_t(e) + 1] - span[size_t(e)]; ++i)
+            if (const int other = find(faces[i]); other != root)
+                parent[size_t(other)] = root;
+    }
+    // A sharp edge whose two faces can still be reached across smooth ones
+    // sits inside the run. One number for the run would smooth that edge too.
+    std::vector<char> hard(size_t(faceCount), 0);
+    for (int e = 0; e < edgeCount; ++e) {
+        if (!sharp[size_t(e)] || span[size_t(e) + 1] - span[size_t(e)] < 2)
+            continue;
+        const int *faces = on.data() + span[size_t(e)];
+        const int root = find(faces[0]);
+        for (int i = 1; i < span[size_t(e) + 1] - span[size_t(e)]; ++i)
+            if (find(faces[i]) == root)
+                hard[size_t(root)] = 1;
+    }
+    int next = 1;
+    std::vector<int> simple(size_t(faceCount), 0);
+    for (int f = 0; f < faceCount; ++f) {
+        const int root = find(f);
+        if (hard[size_t(root)])
+            continue;
+        if (simple[size_t(root)] == 0)
+            simple[size_t(root)] = next++;
+        groups[f] = QVector<int>{simple[size_t(root)]};
+    }
+    for (int e = 0; e < edgeCount; ++e) {
+        if (sharp[size_t(e)] || span[size_t(e) + 1] - span[size_t(e)] < 2)
+            continue;
+        const int *faces = on.data() + span[size_t(e)];
+        if (!hard[size_t(find(faces[0]))])
+            continue;
+        const int id = next++;
+        for (int i = 0; i < span[size_t(e) + 1] - span[size_t(e)]; ++i)
+            groups[faces[i]] << id;
+    }
+    for (QVector<int> &set : groups) {
+        std::sort(set.begin(), set.end());
+        set.erase(std::unique(set.begin(), set.end()), set.end());
+    }
+    return groups;
+}
+} // namespace
 
 bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QString *detail) {
     const QString mtlPath = mtlPathFor(objPath);
@@ -175,6 +350,9 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         bool textured;
     };
     QHash<QString, QVector<WrittenPart>> parts; // By the part's own name.
+    // `s` holds until the next one, across objects as well as faces.
+    QVector<int> saidGroups;
+    bool saidSmooth = false;
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
         const QString name = groupNames[row];
@@ -229,7 +407,10 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         }
         // A normal for each corner, as drawn: shared along smooth faces and
         // split along sharp edges, as the object's shading chooses (drawnShading()). Each distinct one is written once.
-        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, drawnShading(object));
+        // The groups say that same split, so a reader that drops the normals keeps it.
+        const Shading shading = drawnShading(object);
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shading);
+        const QVector<QVector<int>> smoothGroups = smoothingGroups(mesh, shading);
         QVector<QVector<int>> normalOf(mesh.faces.size());
         QHash<QString, int> written;
         for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
@@ -282,6 +463,11 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             if (partOf(f) != current) {
                 current = partOf(f);
                 obj += "usemtl " + materialNames[current] + '\n';
+            }
+            if (!saidSmooth || smoothGroups[f] != saidGroups) {
+                obj += smoothLine(smoothGroups[f]);
+                saidGroups = smoothGroups[f];
+                saidSmooth = true;
             }
             QString line = "f";
             for (qsizetype i = 0; i < face.size(); ++i) {

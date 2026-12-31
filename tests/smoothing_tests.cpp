@@ -1,6 +1,7 @@
 // Edges marked sharp: what light does at them, that every way of drawing agrees,
 // how they are set, and how they go in and out of files.
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -24,6 +25,7 @@
 #include "meshshape.h"
 #include "modelling.h"
 #include "modifiers.h"
+#include "objexport.h"
 #include "objimport.h"
 #include "pathtrace.h"
 #include "remesh.h"
@@ -641,6 +643,109 @@ private slots:
         QCOMPARE(model.objects[0].material.shading, shading);
         QCOMPARE(markCount(model.objects[0].mesh), 0);
         QCOMPARE(!model.leftOut.join(' ').contains("normals of their own"), near);
+    }
+
+    // Three quads in a row. The same smoothing group shares the edge; another
+    // group, or off, does not. A file that never says `s` is left to auto, and
+    // normals still win where the file has them.
+    void objSmoothingGroups() {
+        const QByteArray vertices = "v 0 0 0\nv 1 0 0\nv 2 0 0\nv 3 0 0\nv 0 1 0\nv 1 1 0\nv 2 1 0\nv 3 1 0\n";
+        const QByteArray faces = "f 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\n";
+        const auto imported = [&](const QByteArray &body) { return readObj(write(vertices + body, "groups.obj")); };
+        const ObjImport same = imported("s 1\n" + faces);
+        QVERIFY(same.ok());
+        QCOMPARE(same.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(same.objects[0].mesh), 0);
+
+        const ObjImport parted = imported("s 1\nf 1 2 6 5\ns 2\nf 2 3 7 6\nf 3 4 8 7\n");
+        QVERIFY(parted.ok());
+        QCOMPARE(parted.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(parted.objects[0].mesh), 1);
+        const QVector<MeshEdge> edges = meshEdges(parted.objects[0].mesh);
+        QCOMPARE(sharpMarks(parted.objects[0].mesh)->at(edgeNumber(edges, makeEdge(1, 5))), 1.0f);
+        // A group number is itself, not a mask of bits: 3 does not share with 1.
+        const ObjImport numbered = imported("s 1\nf 1 2 6 5\ns 3\nf 2 3 7 6\n");
+        QVERIFY(numbered.ok());
+        QCOMPARE(numbered.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(numbered.objects[0].mesh), 1);
+        // A face before any `s`, once another of the object was stated, shares with none.
+        const ObjImport leading = imported("f 1 2 6 5\ns 1\nf 2 3 7 6\nf 3 4 8 7\n");
+        QVERIFY(leading.ok());
+        QCOMPARE(leading.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(leading.objects[0].mesh), 1);
+
+        // off and 0 share with nothing, so every edge of the strip is sharp.
+        for (const char *line : {"s off\n", "s 0\n", "s\n", "s not-a-group\n"}) {
+            const ObjImport flat = imported(QByteArray(line) + faces);
+            QVERIFY2(flat.ok(), line);
+            QCOMPARE(flat.objects[0].material.shading, Shading::Flat);
+            QCOMPARE(markCount(flat.objects[0].mesh), 0);
+        }
+        // A face named in two groups shares an edge with either of them. Reading only
+        // the first number would part these.
+        const ObjImport both = imported("s 1 2\nf 1 2 6 5\ns 2\nf 2 3 7 6\n");
+        QVERIFY(both.ok());
+        QCOMPARE(both.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(both.objects[0].mesh), 0);
+
+        const ObjImport unspoken = imported(faces);
+        QVERIFY(unspoken.ok());
+        QCOMPARE(unspoken.objects[0].material.shading, Shading::Auto);
+        QCOMPARE(markCount(unspoken.objects[0].mesh), 0);
+
+        // The same split, but the normals say the faces lie flat together.
+        const ObjImport normals = imported("vn 0 0 1\ns 1\nf 1//1 2//1 6//1 5//1\ns 2\nf 2//1 3//1 7//1 6//1\ns 3\nf 3//1 4//1 8//1 7//1\n");
+        QVERIFY(normals.ok());
+        QCOMPARE(normals.objects[0].material.shading, Shading::Auto);
+        QCOMPARE(markCount(normals.objects[0].mesh), 0);
+    }
+
+    // What is written comes back: groups where the file has no normals, and the
+    // normals themselves where it does.
+    void objSmoothingGroupsRoundTrip() {
+        const auto saved = [&](const SceneObject &object, const QString &name) {
+            QString detail;
+            const QString path = m_folder.filePath(name);
+            if (!writeObj({object}, path, &detail))
+                return QByteArray();
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        SceneObject box;
+        box.name = "Box";
+        box.kind = "cube";
+        box.mesh = makePrimitive("cube");
+        box.material.shading = Shading::Smooth;
+        const QByteArray smooth = saved(box, "smooth-groups.obj");
+        QVERIFY(smooth.contains("\ns 1\n"));
+        QVERIFY(!smooth.contains("\ns off\n"));
+        box.material.shading = Shading::Flat;
+        const QByteArray flat = saved(box, "flat-groups.obj");
+        QVERIFY(flat.contains("\ns off\n"));
+        QVERIFY(!flat.contains("\ns 1\n"));
+        // Auto parts a cube's right angles, so it is off, the same as flat.
+        box.material.shading = Shading::Auto;
+        const QByteArray automatic = saved(box, "auto-groups.obj");
+        QVERIFY(automatic.contains("\ns off\n"));
+        QVERIFY(!automatic.contains("\ns 1\n"));
+
+        box.material.shading = Shading::Smooth;
+        const QVector<MeshEdge> edges = meshEdges(box.mesh);
+        box.mesh = withMarks(box.mesh, {edges[0]});
+        const QByteArray mixed = saved(box, "mixed-groups.obj");
+        QVERIFY(mixed.contains("\ns "));
+        QByteArray stripped;
+        for (const QByteArray &line : mixed.split('\n'))
+            if (!line.startsWith("vn "))
+                stripped += line + '\n';
+        const ObjImport back = readObj(write(stripped, "mixed-stripped.obj"));
+        QVERIFY(back.ok());
+        QCOMPARE(back.objects.size(), 1);
+        QCOMPARE(back.objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(markCount(back.objects[0].mesh), 1);
+        const QVector<MeshEdge> again = meshEdges(back.objects[0].mesh);
+        QCOMPARE(sharpMarks(back.objects[0].mesh)->at(edgeNumber(again, edges[0])), 1.0f);
+        QVERIFY(apart(cornerNormals(box.mesh, Shading::Smooth), cornerNormals(back.objects[0].mesh, back.objects[0].material.shading)) < 1e-4);
     }
 
     // What a scene file may say of them, and what is refused.
