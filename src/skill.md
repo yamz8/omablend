@@ -181,8 +181,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `diff`: what changed between two versions
 - `variants`: trying ideas on copies, and taking what is good
 - `person`: working on a scene that is open in the window
-- `import`: glTF, FBX, USD and OBJ in
+- `import`: glTF, FBX, USD and OBJ in. An OBJ's `s` groups are read when it has no normals
 - `bake`: an object's look, or a more detailed one's, as pictures on a light
   one, for games and other programs
-- `export`: OBJ, glTF, USD and STL out, and what each leaves out
+- `export`: OBJ, glTF, USD and STL out, and what each leaves out. OBJ writes `s` groups for the same split as its normals
 - `file`: the scene file itself, and `check`

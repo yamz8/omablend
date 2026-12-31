@@ -19,6 +19,7 @@
 #include <numeric>
 #include <optional>
 
+#include "attributes.h"
 #include "importparts.h"
 #include "meshedit.h"
 #include "objexport.h"
@@ -518,6 +519,80 @@ const Worn &MtlLooks::worn(const QString &name) {
     return *m_worn.insert(name, made);
 }
 
+// What `s` has said so far. Unstated until the first one; off shares with none.
+struct Smooth {
+    bool stated = false;
+    QVector<int> groups; // Sorted. Empty, once stated, is off.
+};
+
+bool sharesGroup(const QVector<int> &a, const QVector<int> &b) {
+    for (qsizetype i = 0, j = 0; i < a.size() && j < b.size();)
+        if (a[i] == b[j])
+            return true;
+        else if (a[i] < b[j])
+            ++i;
+        else
+            ++j;
+    return false;
+}
+
+// A number is itself, not a mask of bits: group 3 does not share with group 1.
+// Several on one line are a set. `off`, `0`, or anything that isn't a group
+// makes the whole line off, which shares with nobody, including another off.
+Smooth smoothOf(const QVector<Span> &w) {
+    Smooth off{true, {}};
+    if (w.size() < 2)
+        return off;
+    QVector<int> groups;
+    for (qsizetype i = 1; i < w.size(); ++i) {
+        long long value = 0;
+        if (w[i] == "off" || !parse(w[i], &value) || value <= 0 || value > INT_MAX)
+            return off;
+        groups << int(value);
+    }
+    std::sort(groups.begin(), groups.end());
+    groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
+    return {true, groups};
+}
+
+// Edges between groups are sharp, as an FBX's smoothing groups are (smoothingOf()):
+// two faces share the edge where their sets overlap, and a border is not sharp.
+// A face that names no group, as `s off` does, shares with nobody. Where none of
+// them names one, that is flat. Where they do, it is smooth, and an edge they
+// don't share is marked, even when that is every edge they meet on: group 1
+// against group 3 is a mark, not a flat object.
+void shadeByGroups(SceneObject *object, const QVector<QVector<int>> &groups) {
+    const bool named = std::any_of(groups.cbegin(), groups.cend(), [](const QVector<int> &set) { return !set.isEmpty(); });
+    if (!named) {
+        shadeBy(object, {Shading::Flat, {}});
+        return;
+    }
+    const PolyMesh &mesh = object->mesh;
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    QVector<float> sharp(edges.size(), 1);
+    QVector<int> before(edges.size(), -1), sides(edges.size(), 0);
+    for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
+        for (qsizetype c = 0; c < face.size(); ++c) {
+            const qsizetype at = edgeNumber(edges, makeEdge(face[c], face[(c + 1) % face.size()]));
+            if (at < 0)
+                continue;
+            ++sides[at];
+            const int other = before[at];
+            before[at] = int(f);
+            if (other >= 0 && sharesGroup(groups.at(f), groups.at(other)))
+                sharp[at] = 0;
+        }
+    }
+    qsizetype marked = 0;
+    for (qsizetype e = 0; e < edges.size(); ++e) {
+        if (sides[e] < 2)
+            sharp[e] = 0;
+        marked += sharp[e] != 0;
+    }
+    shadeBy(object, {Shading::Smooth, marked > 0 ? sharp : QVector<float>{}});
+}
+
 // An object as the file builds it up: faces in the file's vertex numbers.
 struct Group {
     QString name;
@@ -532,6 +607,10 @@ struct Group {
     QVector<QVector<int>> texcoords;
     // The same for their normals, or nothing for a face given none.
     QVector<QVector<int>> normals;
+    // Each face's smoothing groups, parallel to faces. stated is false for one
+    // that came before any `s`.
+    QVector<QVector<int>> groups;
+    QVector<char> stated;
 };
 } // namespace
 
@@ -567,6 +646,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     QVector<int> faceLines; // The line of each face in the file, for errors.
     QStringList libraries;
     QString material;
+    Smooth smoothing; // `s` holds until the next one, across objects as well as faces.
     QHash<QString, int> placeOf; // Among the materials of the last group.
     int badVertex = 0, badIndex = 0;
     bool lines = false, curves = false, colors = false;
@@ -587,6 +667,8 @@ ObjImport readObj(const QString &path, qint64 limit) {
         group.faces << face;
         group.texcoords << uvs;
         group.normals << ways;
+        group.groups << smoothing.groups;
+        group.stated << char(smoothing.stated);
         faceLines << line;
     };
     auto startGroup = [&](const QString &groupName, bool byObject) {
@@ -680,6 +762,8 @@ ObjImport readObj(const QString &path, qint64 limit) {
             startGroup(rest(line, keyword), false);
         } else if (keyword == "usemtl") {
             material = rest(line, keyword);
+        } else if (keyword == "s") {
+            smoothing = smoothOf(w);
         } else if (keyword == "mtllib") {
             // One name with spaces, as Blender writes it, or several names.
             const QString whole = rest(line, keyword);
@@ -742,8 +826,9 @@ ObjImport readObj(const QString &path, qint64 limit) {
         QVector<QVector<int>> faces;
         QVector<int> used, ofFaces;
         QVector<float> uvValues;
-        bool hasUv = false, hasNormals = false;
+        bool hasUv = false, hasNormals = false, stated = false;
         QVector<QVector3D> cornerNormals;
+        QVector<QVector<int>> keptGroups;
         for (qsizetype f = 0; f < group.faces.size(); ++f) {
             // A corner repeated straight after itself adds nothing; one
             // repeated further on folds the face, which can't be drawn.
@@ -774,6 +859,8 @@ ObjImport readObj(const QString &path, qint64 limit) {
             }
             faces << face;
             ofFaces << group.ofFaces[f];
+            keptGroups << group.groups.at(f);
+            stated = stated || group.stated.at(f);
             for (int way : std::as_const(ways)) {
                 cornerNormals << (way >= 0 && way < normals.size() ? normals[way] : QVector3D());
                 hasNormals = hasNormals || !cornerNormals.last().isNull();
@@ -843,11 +930,15 @@ ObjImport readObj(const QString &path, qint64 limit) {
             at = placeIn[at];
         if (!wearLooks(&object, looks, ofFaces, own))
             crowded << object.name;
+        // Normals win where any corner has one. Groups are what is left when it
+        // has none, and a file that never says `s` stays auto.
         if (hasNormals) {
             const ShadingFound found = shadingBy(object.mesh, cornerNormals, plainShadings());
             shadeBy(&object, found);
             if (!found.near)
                 shadedNear << object.name;
+        } else if (stated) {
+            shadeByGroups(&object, keptGroups);
         }
         result.objects << object;
     }

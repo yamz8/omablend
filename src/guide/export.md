@@ -11,7 +11,9 @@ in one collection alone:
   Its colours are as shown (sRGB), as three.js takes them; Blender takes them
   as linear and shows them paler: send Blender a `.glb` instead. An object of several materials is one group with a `usemtl` before
   each run of faces, a part's material named after the part ("Legs", or
-  "Legs_2" where that is taken). Normals follow each object's shading and its edges marked sharp. `--json` reports the
+  "Legs_2" where that is taken). Normals follow each object's shading and its edges marked sharp, and `s` groups say that
+  same split, written when the set changes: `s off` where every internal edge is sharp, one group where none is, and a
+  face in several groups where a sharp edge sits inside a smooth run. `--json` reports the
   vertices, faces, and triangles.
 - `.glb` writes binary glTF 2.0 in one file: a node per object under its
   parent's, with its position, rotation and scale (one with children has its
