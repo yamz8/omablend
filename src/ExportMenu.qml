@@ -44,8 +44,8 @@ Popup {
         { format: "glb", name: "glTF", detail: qsTr("One .glb, each object keeping its transform") },
         { format: "stl", name: "STL", detail: qsTr("One solid for 3D printing, Z up") },
         { format: "usda", name: "USD", detail: qsTr("One .usda, its images in a folder beside it") },
-        { format: "usdc", name: "USDC", detail: qsTr("One .usdc, the same USD in less space") },
-        { format: "usdz", name: "USDZ", detail: qsTr("The same USD with its images in one file") }
+        { format: "usdz", name: "USDZ", detail: qsTr("The same USD with its images in one file") },
+        { format: "usdc", name: "USDC", detail: qsTr("One .usdc, the same USD in less space") }
     ]
 
     function openMenu() {
