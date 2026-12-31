@@ -311,8 +311,15 @@ struct PairContact {
 // How each pair with one that is listed meets, given to tell in their order, and
 // with resting, which of the two stands on the other. Worked out side by side, a
 // stretch of them at a time, as all of them may be more than there is room for.
+// Copies of one shape are compared once, not once per copy. Two casts that
+// differ only by a slide are compared once for that slide, and the meeting is moved.
 void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
               const std::function<void(int a, int b, const PairContact &)> &tell, bool resting = true);
+
+// How many pairs compare() has worked out since the count was cleared. A test
+// uses it: identical shapes must not be compared once for every copy.
+qint64 describeComparisons();
+void resetDescribeComparisons();
 
 // How each of these pairs of objects as shown meets, by themselves: only the
 // objects named are measured. One that cuts its place in the other touches it.

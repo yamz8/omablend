@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractListModel>
 #include <QPointer>
 #include <QQuick3DGeometry>
 #include <QVariant>
@@ -8,6 +9,8 @@
 
 #include "livesurface.h"
 #include "meshes.h"
+
+class InstanceTable;
 
 class SculptTool;
 
@@ -139,4 +142,34 @@ private:
     LiveSurface m_live;
     // Whether what is drawn is m_live's.
     bool m_isLive = false;
+};
+
+// The letters of a long text, one row per shape, each with where its copies
+// stand. A Model for each, instanced, draws the same picture as the mesh and
+// holds the letter once however long the words. Empty, and not active, when
+// the mesh isn't such a text: it is drawn whole, as ever.
+class GlyphList : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(QVariant mesh READ mesh WRITE setMesh)
+    Q_PROPERTY(bool active READ active NOTIFY activeChanged)
+
+public:
+    explicit GlyphList(QObject *parent = nullptr);
+    QVariant mesh() const { return {}; }
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    bool active() const { return m_active; }
+    void setMesh(const QVariant &mesh);
+
+signals:
+    void activeChanged();
+
+private:
+    struct Run {
+        PolyMesh glyph;
+        InstanceTable *places = nullptr;
+    };
+    QVector<Run> m_runs;
+    bool m_active = false;
 };

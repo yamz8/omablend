@@ -70,6 +70,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "exposure.h"
 #include "lightlevel.h"
 #include "sceneimage.h"
+#include "text.h"
 #include "studioprobe.h"
 #include "surfaceopacity.h"
 #include "texcoords.h"
@@ -498,7 +499,8 @@ struct Hit {
     float time = 0; // The ray's.
     int body = -1;
     unsigned triangle = 0;
-    unsigned grain = 0;     // Which one, of a body that is many.
+    unsigned geom = RTC_INVALID_GEOMETRY_ID; // Which run of letters, when the body is drawn as letters.
+    unsigned grain = 0;     // Which copy: a grain, or a letter of a run.
     // In a puff of smoke rather than on a surface: light goes every way from there.
     bool adrift = false;
     V3 point, flat, normal; // flat: the triangle's own normal; both toward the ray.
@@ -704,17 +706,22 @@ bool closed(const PolyMesh &mesh) {
 // or that goes through the clear parts of textures.
 struct Passing {
     RTCRayQueryContext context;
-    unsigned body = RTC_INVALID_GEOMETRY_ID, triangle = 0, grain = 0;
+    unsigned body = RTC_INVALID_GEOMETRY_ID, triangle = 0, grain = 0, geom = RTC_INVALID_GEOMETRY_ID;
     // Nothing but this body counts, for light inside it.
     bool within = false;
     // Every body, where some have clear parts. Of a surface that is half there
     // half of the rays meet it, by a number of the ray's own; or, for a ray that
     // says how much has to be there, all of them or none.
     const std::vector<Body> *bodies = nullptr;
+    // Letters are not bodies: the instance id is looked up here, never used as an index.
+    const QHash<unsigned, int> *letters = nullptr;
     quint32 number = 0;
     float least = byChance;
     static constexpr float byChance = -1;
 };
+// On the triangles of a letter. A hit's user pointer is that inner geometry, whose
+// id is 0, so without this a letter would be taken for the first body.
+const char glyphSentinel = 1;
 // How much of a surface is there at a place of it.
 float thereAt(const Body &body, unsigned triangle, float u, float v) {
     if (!body.opacity.isSet() || !body.form || body.form->texcoords.empty())
@@ -732,22 +739,65 @@ bool isGone(const Passing &passing, unsigned body, unsigned grain, unsigned tria
     // which it is and not by when it is asked.
     return passing.least >= 0 ? there < passing.least : float(hashed(hashed(passing.number, body * 0x9e3779b9u + grain), triangle) >> 8) * 0x1p-24f >= there;
 }
+// The body a letter hit belongs to, or -1. A letter's geometry id is never a
+// body index: the filter may see the inner triangles (their user pointer, and
+// the instance id on the hit or the query) or the run itself (its own id).
+int letterBodyOf(const Passing *passing, unsigned inst, unsigned geom) {
+    if (!passing->letters)
+        return -1;
+    const auto look = [&](unsigned id) {
+        if (id == RTC_INVALID_GEOMETRY_ID)
+            return -1;
+        const auto found = passing->letters->constFind(id);
+        return found == passing->letters->constEnd() ? -1 : *found;
+    };
+    if (const int body = look(inst); body >= 0)
+        return body;
+    if (const int body = look(passing->context.instID[0]); body >= 0)
+        return body;
+    return look(geom);
+}
 void skipPassed(const RTCFilterFunctionNArguments *args) {
     const auto *passing = reinterpret_cast<const Passing *>(args->context);
-    const unsigned copy = RTCHitN_instID(args->hit, args->N, 0, 0);
-    const unsigned body = copy == RTC_INVALID_GEOMETRY_ID ? RTCHitN_geomID(args->hit, args->N, 0) : copy;
+    const unsigned inst = RTCHitN_instID(args->hit, args->N, 0, 0);
+    const unsigned prim = RTCHitN_primID(args->hit, args->N, 0);
+    const unsigned instPrim = RTCHitN_instPrimID(args->hit, args->N, 0, 0);
+    const unsigned geom = RTCHitN_geomID(args->hit, args->N, 0);
+    // A letter. The hit names the inner triangle, not the text, so the body is
+    // the run's id in the map. Any letter of that text is the text. The one
+    // just left is this run, this copy and this triangle, and a letter has no
+    // picture that leaves some of it out. Without the map a letter id would be
+    // read as a body index: a shadow through glass, or light inside it, would
+    // miss the exit or step off the end of the bodies.
+    const int letterBody = letterBodyOf(passing, inst, geom);
+    if (letterBody >= 0 || args->geometryUserPtr == &glyphSentinel) {
+        if (letterBody < 0) {
+            args->valid[0] = 0;
+            return;
+        }
+        if (passing->within) {
+            if (unsigned(letterBody) != passing->body)
+                args->valid[0] = 0;
+            return;
+        }
+        const unsigned run = inst != RTC_INVALID_GEOMETRY_ID ? inst : geom;
+        if (run == passing->geom && instPrim == passing->grain && prim == passing->triangle)
+            args->valid[0] = 0;
+        return;
+    }
+    const unsigned raw = inst == RTC_INVALID_GEOMETRY_ID ? geom : inst;
     // Of what is there many times over it is one alone.
-    const unsigned number = copy == RTC_INVALID_GEOMETRY_ID ? 0 : RTCHitN_instPrimID(args->hit, args->N, 0, 0);
-    const bool same = body == passing->body && (number == 0 || number == RTC_INVALID_GEOMETRY_ID || number == passing->grain)
+    const unsigned number = inst == RTC_INVALID_GEOMETRY_ID ? 0 : instPrim;
+    const bool same = raw == passing->body && (number == 0 || number == RTC_INVALID_GEOMETRY_ID || number == passing->grain)
         && (passing->grain == 0 || number == passing->grain);
     if (passing->within) {
         if (!same)
             args->valid[0] = 0;
         return;
     }
-    if ((same && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
-        || (passing->bodies && isGone(*passing, body, copy == RTC_INVALID_GEOMETRY_ID ? 0 : RTCHitN_instPrimID(args->hit, args->N, 0, 0),
-                                      RTCHitN_primID(args->hit, args->N, 0), RTCHitN_u(args->hit, args->N, 0), RTCHitN_v(args->hit, args->N, 0))))
+    if ((same && prim == passing->triangle)
+        || (passing->bodies && isGone(*passing, raw, inst == RTC_INVALID_GEOMETRY_ID ? 0 : instPrim, prim, RTCHitN_u(args->hit, args->N, 0),
+                                      RTCHitN_v(args->hit, args->N, 0))))
         args->valid[0] = 0;
 }
 // A number for a ray, which no other of the picture is likely to have.
@@ -812,7 +862,7 @@ bool isStopped(const Stopped &stopped) { return stopped && stopped(); }
 // Makes a scene's tree. False when it was stopped, and the scene is then no
 // good for anything.
 bool commit(RTCDevice device, RTCScene scene, const Stopped &stopped) {
-    rtcSetSceneFlags(scene, RTC_SCENE_FLAG_ROBUST);
+    rtcSetSceneFlags(scene, RTC_SCENE_FLAG_ROBUST | RTC_SCENE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS);
     if (stopped)
         rtcSetSceneProgressMonitorFunction(
             scene, [](void *asked, double) { return !(*static_cast<const Stopped *>(asked))(); }, const_cast<Stopped *>(&stopped));
@@ -959,6 +1009,16 @@ struct Start {
     bool white = false;
 };
 
+// Which letter's triangles are already a tree: the points, and how they are shaded.
+struct GlyphFormKey {
+    const void *points = nullptr;
+    int shading = 0;
+    bool operator==(const GlyphFormKey &other) const { return points == other.points && shading == other.shading; }
+};
+size_t qHash(const GlyphFormKey &key, size_t seed = 0) {
+    return qHashMulti(seed, reinterpret_cast<quintptr>(key.points), key.shading);
+}
+
 class Tracer {
 public:
     // With kept, every shape is held once with a tree of its own, those of
@@ -971,6 +1031,10 @@ public:
             return;
         }
         countCopies(scene, kept);
+        // Letter runs are not bodies. Their ids start just past every body
+        // this scene can have, so a hit's id is never a body index, and Embree
+        // is not given a million empty slots to hold them.
+        m_nextLetter = unsigned(scene.bodies.size());
         for (const SceneCopy::Lamp &lamp : scene.lamps)
             addLamp(lamp);
         for (qsizetype i = 0; i < scene.bodies.size() && !stopped; ++i) {
@@ -1677,6 +1741,147 @@ private:
         return true;
     }
 
+    // One letter's triangles, held once however many texts draw that letter.
+    // The points stay in the letter's own space; the object's place is the
+    // instance's. Two shadings of the same points are not the same form.
+    std::shared_ptr<Form> glyphForm(const PolyMesh &glyph, Shading shading, const Body &body) {
+        const GlyphFormKey key{glyph.vertices.constData(), int(shading)};
+        if (const auto found = m_glyphs.constFind(key); found != m_glyphs.constEnd())
+            return *found;
+        SceneCopy::Body bare;
+        bare.mesh = glyph;
+        bare.shading = shading;
+        std::shared_ptr<Form> form = formOf(bare, nullptr, body);
+        if (!form)
+            return nullptr;
+        RTCGeometry triangles = trianglesOf(*form);
+        if (!triangles)
+            return nullptr;
+        rtcSetGeometryUserData(triangles, const_cast<char *>(&glyphSentinel));
+        form->tree = rtcNewScene(m_embree.device);
+        if (!form->tree) {
+            rtcReleaseGeometry(triangles);
+            return nullptr;
+        }
+        rtcSetSceneFlags(form->tree, RTC_SCENE_FLAG_ROBUST | RTC_SCENE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS);
+        rtcAttachGeometry(form->tree, triangles);
+        rtcReleaseGeometry(triangles);
+        if (m_settings.stopped)
+            rtcSetSceneProgressMonitorFunction(
+                form->tree, [](void *asked, double) { return !(*static_cast<const Stopped *>(asked))(); }, const_cast<Stopped *>(&m_settings.stopped));
+        rtcCommitScene(form->tree);
+        rtcSetSceneProgressMonitorFunction(form->tree, nullptr, nullptr);
+        if (rtcGetDeviceError(m_embree.device) == RTC_ERROR_CANCELLED || isStopped(m_settings.stopped)) {
+            stopped = true;
+            return nullptr;
+        }
+        m_glyphs.insert(key, form);
+        return form;
+    }
+
+    // A long text as its letters, each run one array of copies of one shape.
+    // The picture is the mesh's: a letter stands where its points were put, and
+    // its normals are turned with the object as any other copy's are. Nothing
+    // is attached until the body will be kept, or a run that failed would be
+    // taken for the next object.
+    void addLetters(const SceneCopy::Body &object, qsizetype at, const QVector<LetterRun> &runs) {
+        const QMatrix4x4 &place = object.place;
+        const QMatrix3x3 upright = place.normalMatrix();
+        Body body;
+        body.copy = true;
+        for (int axis = 0; axis < 3; ++axis) {
+            body.way[axis] = {place(0, axis), place(1, axis), place(2, axis)};
+            body.upright[axis] = {upright(0, axis), upright(1, axis), upright(2, axis)};
+        }
+        struct Pending {
+            RTCGeometry geometry = nullptr;
+            std::shared_ptr<Form> form;
+        };
+        std::vector<Pending> pending;
+        const auto drop = [&] {
+            for (Pending &one : pending)
+                if (one.geometry)
+                    rtcReleaseGeometry(one.geometry);
+            pending.clear();
+        };
+        std::shared_ptr<Form> first;
+        for (const LetterRun &run : runs) {
+            if (stopped) {
+                drop();
+                return;
+            }
+            if (run.places.isEmpty() || run.glyph.vertices.isEmpty())
+                continue;
+            std::shared_ptr<Form> form = glyphForm(run.glyph, object.shading, body);
+            if (!form) {
+                if (stopped || !problem.isEmpty()) {
+                    drop();
+                    return;
+                }
+                continue;
+            }
+            if (!first)
+                first = form;
+            RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE_ARRAY);
+            if (!geometry) {
+                drop();
+                problem = "There wasn't enough memory for the scene's meshes.";
+                return;
+            }
+            // The filter may see this run or the triangles inside it. Either
+            // way the user pointer says it is a letter, not a body.
+            rtcSetGeometryUserData(geometry, const_cast<char *>(&glyphSentinel));
+            rtcSetGeometryInstancedScene(geometry, form->tree);
+            rtcSetGeometryTimeStepCount(geometry, 1);
+            auto *to = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_TRANSFORM, 0, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR,
+                                                                     12 * sizeof(float), size_t(run.places.size())));
+            if (!to) {
+                rtcReleaseGeometry(geometry);
+                drop();
+                problem = "There wasn't enough memory for the scene's meshes.";
+                return;
+            }
+            for (const QVector3D &atLetter : run.places) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    *to++ = place(0, axis);
+                    *to++ = place(1, axis);
+                    *to++ = place(2, axis);
+                }
+                const QVector3D moved = place.map(atLetter);
+                *to++ = moved.x();
+                *to++ = moved.y();
+                *to++ = moved.z();
+            }
+            rtcCommitGeometry(geometry);
+            pending.push_back({geometry, form});
+        }
+        if (!first || pending.empty()) {
+            drop();
+            return;
+        }
+        // The glyph's form is shared, and dress would mark it open or shut from
+        // this whole text. The body takes that from the text; the form is put back.
+        const int savedOpen = first->open;
+        dress(object, *first, &body);
+        if (body.transmission > 0)
+            body.thin = !closed(object.mesh);
+        first->open = savedOpen;
+        body.form = first;
+        body.row = object.row;
+        body.from = at;
+        const int index = int(m_bodies.size());
+        for (Pending &one : pending) {
+            const unsigned id = m_nextLetter++;
+            rtcAttachGeometryByID(m_embree.scene, one.geometry, id);
+            rtcReleaseGeometry(one.geometry);
+            one.geometry = nullptr;
+            m_letterBody.insert(id, index);
+            m_letterForm.insert(id, one.form);
+        }
+        m_bodies.push_back(std::move(body));
+        m_places.push_back(object.place);
+    }
+
     void addBody(const SceneCopy::Body &object, qsizetype at) {
         if (object.strands) {
             addHair(object, at);
@@ -1686,6 +1891,13 @@ private:
             addGrains(object, at);
             return;
         }
+        // What moves is held whole: each letter would need a place at every
+        // time, and the shutter's blur is the object's, not the letters'.
+        if (object.during.isEmpty() && object.bends.isEmpty() && object.material.emission <= 0 && !object.material.texture.isSet())
+            if (const QVector<LetterRun> runs = letterRuns(object.mesh); !runs.isEmpty()) {
+                addLetters(object, at, runs);
+                return;
+            }
         const PolyMesh &mesh = object.mesh;
         const QMatrix4x4 &place = object.place;
         const QMatrix3x3 upright = place.normalMatrix();
@@ -1926,7 +2138,8 @@ private:
         const Body &shape = m_bodies[size_t(hit->body)];
         std::optional<MovedStance> moved;
         const Stance &body = stanceOf(shape, hit->time, hit->grain, &moved);
-        const Form &form = *shape.form;
+        const auto glyph = m_letterForm.constFind(hit->geom);
+        const Form &form = glyph == m_letterForm.constEnd() ? *shape.form : **glyph;
         const quint32 *corner = &form.indices[3 * size_t(hit->triangle)];
         const float share[3] = {1 - hit->u - hit->v, hit->u, hit->v};
         V3 place[3], normal[3];
@@ -1982,10 +2195,12 @@ private:
             passing.within = within >= 0;
             if (past || within >= 0) {
                 passing.body = unsigned(past ? past->body : within), passing.triangle = past ? past->triangle : 0;
+                passing.geom = past ? past->geom : RTC_INVALID_GEOMETRY_ID;
                 passing.grain = past ? past->grain : withinGrain;
             }
             if (m_clearParts)
                 passing.bodies = &m_bodies, passing.number = numberOf(origin, way, time), passing.least = least;
+            passing.letters = &m_letterBody;
             RTCIntersectArguments arguments;
             rtcInitIntersectArguments(&arguments);
             arguments.context = &passing.context;
@@ -1999,19 +2214,29 @@ private:
         hit.time = time;
         if (ray.hit.geomID == RTC_INVALID_GEOMETRY_ID)
             return hit;
-        const unsigned number = ray.hit.instID[0] == RTC_INVALID_GEOMETRY_ID ? ray.hit.geomID : ray.hit.instID[0];
+        const unsigned raw = ray.hit.instID[0] == RTC_INVALID_GEOMETRY_ID ? ray.hit.geomID : ray.hit.instID[0];
+        const auto letter = m_letterBody.constFind(raw);
+        const unsigned number = letter == m_letterBody.constEnd() ? raw : unsigned(*letter);
+        // A letter id that was not in the map is not a body. Reading it as one
+        // would shade the wrong object, or step off the end.
+        if (number >= m_bodies.size())
+            return hit;
         const Body &body = m_bodies[number];
         if (body.grains && body.grains->shape == Grains::Copies)
+            hit.grain = ray.hit.instPrimID[0];
+        else if (letter != m_letterBody.constEnd())
             hit.grain = ray.hit.instPrimID[0];
         std::optional<MovedStance> moved;
         const Stance &stance = stanceOf(body, time, hit.grain, &moved);
         hit.body = int(number);
+        hit.geom = raw;
         hit.triangle = ray.hit.primID;
         if (body.grains && body.grains->shape != Grains::Copies) {
             meetGrain(body, origin, ray, way, &hit);
             return hit;
         }
-        const Form &form = *body.form;
+        const auto glyph = m_letterForm.constFind(raw);
+        const Form &form = glyph == m_letterForm.constEnd() ? *body.form : **glyph;
         hit.distance = ray.ray.tfar;
         hit.point = hit.start = origin + way * ray.ray.tfar;
         if (form.fibre > 0) {
@@ -2159,7 +2384,7 @@ private:
         if (m_clearParts) {
             Passing passing;
             rtcInitRayQueryContext(&passing.context);
-            passing.bodies = &m_bodies, passing.number = numberOf(origin, way, time);
+            passing.bodies = &m_bodies, passing.number = numberOf(origin, way, time), passing.letters = &m_letterBody;
             RTCOccludedArguments arguments;
             rtcInitOccludedArguments(&arguments);
             arguments.context = &passing.context;
@@ -2932,6 +3157,12 @@ private:
     std::vector<int> m_users;
     std::vector<std::shared_ptr<Form>> m_forms;
     std::vector<QMatrix4x4> m_places; // Each body's, for the strands of copies.
+    // A long text's letters, one array of copies per shape. The id Embree gives
+    // the array says which object, and which letter's points the hit is in.
+    QHash<unsigned, int> m_letterBody;
+    QHash<unsigned, std::shared_ptr<Form>> m_letterForm;
+    QHash<GlyphFormKey, std::shared_ptr<Form>> m_glyphs;
+    unsigned m_nextLetter = 0;
     qint64 m_segments = 0;            // Of strands, in all.
     std::vector<Lamp> m_lamps;
     std::vector<Lamp::Step> m_lampSteps;

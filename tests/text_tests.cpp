@@ -3,8 +3,14 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <tuple>
+
+#include "pathtrace.h"
 
 #include "attributes.h"
 #include "backend.h"
@@ -301,6 +307,192 @@ private slots:
         QVERIFY2(error.contains("3000000"), qPrintable(error));
         QVERIFY2(applyOps(again, {QJsonObject{{"op", "remove"}, {"object", "Large"}}}, &results, &error, &failedAt), qPrintable(error));
         QCOMPARE(again.count(), 1);
+    }
+
+    // A string long enough that its letters are held once, and how many points
+    // that mesh has. The same letters each time, so two of them are the same
+    // size; the mark makes the words different.
+    PolyMesh longMesh(QChar mark, int *points = nullptr) {
+        QString words(900, QLatin1Char('e'));
+        words.append(mark);
+        Text text = saying(words);
+        PolyMesh mesh = textMesh(text);
+        while (mesh.vertices.size() < 8000 && words.size() < 4000) {
+            words.append(QString(200, QLatin1Char('e')));
+            text.string = words;
+            mesh = textMesh(text);
+        }
+        if (points)
+            *points = int(mesh.vertices.size());
+        return mesh;
+    }
+
+    // The letters, put back where they stand, are the mesh's points. A picture
+    // of the copies is then the picture of the mesh.
+    void lettersAreTheMesh() {
+        const PolyMesh mesh = longMesh('A');
+        QVERIFY(mesh.vertices.size() >= 8000);
+        const PolyMesh again = textMesh(*mesh.text);
+        QCOMPARE(again.vertices.constData(), mesh.vertices.constData());
+        const QVector<LetterRun> runs = letterRuns(mesh);
+        QVERIFY(!runs.isEmpty());
+        QVector<std::tuple<float, float, float>> fromRuns, fromMesh;
+        for (const LetterRun &run : runs)
+            for (const QVector3D &at : run.places)
+                for (const QVector3D &vertex : run.glyph.vertices) {
+                    const QVector3D point = vertex + at;
+                    fromRuns.append({point.x(), point.y(), point.z()});
+                }
+        for (const QVector3D &point : mesh.vertices)
+            fromMesh.append({point.x(), point.y(), point.z()});
+        QCOMPARE(fromRuns.size(), fromMesh.size());
+        std::sort(fromRuns.begin(), fromRuns.end());
+        std::sort(fromMesh.begin(), fromMesh.end());
+        QCOMPARE(fromRuns, fromMesh);
+        QVERIFY(letterRuns(textMesh(saying("Hi"))).isEmpty());
+    }
+
+    // At most sizes a letter scaled and then moved is a last digit away from one
+    // moved and then scaled. That must not send long texts back to being whole.
+    void lettersAreSharedAtAnySize() {
+        QString words(1200, QLatin1Char('e'));
+        for (int i = 60; i < words.size(); i += 60)
+            words[i] = QLatin1Char('\n');
+        for (float size : {0.1f, 0.25f, 0.3f, 0.7f, 1.0f, 3.3f, 17.0f}) {
+            Text text = saying(words);
+            text.size = size;
+            const PolyMesh mesh = textMesh(text);
+            QVERIFY(mesh.vertices.size() >= 8000);
+            const QVector<LetterRun> runs = letterRuns(mesh);
+            QVERIFY2(!runs.isEmpty(), qPrintable(QString("size %1").arg(size)));
+            qsizetype points = 0, held = 0;
+            for (const LetterRun &run : runs)
+                points += run.glyph.vertices.size() * run.places.size(), held += run.glyph.vertices.size();
+            QCOMPARE(points, mesh.vertices.size());
+            QVERIFY(held * 100 < points);
+        }
+    }
+
+    // A text that a skeleton bends keeps its words and as many points as it had.
+    // Its letters are no longer the ones held, nor are those of one with an edge
+    // marked, so it is drawn as the mesh it has become.
+    void changedLettersAreNotTheHeldOnes() {
+        const PolyMesh mesh = longMesh('B');
+        QVERIFY(!letterRuns(mesh).isEmpty());
+        PolyMesh bent = mesh;
+        bent.vertices[7] += QVector3D(0, 1, 0);
+        QVERIFY(bent.text);
+        QVERIFY(letterRuns(bent).isEmpty());
+        PolyMesh marked = mesh;
+        marked.attributes << Attribute{QStringLiteral("sharp"), AttributeOn::Edge, AttributeType::Flag, QVector<float>(meshEdges(mesh).size(), 1.0f)};
+        QVERIFY(letterRuns(marked).isEmpty());
+        QVERIFY(!letterRuns(mesh).isEmpty());
+    }
+
+    void wholeTextDrawsTheMesh() {
+        const PolyMesh mesh = longMesh('W');
+        QVERIFY(!letterRuns(mesh).isEmpty());
+        qputenv("OMABLEND_WHOLE_TEXT", "1");
+        QVERIFY(letterRuns(mesh).isEmpty());
+        qunsetenv("OMABLEND_WHOLE_TEXT");
+        QVERIFY(!letterRuns(mesh).isEmpty());
+    }
+
+    // What the scene still asks for stays, within the limit on points. An
+    // older one is dropped whole, not trimmed, so its letters are not a
+    // fragment of the words.
+    void cacheKeepsWhatIsDrawn() {
+        int points = 0;
+        const PolyMesh measured = longMesh('M', &points);
+        QVERIFY(points >= 8000);
+        qputenv("OMABLEND_HELD_TEXT_POINTS", QByteArray::number(2 * points + 4000));
+        const QString base = measured.text->string.left(measured.text->string.size() - 1);
+        const PolyMesh meshA = textMesh(saying(base + 'A'));
+        const PolyMesh meshB = textMesh(saying(base + 'B'));
+        QVERIFY(!letterRuns(meshA).isEmpty());
+        QVERIFY(!letterRuns(meshB).isEmpty());
+        // Asked again while it is still held: the scene is drawing it, so it
+        // must outlast one that was only made and left.
+        const PolyMesh redrawn = textMesh(saying(base + 'A'));
+        QCOMPARE(redrawn.vertices.constData(), meshA.vertices.constData());
+        const PolyMesh meshC = textMesh(saying(base + 'C'));
+        QVERIFY(!letterRuns(meshA).isEmpty());
+        QVERIFY(letterRuns(meshB).isEmpty());
+        QVERIFY(!letterRuns(meshC).isEmpty());
+        qunsetenv("OMABLEND_HELD_TEXT_POINTS");
+    }
+
+    void cacheIsUsedFromSeveralThreads() {
+        const Text text = saying(QString(1200, QLatin1Char('o')) + 'T');
+        const PolyMesh first = textMesh(text);
+        QVERIFY(first.vertices.size() >= 8000);
+        std::atomic<int> fails{0};
+        const QVector3D *shared = first.vertices.constData();
+        auto work = [&] {
+            const PolyMesh mesh = textMesh(text);
+            if (mesh.vertices.constData() != shared || letterRuns(mesh).isEmpty())
+                fails.fetch_add(1);
+        };
+        QThread *threads[4];
+        for (QThread *&thread : threads) {
+            thread = QThread::create(work);
+            thread->start();
+        }
+        for (QThread *thread : threads) {
+            QVERIFY(thread->wait(60000));
+            delete thread;
+        }
+        QCOMPARE(fails.load(), 0);
+    }
+
+    // Letters drawn apart, and the mesh, are the same picture: a glass sign
+    // turned and scaled unevenly, beside an ordinary body, so a shadow and
+    // the light inside the glass meet both kinds of id.
+    void tracedLettersMatchTheMesh() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        QString error;
+        int failedAt = -1;
+        QJsonArray results;
+        QString words(400, QLatin1Char('O'));
+        while (textMesh(saying(words)).vertices.size() < 8000 && words.size() < 4000)
+            words.append(QString(200, QLatin1Char('O')));
+        QByteArray ops = QString("[{'op':'add','kind':'plane','name':'Floor','scale':[6,6,1],'position':[0,-1.5,0]},"
+                                       "{'op':'add','kind':'cube','name':'Block','position':[-1.2,0,0.4],'scale':[0.4,0.4,0.4]},"
+                                       "{'op':'text','name':'Sign','string':'%1','position':[0.2,0,0],'rotation':[12,28,0],"
+                                       "'scale':[1.4,0.6,1],'transmission':1,'roughness':0,'color':'#b7d4ff'},"
+                                       "{'op':'add','kind':'sun','name':'Sun','rotation':[-50,20,0]},"
+                                       "{'op':'add','kind':'camera','name':'Camera','position':[0,0.3,5],'rotation':[0,0,0],'fov':28}]")
+                                      .arg(words)
+                                      .toUtf8();
+        QVERIFY2(applyOps(backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        bool sawLetters = false;
+        for (const SceneObject &object : backend.objects())
+            if (object.mesh.text && !letterRuns(object.mesh).isEmpty())
+                sawLetters = true;
+        QVERIFY(sawLetters);
+        SceneObject camera;
+        for (const SceneObject &object : backend.objects())
+            if (object.isCamera())
+                camera = object;
+        PathTrace::Settings settings;
+        settings.size = {48, 36};
+        settings.samples = 4;
+        settings.denoise = false;
+        settings.threads = 1;
+        const PathTrace::Result letters = PathTrace::render(backend.objects(), camera, {}, settings);
+        QVERIFY2(!letters.image.isNull(), qPrintable(letters.problem));
+        qputenv("OMABLEND_WHOLE_TEXT", "1");
+        const PathTrace::Result whole = PathTrace::render(backend.objects(), camera, {}, settings);
+        qunsetenv("OMABLEND_WHOLE_TEXT");
+        QVERIFY2(!whole.image.isNull(), qPrintable(whole.problem));
+        QCOMPARE(letters.image.size(), whole.image.size());
+        int differ = 0;
+        for (int y = 0; y < letters.image.height(); ++y)
+            for (int x = 0; x < letters.image.width(); ++x)
+                differ += letters.image.pixel(x, y) != whole.image.pixel(x, y);
+        QCOMPARE(differ, 0);
     }
 };
 
