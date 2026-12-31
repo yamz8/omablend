@@ -18,6 +18,9 @@ namespace sceneimage {
 
 // The prefix that names a pattern made in code.
 inline const QString builtinPrefix = QStringLiteral("builtin:");
+// The prefix of a picture kept in memory (see keep). Not a file, and not a
+// name a scene file may use.
+inline const QString memoryPrefix = QStringLiteral("memory:");
 
 // The largest image read, in pixels on a side; one larger is refused as
 // too large rather than taking the memory it would. One larger than
@@ -28,6 +31,12 @@ constexpr int maxUploadSide = 4096;
 constexpr qint64 maxFileBytes = 256ll * 1024 * 1024;
 
 bool isBuiltin(const QString &path);
+bool isMemory(const QString &path);
+// Keeps an image for load() to return, under a new "memory:" name, so a
+// picture made in this process can be handed to a material without a file.
+// release drops it; a later load is missing. Two calls never share a name.
+QString keep(const QImage &image);
+void release(const QString &name);
 // The builtin's name, "wood" for "builtin:wood", or empty for a path.
 QString builtinName(const QString &path);
 

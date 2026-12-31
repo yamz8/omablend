@@ -1,4 +1,7 @@
 #include "backend.h"
+#include "varypictures.h"
+
+#include <cmath>
 #include "texcoords.h"
 
 #include <QFileInfo>
@@ -34,7 +37,7 @@ bool touchesShown(const QList<int> &roles) {
         return true;
     for (int role : roles)
         if (role != Backend::SelectedRole && role != Backend::ActiveRole && role != Backend::ActiveCameraRole
-            && role != Backend::ParentNameRole)
+            && role != Backend::ParentNameRole && role != Backend::VaryRole && role != Backend::PartsRole)
             return true;
     return false;
 }
@@ -369,7 +372,7 @@ QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, 
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
 Backend::Backend(FilePicker *picker, QObject *parent)
-    : QAbstractListModel(parent), m_picker(picker), m_held(std::make_shared<HeldImages>()) {
+    : QAbstractListModel(parent), m_picker(picker), m_varyPictures(new VaryPictureStore(this)), m_varyView(std::make_shared<VaryView>()), m_held(std::make_shared<HeldImages>()) {
     // The shown objects are made again after any change to the list, from
     // whichever path it came. Connected first, so whatever else hears of a
     // change reads the scene as it now is.
@@ -392,6 +395,18 @@ Backend::Backend(FilePicker *picker, QObject *parent)
             m_ruleTimer.start();
     };
     connect(this, &Backend::sceneTouched, this, checkSoon);
+    connect(this, &Backend::sceneTouched, this, [this] {
+        // Only the window shows them as things change. A command that opens a scene to
+        // read or edit it draws nothing, and a render asks for its own.
+        if (m_varyView->known)
+            m_varyPictures->request(objects(), *m_varyView);
+    });
+    connect(m_varyPictures, &VaryPictureStore::revisionChanged, this, [this] {
+        if (m_objects.isEmpty())
+            return;
+        const QList<int> roles{VaryRole, PartsRole};
+        emit dataChanged(index(0), index(count() - 1), roles);
+    });
     connect(this, &Backend::rulesChanged, this, checkSoon);
     m_wallClock.start();
     m_playTimer.setInterval(16);
@@ -469,6 +484,49 @@ const SceneObject &Backend::madeAt(int row) const {
     return known().cuts() || shown.hasShapes() || !sameMade(stored, shown) ? shown : stored;
 }
 
+QObject *Backend::varyPictures() const { return m_varyPictures; }
+
+namespace {
+VaryView viewFrom(const QSize &picture, const QVector3D &eye, const QQuaternion &rotation, float fov, float parallel) {
+    VaryView view;
+    view.picture = picture;
+    view.eye = eye;
+    view.ahead = rotation.rotatedVector({0, 0, -1});
+    view.right = rotation.rotatedVector({1, 0, 0});
+    view.up = rotation.rotatedVector({0, 1, 0});
+    view.tanHalf = std::tan(fov * 0.5f * 3.14159265f / 180);
+    view.parallel = parallel;
+    view.known = true;
+    return view;
+}
+} // namespace
+
+void Backend::noteVaryView(int width, int height, QVector3D eye, QQuaternion rotation, float fov, float parallel) {
+    *m_varyView = viewFrom(QSize(std::max(1, width), std::max(1, height)), eye, rotation, fov, parallel);
+    m_varyPictures->request(objects(), *m_varyView);
+}
+
+void Backend::prepareVaryPictures(const QSize &picture, const QVariantMap &look) {
+    const QString how = look.value("view").toString();
+    if (how == "perspective" || how == "orthographic") {
+        const float perUnit = how == "orthographic" ? look.value("pixelsPerUnit").toFloat() : 0;
+        m_varyPictures->prepare(objects(), viewFrom(picture, look.value("eyePosition").value<QVector3D>(), look.value("eyeRotation").value<QQuaternion>(),
+                                                    look.value("fieldOfView").toFloat(), perUnit > 0 ? float(picture.height()) / perUnit : 0));
+        return;
+    }
+    QSize full = picture;
+    // A part of the camera's view fills the picture, so all of it would be larger.
+    if (const QRectF part = look.value("region").toRectF(); how == "camera" && part.height() > 0)
+        full = QSize(int(std::lround(picture.width() / part.width())), int(std::lround(picture.height() / part.height())));
+    else if (renderWidth() > 0 && renderHeight() > 0)
+        full = QSize(renderWidth(), renderHeight());
+    VaryView view;
+    view.picture = full;
+    if (const int row = rowOf(activeCameraId()); row >= 0)
+        view = varyView(objects().at(row), full);
+    m_varyPictures->prepare(objects(), view);
+}
+
 int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : count(); }
 
 QVariant Backend::data(const QModelIndex &index, int role) const {
@@ -521,7 +579,40 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
         if (object.id == sculptId() && !laidByItsOwn(m_objects[index.row()].mesh, object.material.texture.fit))
             return QVariantMap();
         return textureMap(object.material.texture);
-    case PartsRole: return object.id == sculptId() ? QVariantList() : wornMap(object);
+    case VaryRole:
+        // Pictures, or numbers, and never the formulas: the card only looks up.
+        if (!object.material.vary.isSet())
+            return QVariantMap();
+        return m_varyPictures->drawMap(object.id, 0);
+    case PartsRole: {
+        if (object.id == sculptId())
+            return QVariantList();
+        QVariantList parts = wornMap(object);
+        for (QVariant &one : parts) {
+            QVariantMap map = one.toMap();
+            const int part = map.value("part").toInt();
+            const QVariantMap draw = m_varyPictures->drawMap(object.id, part);
+            if (draw.value("constant").toBool()) {
+                if (draw.value("setColor").toBool())
+                    map.insert("color", draw.value("color"));
+                if (draw.value("setRough").toBool())
+                    map.insert("roughness", draw.value("roughness"));
+                if (draw.value("setMetal").toBool())
+                    map.insert("metallic", draw.value("metallic"));
+                if (draw.value("setGlow").toBool())
+                    map.insert("emission", draw.value("emission"));
+                map.insert("vary", QVariantMap());
+            } else if (draw.value("pictures").toBool()) {
+                map.insert("vary", draw);
+            } else {
+                // Not ready, or it changes nothing: the plain material, and no
+                // formula for a shader to be given.
+                map.insert("vary", QVariantMap());
+            }
+            one = map;
+        }
+        return parts;
+    }
     case ParentNameRole: {
         const int row = rowOf(object.parent);
         return row < 0 ? QString() : m_objects[row].name;
@@ -542,7 +633,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ParallelHeightRole, "itemParallelHeight"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
-            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
+            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {VaryRole, "itemVary"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
 
@@ -831,6 +922,8 @@ void Backend::addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) c
     for (const LayerColor &color : layerColors())
         map->insert(color.name, material.layers.*color.value);
     map->insert("texture", textureStatus(material.texture));
+    if (material.vary.isSet())
+        map->insert("vary", varyText(material.vary));
 }
 
 QList<int> Backend::selectedIds() const {

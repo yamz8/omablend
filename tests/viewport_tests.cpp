@@ -1435,6 +1435,61 @@ private slots:
         QCOMPARE(geometry.shading(), QString("flat"));
         QCOMPARE(shadingChanged.count(), 3);
     }
+
+    // The last pictures stay up while new ones are made, so the layout can be
+    // for a mesh this one no longer is. Using it would read past its faces.
+    void aMeshWithOtherFacesThanTheLayoutIsDrawnPlainly() {
+        const auto pack = [](const QVector<QVector<QVector2D>> &coordinates) {
+            QByteArray bytes;
+            const auto put = [&](const void *data, int size) { bytes.append(static_cast<const char *>(data), size); };
+            const int faces = int(coordinates.size());
+            put(&faces, int(sizeof faces));
+            for (const QVector<QVector2D> &face : coordinates) {
+                const int corners = int(face.size());
+                put(&corners, int(sizeof corners));
+                for (const QVector2D &at : face) {
+                    const float u = at.x(), v = at.y();
+                    put(&u, int(sizeof u));
+                    put(&v, int(sizeof v));
+                }
+            }
+            return bytes;
+        };
+        const PolyMesh cube = makePrimitive("cube");
+        const PolyMesh sphere = makePrimitive("sphere");
+        QVector<QVector<QVector2D>> cubeLayout(cube.faces.size());
+        for (int f = 0; f < cube.faces.size(); ++f)
+            for (int c = 0; c < cube.faces[f].size(); ++c)
+                cubeLayout[f] << QVector2D(0.2f * f, 0.1f * c);
+
+        MeshGeometry plain;
+        plain.setMesh(QVariant::fromValue(sphere));
+        MeshGeometry stale;
+        stale.setMesh(QVariant::fromValue(cube));
+        stale.setLayout(pack(cubeLayout));
+        stale.setMesh(QVariant::fromValue(sphere));
+        QCOMPARE(stale.vertexData(), plain.vertexData());
+        QCOMPARE(stale.indexData(), plain.indexData());
+
+        // Same faces, one corner short: still not this mesh.
+        QVector<QVector<QVector2D>> shortFace(cube.faces.size());
+        for (int f = 0; f < cube.faces.size(); ++f)
+            for (int c = 0; c < cube.faces[f].size() - (f == 0 ? 1 : 0); ++c)
+                shortFace[f] << QVector2D(0.3f, 0.4f);
+        MeshGeometry plainCube;
+        plainCube.setMesh(QVariant::fromValue(cube));
+        MeshGeometry corners;
+        corners.setLayout(pack(shortFace));
+        corners.setMesh(QVariant::fromValue(cube));
+        QCOMPARE(corners.vertexData(), plainCube.vertexData());
+
+        // A layout that matches the faces is still what the pictures were laid on.
+        MeshGeometry laid;
+        laid.setMesh(QVariant::fromValue(cube));
+        laid.setLayout(pack(cubeLayout));
+        QVERIFY(laid.stride() > plainCube.stride());
+        QVERIFY(laid.vertexData() != plainCube.vertexData());
+    }
 };
 
 QTEST_MAIN(ViewportTests)

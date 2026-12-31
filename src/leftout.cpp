@@ -74,7 +74,7 @@ bool changesOverTime(const SceneObject &object, Channel channel, bool animated) 
 
 namespace {
 QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &format, bool materials) {
-    QStringList staged, bones, hidden, moving, hairy, giving, inner, sheens, untinted, shaded, attributes;
+    QStringList staged, bones, hidden, moving, hairy, giving, inner, sheens, untinted, shaded, varied, attributes;
     const QVector<bool> animated = animatedRows(objects), bent = bentRows(objects, animated);
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
@@ -101,9 +101,11 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
         // At rest is what the file has, whatever keys say of when it is seen.
         if (!object.inWindow())
             hidden << object.name;
+        const QVector<WornMaterial> worn = wornMaterials(object).list;
+        if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+            varied << object.name;
         if (!materials)
             continue;
-        const QVector<WornMaterial> worn = wornMaterials(object).list;
         if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.layers.subsurface > 0; }))
             inner << object.name;
         if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) {
@@ -138,6 +140,8 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
     say(sheens, QStringLiteral("%1 says how much sheen there is but not its colour or roughness, which are left out: %2."));
     say(untinted, QStringLiteral("An image is multiplied by the colour in %1 as here, but some programs, Blender among them, show it untinted: %2."));
     say(shaded, QStringLiteral("%1 has no pictures of occlusion, so they are left out: %2."));
+    say(varied, materials ? QStringLiteral("What varies by formulas on these is left out of the %1, which has the plain material (omablend bake puts it in pictures): %2.")
+                          : QStringLiteral("%1 has no materials, so what varies by formulas on these is left out, bumps too: %2."));
     say(attributes, QStringLiteral("%1 has no attributes other than uv; these are left out: %2."));
     return leftOutForRoom(objects) + said;
 }

@@ -9,6 +9,7 @@
 #include "materiallayers.h"
 #include "meshes.h"
 #include "texture.h"
+#include "vary.h"
 
 struct SceneObject;
 
@@ -35,12 +36,14 @@ struct SurfaceMaterial {
     MaterialLayers layers;
     // An image on the surface (see texture.h); unset for none.
     SceneTexture texture;
+    // What changes over the surface by itself (see vary.h).
+    MaterialVary vary;
 
     bool isDefault() const { return *this == SurfaceMaterial(); }
     bool operator==(const SurfaceMaterial &other) const {
         return metallic == other.metallic && roughness == other.roughness && emission == other.emission
             && transmission == other.transmission && ior == other.ior && shading == other.shading
-            && layers == other.layers && texture == other.texture;
+            && layers == other.layers && texture == other.texture && vary == other.vary;
     }
     bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
 };

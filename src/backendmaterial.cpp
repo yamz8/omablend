@@ -100,37 +100,50 @@ QString Backend::imageFolder() const {
     return m_imageFolder.isEmpty() ? QDir::currentPath() : m_imageFolder;
 }
 
-// Each listed mesh's texture changed by edit, as one undo step; none when
-// nothing changes.
-bool Backend::editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit) {
+// Each listed mesh's material changed by edit, but for its shading, as one undo
+// step; none when nothing changes.
+bool Backend::editMaterials(const QList<int> &ids, const std::function<bool(SurfaceMaterial &)> &edit) {
     if (m_pendingDrag)
         finishDrag();
     if (changesPart(ids)) {
         MaterialPart part = partToEdit(m_objects[rowOf(ids.first())], materialPart());
-        return edit(part.material.texture)
-            && paint(ids.first(), part.name, [&](MaterialPart &into) { into.material.texture = part.material.texture; }, {});
+        return edit(part.material) && paint(ids.first(), part.name, [&](MaterialPart &into) { into.material = part.material; }, {});
     }
     QList<int> rows;
-    QVector<SceneTexture> made;
+    QVector<SurfaceMaterial> made;
     for (int id : ids) {
         const int row = rowOf(id);
         if (row < 0 || rows.contains(row) || !m_objects[row].hasMesh())
             continue;
-        SceneTexture texture = m_objects[row].material.texture;
-        if (!edit(texture))
+        SurfaceMaterial material = m_objects[row].material;
+        if (!edit(material))
             return false;
-        if (texture != m_objects[row].material.texture)
-            rows << row, made << texture;
+        if (material != m_objects[row].material)
+            rows << row, made << material;
     }
     if (rows.isEmpty())
         return true;
     const Snapshot before = snapshot();
     for (qsizetype i = 0; i < rows.size(); ++i) {
-        m_objects[rows[i]].material.texture = made[i];
+        m_objects[rows[i]].material = made[i];
         changed(rows[i]);
     }
     record(before);
     return true;
+}
+
+bool Backend::editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit) {
+    return editMaterials(ids, [&](SurfaceMaterial &material) { return edit(material.texture); });
+}
+
+bool Backend::setVary(const QList<int> &ids, const QJsonValue &value) {
+    MaterialVary vary;
+    if (QString why; !MaterialVary::read(value, &vary, &why))
+        return false;
+    return editMaterials(ids, [&](SurfaceMaterial &material) {
+        material.vary = vary;
+        return true;
+    });
 }
 
 bool Backend::setTexture(const QList<int> &ids, const QVariant &value) {

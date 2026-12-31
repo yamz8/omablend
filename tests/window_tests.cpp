@@ -273,6 +273,42 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // A wall that varies by itself fills the window while the view goes round it and
+    // nearer. Its pictures are made beside the window, which neither waits for them
+    // nor shows the wall plain while larger ones are on their way.
+    void variedWallWhileTheViewMoves() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(960, 540);
+        const QJsonObject wall{{"name", "Wall"}, {"kind", "cube"}, {"position", QJsonArray{0, 0, 0}}, {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{40, 40, 40}}, {"color", "#b08050"},
+                               {"vary", QJsonArray{QJsonObject{{"where", "smooth(0, 0.3, noise(x, y, z) + 0.5 * noise(x*2, y*2, z*2))"}, {"color", "#304050"}}}}};
+        QVERIFY(write(w.path("wall.omablend"), QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", QJsonArray{wall}}}).toJson()));
+        QVERIFY(w.backend.open(w.path("wall.omablend")));
+        w.key(Qt::Key_Home);
+        QVERIFY(w.viewport()->setProperty("viewMode", "material"));
+        OrbitCamera *orbit = w.orbit();
+        QVERIFY(orbit);
+        const auto shown = [&] { return w.backend.data(w.backend.index(0), Backend::VaryRole).toMap(); };
+        QTRY_VERIFY_WITH_TIMEOUT(shown().value("pictures").toBool(), 20000);
+        const QString first = shown().value("share").toString();
+        double longest = 0;
+        for (int i = 0; i < 24; ++i) {
+            QElapsedTimer time;
+            time.start();
+            orbit->orbit(3, 0);
+            if (i % 8 == 7)
+                orbit->zoom(3);
+            w.window->grabWindow();
+            QCoreApplication::processEvents();
+            longest = std::max(longest, double(time.nsecsElapsed()) / 1e6);
+            QVERIFY2(shown().value("pictures").toBool(), qPrintable(QString("plain at step %1").arg(i)));
+        }
+        qInfo("the longest step took %.0f ms", longest);
+        // Come nearer, it gets a picture of the size it is seen at.
+        QTRY_VERIFY_WITH_TIMEOUT(shown().value("share").toString() != first, 20000);
+        QVERIFY(w.clean());
+    }
+
     void thousandsOfObjectsStayQuick() {
         const int count = 5000;
         Flow w;

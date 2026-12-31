@@ -29,6 +29,7 @@ struct SceneCopy {
         QMatrix4x4 place;
         QColor color;
         SurfaceMaterial material;
+        VaryStance stance; // How it stands at rest, for a material that varies.
         // An object of several materials is a body for each, with the same
         // mesh: the faces of this one, of how many parts (see
         // materialparts.h), or -1 for all of them.

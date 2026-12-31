@@ -8,12 +8,14 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+#include <QQuaternion>
 #include <QVector3D>
 #include <QVector>
 #include <functional>
@@ -154,6 +156,10 @@ struct SceneObject {
     // where that is `scale`.
     QVector<Hair> hairs;
     QVector3D hairScale;
+    // How it stands at rest where an animation shows it otherwise, by which its
+    // material varies (see vary.h). No content either.
+    bool rested = false;
+    QVector3D restRotation, restScale;
     // What it gives off (see particles.h).
     QVector<Particles> particles;
     // The numbers it lends those under it, the formulas that drive it, and the
@@ -477,7 +483,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ParallelHeightRole, BoneLengthRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
+                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole, VaryRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -554,6 +560,14 @@ public:
     // showing the frame and not its moments. It is here until endRenderScene(it).
     Q_INVOKABLE QObject *renderScene();
     Q_INVOKABLE void endRenderScene(QObject *scene);
+    // Pictures a vary is drawn from (see varypictures.h). The window tells the
+    // view it is seen in; a render waits for the pictures before it draws.
+    Q_PROPERTY(QObject *varyPictures READ varyPictures CONSTANT)
+    QObject *varyPictures() const;
+    Q_INVOKABLE void noteVaryView(int width, int height, QVector3D eye, QQuaternion rotation, float fov, float parallel);
+    // For a picture of that size through the active camera, or with the eye that
+    // LookScene.qml is given.
+    void prepareVaryPictures(const QSize &picture, const QVariantMap &look = {});
     bool inMoment() const { return m_inMoment; }
     double momentAhead() const { return m_inMoment ? m_momentAhead : 0; }
 
@@ -714,6 +728,9 @@ public:
     // file dialog and sets it on the selected meshes; it finishes as
     // "texture".
     Q_INVOKABLE bool setTexture(const QList<int> &ids, const QVariant &texture);
+    // What the material changes by itself over the surface (see vary.h), as the
+    // file has it; false and nothing for one MaterialVary::read() refuses.
+    bool setVary(const QList<int> &ids, const QJsonValue &value);
     Q_INVOKABLE bool setTextureField(const QList<int> &ids, const QString &field, const QVariant &value);
     Q_INVOKABLE void chooseTextureImage(const QString &field);
     // The folder a scene's relative image paths are read from: its file's,
@@ -1488,6 +1505,7 @@ private:
     void addPartsTo(QVariantMap *map, const SceneObject &object) const;
     void addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) const;
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
+    bool editMaterials(const QList<int> &ids, const std::function<bool(SurfaceMaterial &)> &edit);
     bool editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit);
     void setNotice(int droppedFaces, const QString &file);
     // What the last parenting key did, for `notice`.
@@ -1646,6 +1664,9 @@ private:
     ElementSelection m_elements;
 
     QPointer<FilePicker> m_picker;
+    class VaryPictureStore *m_varyPictures = nullptr;
+    // The last view the window asked pictures for. A render sets its own.
+    std::shared_ptr<struct VaryView> m_varyView;
     // The choose* action waiting on the dialog, or empty.
     QString m_pendingAction;
     // The texture field chooseTextureImage() asks for, and the meshes then
