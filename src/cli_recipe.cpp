@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFile>
@@ -47,7 +48,9 @@ int recipeCommand(const QStringList &arguments) {
     parser.addOption({"whole", "Print a recipe as it is written, with its nodes"});
     parser.addOption({"nodes", "List every node, its fields, and the functions of formulas"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
     const bool json = parser.isSet("json");
     const auto refuse = [&](const QString &message) {
         if (json)

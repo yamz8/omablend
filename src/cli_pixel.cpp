@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -42,7 +43,9 @@ int pixelCommand(const QStringList &arguments) {
     parser.addPositionalArgument("passes", "The .exr beside the picture", "<shot.exr>");
     parser.addPositionalArgument("at", "The pixels, like 320,180", "<X,Y>...");
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
     const QStringList given = parser.positionalArguments().mid(1);
     const bool json = parser.isSet("json");
     const QString path = QFileInfo(given.value(0)).absoluteFilePath();

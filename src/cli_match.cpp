@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFile>
@@ -154,7 +155,9 @@ int matchCommand(const QStringList &arguments) {
     parser.addOption({"frame", "The frame of the animation the picture shows (default: the first)", "N"});
     parser.addOption({"all", "List every object, however many"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
 
     const bool json = parser.isSet("json");
     const QStringList positional = parser.positionalArguments().mid(1);

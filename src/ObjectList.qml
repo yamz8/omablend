@@ -320,10 +320,15 @@ ListView {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
-                // Hidden rows always show their shut eye; shown rows only
-                // when hovered or selected, so the list stays quiet.
-                // A row its collection hides has no say while it does.
-                opacity: row.itemWithheld ? 0.25 : !row.itemVisible ? 0.7 : (hover.hovered || row.itemSelected) ? 0.7 : 0.25
+                // Hidden rows always show their shut eye; shown rows are quieter
+                // until hovered or selected, so the list stays calm. Not so
+                // quiet that the mark disappears: 0.25 of the foreground was
+                // about 2:1 on the panel. 0.7 stays at least 3:1 even on a
+                // light theme whose ink is already muted, and the shut eye is
+                // fully inked, so the two still read apart. A row its
+                // collection hides has no say, and is no fainter than that.
+                opacity: row.itemWithheld ? 0.7 : !row.itemVisible ? 1 : (hover.hovered || row.itemSelected) ? 1 : 0.7
+                objectName: "eyeMark" + row.index
                 readonly property bool open: row.itemVisible
                 readonly property color ink: theme.foreground
                 onOpenChanged: requestPaint()

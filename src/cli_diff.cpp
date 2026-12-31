@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -31,7 +32,9 @@ int diffCommand(const QStringList &arguments) {
     parser.addPositionalArgument("diff", QString());
     parser.addPositionalArgument("before", ".omablend scene", "<before>");
     parser.addPositionalArgument("after", ".omablend scene", "[<after>]");
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
     const bool json = parser.isSet("json");
     const auto refuse = [&](const QString &message) {
         if (json)

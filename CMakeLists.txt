@@ -475,6 +475,15 @@ add_dependencies(livesession_tests omablend)
 add_test(NAME livesession_tests COMMAND livesession_tests)
 set_tests_properties(livesession_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+# The desktop portal's file dialog, against a fake portal on a private bus.
+# The test starts that bus itself; this only keeps a real session from being
+# the default if it is run by hand.
+add_executable(portalpicker_tests tests/portalpicker_tests.cpp src/resources.qrc)
+target_link_libraries(portalpicker_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(portalpicker_tests omablend)
+add_test(NAME portalpicker_tests COMMAND portalpicker_tests)
+set_tests_properties(portalpicker_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 # The agent benchmark's scorer (bench/), tested on saved describe output and
 # on the reference scenes through today's check and export, never through
 # the commands still being built.

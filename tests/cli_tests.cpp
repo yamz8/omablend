@@ -1086,6 +1086,78 @@ private slots:
         QCOMPARE(read(path("original.omablend")), animatedScene());
         QVERIFY(!QFile::exists(path("linked-0001.png")));
     }
+
+    // Every early failure, with --json, is {"ok":false,"error":...} on stdout.
+    // stderr and the exit code stay as they were. A wrong extension used to
+    // print nothing at all.
+    void jsonErrors_data() {
+        QTest::addColumn<QStringList>("args");
+        QTest::addColumn<QString>("needle");
+        const QString scene = "scene.omablend";
+        QTest::newRow("render wrong extension") << QStringList{"render", scene, "still.jpg", "--json"} << "png";
+        QTest::newRow("render bad option") << QStringList{"render", "--bogus", "--json"} << "bogus";
+        QTest::newRow("render missing file") << QStringList{"render", "missing.omablend", "out.png", "--json"} << "missing.omablend";
+        QTest::newRow("render bad size") << QStringList{"render", scene, "out.png", "--size", "huge", "--json"} << "size";
+        QTest::newRow("render bad frame") << QStringList{"render", scene, "out.png", "--frame", "soon", "--json"} << "frame";
+        QTest::newRow("render no scene") << QStringList{"render", "--json"} << "Name";
+        QTest::newRow("export wrong extension") << QStringList{"export", scene, "out.png", "--json"} << "obj";
+        QTest::newRow("export bad option") << QStringList{"export", "--bogus", "--json"} << "bogus";
+        QTest::newRow("export missing file") << QStringList{"export", "missing.omablend", "out.obj", "--json"} << "missing.omablend";
+        QTest::newRow("export bad scale") << QStringList{"export", scene, "out.stl", "--scale", "no", "--json"} << "scale";
+        QTest::newRow("export no scene") << QStringList{"export", "--json"} << "Name";
+        QTest::newRow("import wrong extension") << QStringList{"import", "boxes.obj", "out.txt", "--json"} << "omablend";
+        QTest::newRow("import no file") << QStringList{"import", "--json"} << "import";
+        QTest::newRow("import missing file") << QStringList{"import", "missing.glb", "out.omablend", "--json"} << "missing.glb";
+        QTest::newRow("check missing file") << QStringList{"check", "missing.omablend", "--json"} << "missing.omablend";
+        QTest::newRow("check no scene") << QStringList{"check", "--json"} << "Name";
+        QTest::newRow("check bad option") << QStringList{"check", "--bogus", "--json"} << "bogus";
+        QTest::newRow("describe missing file") << QStringList{"describe", "missing.omablend", "--json"} << "missing.omablend";
+        QTest::newRow("describe bad frame") << QStringList{"describe", scene, "--frame", "soon", "--json"} << "frame";
+        QTest::newRow("describe no scene") << QStringList{"describe", "--json"} << "Name";
+        QTest::newRow("describe bad option") << QStringList{"describe", "--bogus", "--json"} << "bogus";
+        QTest::newRow("edit missing file") << QStringList{"edit", "missing.omablend", "--json"} << "missing.omablend";
+        QTest::newRow("edit bad option") << QStringList{"edit", scene, "--bogus", "--json"} << "bogus";
+        QTest::newRow("edit no scene") << QStringList{"edit", "--json"} << "Name";
+        QTest::newRow("look wrong extension") << QStringList{"look", scene, "out.jpg", "--json"} << "png";
+        QTest::newRow("look no scene") << QStringList{"look", "--json"} << "Name";
+        QTest::newRow("look bad option") << QStringList{"look", "--bogus", "--json"} << "bogus";
+        QTest::newRow("bake no scene") << QStringList{"bake", "--json"} << "Name";
+        QTest::newRow("bake bad option") << QStringList{"bake", "--bogus", "--json"} << "bogus";
+        QTest::newRow("match no scene") << QStringList{"match", "--json"} << "Name";
+        QTest::newRow("match bad option") << QStringList{"match", "--bogus", "--json"} << "bogus";
+        QTest::newRow("diff no scene") << QStringList{"diff", "--json"} << "Name";
+        QTest::newRow("diff missing file") << QStringList{"diff", "missing.omablend", "other.omablend", "--json"} << "missing.omablend";
+        QTest::newRow("diff bad option") << QStringList{"diff", "--bogus", "--json"} << "bogus";
+        QTest::newRow("pixel no args") << QStringList{"pixel", "--json"} << "pixel";
+        QTest::newRow("pixel bad option") << QStringList{"pixel", "--bogus", "--json"} << "bogus";
+        QTest::newRow("recipe missing file") << QStringList{"recipe", "missing.json", "--json"} << "missing.json";
+        QTest::newRow("recipe bad option") << QStringList{"recipe", "--bogus", "--json"} << "bogus";
+        QTest::newRow("session no scene for select") << QStringList{"session", "--select", "Cube", "--json"} << "Name";
+        QTest::newRow("session bad option") << QStringList{"session", "--bogus", "--json"} << "bogus";
+        QTest::newRow("variant unknown") << QStringList{"variant", "nosuch", scene, "--json"} << "nosuch";
+        QTest::newRow("variant bad option") << QStringList{"variant", "list", scene, "--bogus", "--json"} << "bogus";
+        QTest::newRow("guide bad option") << QStringList{"guide", "--bogus", "--json"} << "bogus";
+        QTest::newRow("skill bad option") << QStringList{"skill", "--bogus", "--json"} << "bogus";
+        QTest::newRow("top-level bad option") << QStringList{"--frobnicate", "--json"} << "frobnicate";
+        // At the top level --json is not an option, so this is reported as that,
+        // the same words stderr had before, not as a missing command.
+        QTest::newRow("unknown command") << QStringList{"nosuch", "--json"} << "Unknown option";
+    }
+    void jsonErrors() {
+        QFETCH(QStringList, args);
+        QFETCH(QString, needle);
+        QVERIFY(write(path("scene.omablend"), scene));
+        const Result result = run(args);
+        QCOMPARE(result.code, 1);
+        QVERIFY2(!result.err.isEmpty(), "stderr was empty");
+        const QJsonObject json = result.json();
+        QVERIFY2(!json.isEmpty(), qPrintable("stdout was not JSON: " + result.out));
+        QCOMPARE(json.value("ok").toBool(true), false);
+        const QString error = json.value("error").toString();
+        QVERIFY2(!error.isEmpty(), qPrintable(result.out));
+        QVERIFY2(error.contains(needle), qPrintable(error));
+        QVERIFY2(result.err.contains(error.toUtf8()), qPrintable(result.err + "\n---\n" + error));
+    }
 };
 
 QTEST_GUILESS_MAIN(CliTests)

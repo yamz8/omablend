@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFile>
@@ -185,7 +186,9 @@ int describeCommand(const QStringList &arguments) {
     parser.addOption({"brief", "Tell it in short, however small it is"});
     parser.addOption({"all", "Tell everything, however long it is"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(withFramesValue(arguments));
+    int failed = 0;
+    if (!takeCommandArguments(parser, withFramesValue(arguments), &failed))
+        return failed;
     const bool json = parser.isSet("json");
     const QString path = parser.positionalArguments().value(1);
     auto refuse = [&](const QString &message, const QString &file) {

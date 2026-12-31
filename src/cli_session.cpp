@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -72,7 +73,9 @@ int sessionCommand(const QStringList &arguments) {
     parser.addOption({"select", "Select this object in the window, by place or name (repeatable)", "ref"});
     parser.addOption({"picture", "Save a picture of the window as the person sees it", "out.png"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
     const bool json = parser.isSet("json");
     const auto fail = [&](const QString &message) {
         if (json)

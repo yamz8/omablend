@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -62,7 +63,9 @@ int lookCommand(const QStringList &arguments) {
     parser.addOption({"size", QString("Each tile's size, caption included, like 512x512 (default %1x%1)").arg(defaultTile),
                       "WxH"});
     parser.addOption({"no-labels", "Leave out the objects' labels"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
 
     const bool json = parser.isSet("json");
     const QString scenePath = parser.positionalArguments().value(1);
