@@ -29,6 +29,9 @@ Q3D.PrincipledMaterial {
     // as paths or builtins, "" for none, or empty for no texture. Its coordinates
     // are the geometry's (see MeshGeometry).
     property var texture: ({})
+    // Pictures a vary was worked out into are shown in the solid view too,
+    // where an ordinary image is not. Left unset, this material is unchanged.
+    property bool showMaps: false
 
     // A material's baseColor is taken as sRGB and made linear, but its
     // emissiveFactor is used as it is; the glow is made linear here, so it
@@ -36,7 +39,7 @@ Q3D.PrincipledMaterial {
     function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
 
     readonly property bool hasTexture: texture !== undefined && texture.image !== undefined
-    readonly property bool textured: viewMode === "material" && hasTexture
+    readonly property bool textured: viewMode !== "wireframe" && (viewMode === "material" || showMaps) && hasTexture
     // An image that lies once on its object isn't repeated past its edges.
     readonly property bool once: hasTexture && texture.once === true
     // What the clear parts of its pictures do: "cut", "soft" or "" for nothing.

@@ -48,6 +48,27 @@ QMutex &cacheLock() {
 
 bool isBuiltin(const QString &path) { return path.startsWith(builtinPrefix); }
 
+bool isMemory(const QString &path) { return path.startsWith(memoryPrefix); }
+
+QString keep(const QImage &image) {
+    QMutexLocker locker(&cacheLock());
+    static quint64 next = 1;
+    const QString name = memoryPrefix + QString::number(next++);
+    Cached held;
+    held.image = image.convertToFormat(QImage::Format_RGBA8888);
+    held.status = held.image.isNull() ? Status::Missing : Status::Ok;
+    held.size = held.image.sizeInBytes();
+    cache().insert(name, held);
+    return name;
+}
+
+void release(const QString &name) {
+    if (!isMemory(name))
+        return;
+    QMutexLocker locker(&cacheLock());
+    cache().remove(name);
+}
+
 QString builtinName(const QString &path) {
     if (!isBuiltin(path))
         return {};
@@ -79,13 +100,13 @@ QString refusal(const QString &path) {
 }
 
 QString absolute(const QString &path, const QString &folder) {
-    if (path.isEmpty() || isBuiltin(path) || QDir::isAbsolutePath(path))
-        return path.isEmpty() || isBuiltin(path) ? path : QDir::cleanPath(path);
+    if (path.isEmpty() || isBuiltin(path) || isMemory(path) || QDir::isAbsolutePath(path))
+        return path.isEmpty() || isBuiltin(path) || isMemory(path) ? path : QDir::cleanPath(path);
     return QDir::cleanPath(QDir(folder.isEmpty() ? QDir::currentPath() : folder).absoluteFilePath(path));
 }
 
 QString relative(const QString &path, const QString &folder) {
-    if (path.isEmpty() || isBuiltin(path) || folder.isEmpty())
+    if (path.isEmpty() || isBuiltin(path) || isMemory(path) || folder.isEmpty())
         return path;
     const QString full = absolute(path, folder);
     const QString near = QDir(folder).relativeFilePath(full);
@@ -107,6 +128,11 @@ QString statusName(Status status) {
 }
 
 Status probe(const QString &path) {
+    if (isMemory(path)) {
+        QMutexLocker locker(&cacheLock());
+        const auto found = cache().constFind(path);
+        return found != cache().constEnd() && !found->image.isNull() ? Status::Ok : Status::Missing;
+    }
     if (isBuiltin(path))
         return refusal(path).isEmpty() ? Status::Ok : Status::Missing;
     const QFileInfo info(path);
@@ -126,6 +152,16 @@ Status probe(const QString &path) {
 QImage load(const QString &path, Status *status) {
     Status ignored;
     Status &result = status ? *status : ignored;
+    if (isMemory(path)) {
+        QMutexLocker locker(&cacheLock());
+        const auto found = cache().constFind(path);
+        if (found == cache().constEnd() || found->image.isNull()) {
+            result = Status::Missing;
+            return {};
+        }
+        result = Status::Ok;
+        return found->image;
+    }
     if (isBuiltin(path)) {
         if (!refusal(path).isEmpty()) {
             result = Status::Missing;
@@ -356,7 +392,7 @@ QImage withAlpha(const QImage &color, const QImage &clear, int channel) {
 QSize sizeOf(const QString &path) {
     if (path.isEmpty())
         return {};
-    if (isBuiltin(path))
+    if (isBuiltin(path) || isMemory(path))
         return load(path).size();
     struct Known {
         qint64 bytes;

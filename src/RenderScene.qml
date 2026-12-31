@@ -218,6 +218,7 @@ Q3D.View3D {
         groups: objectGroups
         viewMode: "material"
         glowOff: view.glowOff
+        drawn: view.objects ? view.objects.varyPictures : null
     }
     ShownHair {
         id: shownHair
@@ -236,6 +237,7 @@ Q3D.View3D {
     ParticleClouds {
         from: shownParticles
         glowOff: view.glowOff
+        drawn: view.objects ? view.objects.varyPictures : null
     }
     Q3D.Repeater3D {
         objectName: "renderObjects"
@@ -258,6 +260,7 @@ Q3D.View3D {
             required property string itemShading
             required property var itemTexture
             required property var itemParts
+            required property var itemVary
 
             // Lights and cameras have no surface: SceneLights makes the
             // lights, and the camera is the eye.
@@ -265,7 +268,7 @@ Q3D.View3D {
                      && itemKind !== "camera" && itemKind !== "bone"
             // A long text is its letters, each shape once: the same picture,
             // without a copy of every letter's points.
-            readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0
+            readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
             GlyphList { id: letters; mesh: itemMesh }
             Q3D.Repeater3D {
                 model: byLetter ? letters : 0
@@ -280,7 +283,7 @@ Q3D.View3D {
                         objectScale: itemScale
                     }
                     instancing: glyphPlaces
-                    materials: renderMaterial
+                    materials: plainMaterial
                 }
             }
             ObjectParts {
@@ -291,9 +294,21 @@ Q3D.View3D {
                 objectScale: itemScale
                 viewMode: "material"
                 glowOff: view.glowOff
+                drawn: view.objects ? view.objects.varyPictures : null
+            }
+            VariedSurface {
+                look: plainMaterial
+                vary: itemParts.length ? {} : itemVary
+                mesh: itemMesh
+                shading: itemShading
+                texture: itemTexture
+                kind: itemKind
+                objectScale: itemScale
+                glowOff: view.glowOff
+                drawn: view.objects ? view.objects.varyPictures : null
             }
             geometry: MeshGeometry {
-                mesh: itemParts.length || byLetter ? undefined : itemMesh
+                mesh: itemParts.length || byLetter || itemVary.pictures ? undefined : itemMesh
                 shading: itemShading
                 texture: itemTexture
                 kind: itemKind
@@ -304,12 +319,12 @@ Q3D.View3D {
             scale: itemScale
             // The material preview's material, so a render looks like it.
             materials: ObjectMaterial {
-                id: renderMaterial
+                id: plainMaterial
                 viewMode: "material"
-                color: itemColor
-                metallic: itemMetallic
-                roughness: itemRoughness
-                emission: view.glowOff ? 0 : itemEmission
+                color: itemVary.setColor ? itemVary.color : itemColor
+                metallic: itemVary.setMetal ? itemVary.metallic : itemMetallic
+                roughness: itemVary.setRough ? itemVary.roughness : itemRoughness
+                emission: view.glowOff ? 0 : itemVary.setGlow ? itemVary.emission : itemEmission
                 transmission: itemTransmission
                 ior: itemIor
                 clearcoat: itemClearcoat

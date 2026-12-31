@@ -1,5 +1,7 @@
 #include "formula.h"
 
+#include "varynoise.h"
+
 #include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
@@ -7,10 +9,6 @@
 #include <limits>
 
 namespace {
-enum Function {
-    Sin, Cos, Tan, Asin, Acos, Atan, Sqrt, Abs, Sign, Floor, Ceil, Round, Exp, Log, Min, Max, Clamp, Mix, Smooth, If, Random, Noise
-};
-
 constexpr double pi = 3.14159265358979323846;
 
 double degrees(double radians) { return radians * 180 / pi; }
@@ -73,32 +71,32 @@ double noise(const double *at, int count) {
 }
 
 double call(int function, const double *a, int count) {
-    switch (function) {
-    case Sin: return sine(a[0]);
-    case Cos: return cosine(a[0]);
-    case Tan: return sine(a[0]) / cosine(a[0]);
-    case Asin: return degrees(std::asin(a[0]));
-    case Acos: return degrees(std::acos(a[0]));
-    case Atan: return degrees(count == 2 ? std::atan2(a[0], a[1]) : std::atan(a[0]));
-    case Sqrt: return std::sqrt(a[0]);
-    case Abs: return std::abs(a[0]);
-    case Sign: return a[0] > 0 ? 1 : a[0] < 0 ? -1 : a[0];
-    case Floor: return std::floor(a[0]);
-    case Ceil: return std::ceil(a[0]);
-    case Round: return std::floor(a[0] + 0.5);
-    case Exp: return std::exp(a[0]);
-    case Log: return std::log(a[0]);
-    case Min: return *std::min_element(a, a + count);
-    case Max: return *std::max_element(a, a + count);
-    case Clamp: return std::max(a[1], std::min(a[2], a[0]));
-    case Mix: return a[0] + (a[1] - a[0]) * a[2];
-    case Smooth: {
+    switch (Formula::Function(function)) {
+    case Formula::Sin: return sine(a[0]);
+    case Formula::Cos: return cosine(a[0]);
+    case Formula::Tan: return sine(a[0]) / cosine(a[0]);
+    case Formula::Asin: return degrees(std::asin(a[0]));
+    case Formula::Acos: return degrees(std::acos(a[0]));
+    case Formula::Atan: return degrees(count == 2 ? std::atan2(a[0], a[1]) : std::atan(a[0]));
+    case Formula::Sqrt: return std::sqrt(a[0]);
+    case Formula::Abs: return std::abs(a[0]);
+    case Formula::Sign: return a[0] > 0 ? 1 : a[0] < 0 ? -1 : a[0];
+    case Formula::Floor: return std::floor(a[0]);
+    case Formula::Ceil: return std::ceil(a[0]);
+    case Formula::Round: return std::floor(a[0] + 0.5);
+    case Formula::Exp: return std::exp(a[0]);
+    case Formula::Log: return std::log(a[0]);
+    case Formula::Min: return *std::min_element(a, a + count);
+    case Formula::Max: return *std::max_element(a, a + count);
+    case Formula::Clamp: return std::max(a[1], std::min(a[2], a[0]));
+    case Formula::Mix: return a[0] + (a[1] - a[0]) * a[2];
+    case Formula::Smooth: {
         const double t = a[1] == a[0] ? (a[2] >= a[1] ? 1 : 0) : std::max(0.0, std::min(1.0, (a[2] - a[0]) / (a[1] - a[0])));
         return t * t * (3 - 2 * t);
     }
-    case If: return a[0] != 0 ? a[1] : a[2];
-    case Random: return hashed(a, count);
-    case Noise: return noise(a, count);
+    case Formula::If: return a[0] != 0 ? a[1] : a[2];
+    case Formula::Random: return hashed(a, count);
+    case Formula::Noise: return noise(a, count);
     }
     return 0;
 }
@@ -408,6 +406,13 @@ Formula::Formula(double number) {
     m_steps << step;
 }
 
+Formula Formula::ofSteps(const QVector<Step> &steps) {
+    Formula made;
+    made.m_steps = steps;
+    made.m_deepest = int(steps.size());
+    return made;
+}
+
 bool Formula::read(const QString &text, Formula *formula, QString *why) {
     Formula made;
     if (!FormulaReader(text, &made).read(why))
@@ -453,5 +458,81 @@ double Formula::value(const double *values) const {
         default: break;
         }
     }
+    return m_steps.isEmpty() ? 0 : top[-1];
+}
+
+double Formula::materialValue(const double *values, bool *missing) const {
+    QVarLengthArray<double, 32> stack(m_deepest + 1);
+    double *top = stack.data();
+    bool none = false;
+    const auto nothing = [&] {
+        none = true;
+        return 0.0;
+    };
+    const auto held = [](double x) { return std::clamp(x, -vary::most, vary::most); };
+    const auto over = [&](double a, double b) { return std::abs(b) < vary::least ? nothing() : a / b; };
+    const auto turned = [](double angle) { return sine(std::clamp(angle, -vary::farthest, vary::farthest)); };
+    for (const Step &step : m_steps) {
+        switch (step.op) {
+        case Number: *top++ = held(step.number); continue;
+        case Name: *top++ = held(values[step.name]); continue;
+        case Negate: top[-1] = -top[-1]; continue;
+        case Not: top[-1] = top[-1] == 0; continue;
+        case Call: {
+            top -= step.arguments;
+            const double *a = top;
+            double made = 0;
+            switch (Function(step.function)) {
+            case Sin: made = turned(a[0]); break;
+            case Cos: made = turned(std::clamp(a[0], -vary::farthest, vary::farthest) + 90); break;
+            case Tan: made = over(turned(a[0]), turned(std::clamp(a[0], -vary::farthest, vary::farthest) + 90)); break;
+            case Asin: made = std::abs(a[0]) > 1 ? nothing() : call(Asin, a, 1); break;
+            case Acos: made = std::abs(a[0]) > 1 ? nothing() : call(Acos, a, 1); break;
+            case Sqrt: made = a[0] < 0 ? nothing() : std::sqrt(a[0]); break;
+            case Log: made = a[0] < vary::least ? nothing() : std::log(a[0]); break;
+            case Exp: made = std::exp(std::min(a[0], 40.0)); break;
+            case Random:
+            case Noise: {
+                float at[3] = {0, 0, 0};
+                for (int i = 0; i < step.arguments; ++i)
+                    at[i] = float(a[i]);
+                made = Function(step.function) == Noise ? vary::noise(at).value : vary::random(at);
+                break;
+            }
+            case Mix: {
+                // As its steps do it, which hold each number they come to.
+                const double apart = held(a[1] - a[0]);
+                made = a[0] + held(apart * a[2]);
+                break;
+            }
+            default: made = call(step.function, a, step.arguments);
+            }
+            *top++ = held(made);
+            continue;
+        }
+        default: break;
+        }
+        const double b = *--top;
+        double &a = top[-1];
+        switch (step.op) {
+        case Add: a = held(a + b); break;
+        case Subtract: a = held(a - b); break;
+        case Multiply: a = held(a * b); break;
+        case Divide: a = held(over(a, b)); break;
+        case Modulo: a = std::abs(b) < vary::least ? nothing() : std::abs(a / b) > vary::farthest ? 0 : a - b * std::floor(a / b); break;
+        case Power: a = held(vary::power(a, b, &none)); break;
+        case Less: a = a < b; break;
+        case LessEqual: a = a <= b; break;
+        case More: a = a > b; break;
+        case MoreEqual: a = a >= b; break;
+        case Equal: a = a == b; break;
+        case NotEqual: a = a != b; break;
+        case And: a = a != 0 && b != 0; break;
+        case Or: a = a != 0 || b != 0; break;
+        default: break;
+        }
+    }
+    if (missing && none)
+        *missing = true;
     return m_steps.isEmpty() ? 0 : top[-1];
 }

@@ -78,6 +78,21 @@ Item {
 
     id: viewport
 
+    // Pictures for a vary are worked out off this thread, sized to the view.
+    Timer {
+        id: varyView
+        interval: 200
+        onTriggered: backend.noteVaryView(viewport.width * Screen.devicePixelRatio, viewport.height * Screen.devicePixelRatio,
+                                           orbit.position, orbit.rotation, orbit.fieldOfView, orbit.parallelHeight)
+    }
+    Connections {
+        target: orbit
+        function onChanged() { varyView.restart() }
+    }
+    Component.onCompleted: varyView.restart()
+    onWidthChanged: varyView.restart()
+    onHeightChanged: varyView.restart()
+
     // The scene's units a pixel covers, for each unit from the eye; without
     // perspective the shaders have all as far off as the view is high.
     readonly property real perPixel: (orbit.parallelHeight > 0 ? 1 : 2 * Math.tan(orbit.fieldOfView * Math.PI / 360)) / Math.max(1, orbit.viewHeight)
@@ -582,6 +597,7 @@ Item {
                 required property string itemShading
                 required property var itemTexture
                 required property var itemParts
+                required property var itemVary
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera" && itemKind !== "bone"
@@ -595,7 +611,7 @@ Item {
                 castsShadows: !itemOutlined
                 // A long text, when it isn't being sculpted or drawn as lines,
                 // is its letters: the same picture, held once per shape.
-                readonly property bool byLetter: letters.active && !itemParts.length && !sculpted && !inLines && !itemTexture.image && itemEmission <= 0
+                readonly property bool byLetter: letters.active && !itemParts.length && !sculpted && !inLines && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
                 GlyphList { id: letters; mesh: itemMesh }
                 Q3D.Repeater3D {
                     model: byLetter ? letters : 0
@@ -617,7 +633,7 @@ Item {
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
-                    mesh: itemParts.length || byLetter ? undefined : itemMesh
+                    mesh: itemParts.length || byLetter || itemVary.pictures ? undefined : itemMesh
                     shading: itemShading
                     texture: itemTexture
                     kind: itemKind
@@ -648,14 +664,28 @@ Item {
                     viewMode: objectMaterial.viewMode
                     castsShadows: !itemOutlined
                     instead: traced.shown && !inLines ? cutout : null
+                    drawn: backend.varyPictures
+                }
+                VariedSurface {
+                    look: objectMaterial
+                    vary: itemParts.length ? {} : itemVary
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: itemTexture
+                    kind: itemKind
+                    objectScale: itemScale
+                    brushes: sculpted ? sculpt : null
+                    castsShadows: !itemOutlined
+                    instead: traced.shown && !inLines ? cutout : null
+                    drawn: backend.varyPictures
                 }
                 ObjectMaterial {
                     id: objectMaterial
                     viewMode: inLines ? "wireframe" : sculpted && viewport.drawMode === "wireframe" ? "solid" : viewport.drawMode
-                    color: itemColor
-                    metallic: itemMetallic
-                    roughness: itemRoughness
-                    emission: itemEmission
+                    color: itemVary.setColor ? itemVary.color : itemColor
+                    metallic: itemVary.setMetal ? itemVary.metallic : itemMetallic
+                    roughness: itemVary.setRough ? itemVary.roughness : itemRoughness
+                    emission: itemVary.setGlow ? itemVary.emission : itemEmission
                     transmission: itemTransmission
                     ior: itemIor
                     clearcoat: itemClearcoat
@@ -697,6 +727,7 @@ Item {
             groups: viewport.objectGroups
             viewMode: viewport.drawMode
             instead: traced.shown ? cutout : null
+            drawn: backend.varyPictures
         }
         // Fewer strands while something moves, as each step makes them anew.
         // The brushes and edit mode work on the skin, which they would hide.
@@ -710,6 +741,7 @@ Item {
             visible: !traced.shown && viewport.viewMode !== "wireframe" && !backend.sculpting && !backend.editing
             from: shownParticles
             viewMode: viewport.drawMode
+            drawn: backend.varyPictures
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

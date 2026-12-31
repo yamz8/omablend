@@ -35,3 +35,15 @@ struct Unwrapped {
 inline const QString seamName = QStringLiteral("seam");
 
 Unwrapped unwrapped(const PolyMesh &mesh, const UnwrapOptions &options = {});
+
+// A layout for pictures. Charts of faces that look one way are projected along
+// that way, at their size, and packed as unwrapped() packs. A chart may
+// stretch, but no face is given less than about half the texels per length of
+// one looking straight along, and two faces of a chart are not laid on each
+// other. A mesh of few faces is given to unwrapped(), which is already quick
+// there and leaves fewer seams. The same mesh always gives the same layout.
+Unwrapped charted(const PolyMesh &mesh, const UnwrapOptions &options = {});
+
+// Checks the last charted() on this thread made, so a test can bound the cost
+// without a clock. Zero when the mesh was small enough to keep unwrapped().
+qint64 chartWork();

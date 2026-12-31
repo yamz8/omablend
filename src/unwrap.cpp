@@ -16,6 +16,14 @@
 
 namespace {
 constexpr double Pi = 3.14159265358979323846;
+// A cube is 6 faces and a cylinder 34. At or below this the careful unwrap is
+// already quick and leaves fewer seams, so a picture keeps it. A sphere is
+// already 512, which is past the point of flattening rounded islands.
+constexpr int carefulFaces = 256;
+// Projection shortens one direction by the cosine. At 60 degrees a face still
+// gets half the texels per length of one looking straight along.
+constexpr double halfScale = 0.5;
+thread_local qint64 g_work = 0;
 
 struct Flat {
     double x = 0, y = 0;
@@ -859,6 +867,296 @@ int pack(const std::vector<std::array<Shape, 4>> &shapes, const std::vector<int>
     }
     return std::max(highest, widest);
 }
+
+// The same packing unwrapped() uses, so a picture does not grow a second one.
+void writePacked(const Surface &surface, std::vector<Island> done, double area, double margin, Unwrapped *result) {
+    // Faces with no size have no outline, and all go in the corner.
+    std::vector<Island> islands;
+    for (Island &island : done)
+        if (!island.outline.empty())
+            islands.push_back(std::move(island));
+    std::sort(islands.begin(), islands.end(), [](const Island &a, const Island &b) { return a.faces.front() < b.faces.front(); });
+
+    // Packed on a grid some hundreds of squares across, in boxes of a few
+    // widths, of which the one nearest square wins.
+    margin = std::clamp(margin, 0.0, 0.2);
+    const int across = islands.size() > 2000 ? 1024 : 512;
+    const int apart = margin > 0 ? int(std::ceil(margin * across)) : 0;
+    double side = std::sqrt(area);
+    std::vector<Placed> placed, best;
+    double square = 0, bestSide = std::numeric_limits<double>::infinity();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        // Again at the size it came to, so the margin is what was asked.
+        const double unit = side / across;
+        std::vector<std::array<Shape, 4>> shapes(islands.size());
+        for (size_t i = 0; i < islands.size(); ++i)
+            for (int turns = 0; turns < 4; ++turns)
+                shapes[i][size_t(turns)] = shapeOf(islands[i], turns, unit);
+        std::vector<int> order(islands.size());
+        std::iota(order.begin(), order.end(), 0);
+        const auto longest = [&](int i) { return std::max(shapes[size_t(i)][0].height, int(shapes[size_t(i)][0].low.size())); };
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return longest(a) > longest(b); });
+        bestSide = std::numeric_limits<double>::infinity();
+        for (double wide : {0.85, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3, 1.45, 1.6, 2.0, 3.0, 6.0, 20.0, 100.0}) {
+            const int width = int(across * wide) + 1;
+            if (across * wide * unit * 0.8 >= bestSide)
+                break;
+            placed.assign(islands.size(), {});
+            const int filled = pack(shapes, order, width, apart, &placed);
+            if (filled == std::numeric_limits<int>::max())
+                continue;
+            const double now = filled * unit;
+            if (now < bestSide)
+                bestSide = now, best = placed, square = unit;
+        }
+        side = bestSide;
+    }
+
+    Attribute uv{uvName, AttributeOn::Corner, AttributeType::Vector2, QVector<float>(surface.mesh.faces.cornerCount() * 2, 0)};
+    double stretched = 0;
+    if (std::isfinite(bestSide) && best.size() == islands.size()) {
+        for (size_t i = 0; i < islands.size(); ++i) {
+            const Shape shape = shapeOf(islands[i], best[i].turns, square);
+            const Flat shift = Flat{best[i].x * square, best[i].y * square} - shape.corner;
+            size_t corner = 0;
+            for (int f : islands[i].faces)
+                for (int c = surface.starts[size_t(f)]; c < surface.starts[size_t(f) + 1]; ++c) {
+                    const Flat p = quarterTurned(islands[i].corners[corner++], best[i].turns) + shift;
+                    uv.values[qsizetype(c) * 2] = float(std::clamp(p.x / bestSide, 0.0, 1.0));
+                    uv.values[qsizetype(c) * 2 + 1] = float(std::clamp(p.y / bestSide, 0.0, 1.0));
+                }
+            stretched += islands[i].stretched;
+        }
+    }
+    result->mesh.attributes.removeIf([](const Attribute &old) { return old.name == uvName; });
+    result->mesh.attributes << uv;
+    result->islands = int(islands.size());
+    result->coverage = float(area / (bestSide * bestSide));
+    result->stretch = float(stretched / area);
+}
+
+// The way a chart is projected, and the plane's axes, so a face looking
+// straight along keeps its size in the scene.
+struct Basis {
+    QVector3D way, u, v;
+};
+
+Basis basisOf(const Surface &surface, const std::vector<int> &faces) {
+    QVector3D sum;
+    for (int f : faces)
+        sum += surface.normals[size_t(f)] * float(surface.areas[size_t(f)]);
+    Basis basis;
+    basis.way = unitVector(sum);
+    if (basis.way.isNull()) {
+        for (int f : faces)
+            if (!surface.normals[size_t(f)].isNull()) {
+                basis.way = surface.normals[size_t(f)];
+                break;
+            }
+    }
+    if (basis.way.isNull())
+        basis.way = QVector3D(0, 1, 0);
+    // Up the image is up in the mesh, where there is an up. The same choice
+    // the careful unwrap makes, so a chart does not spin with the threads.
+    const QVector3D up = std::abs(basis.way.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(0, 0, basis.way.y() > 0 ? -1.0f : 1.0f);
+    basis.u = QVector3D::crossProduct(up, basis.way).normalized();
+    basis.v = QVector3D::crossProduct(basis.way, basis.u);
+    if (basis.u.isNull())
+        basis.u = QVector3D(1, 0, 0), basis.v = QVector3D::crossProduct(basis.way, basis.u).normalized();
+    return basis;
+}
+
+bool facesLean(const Surface &surface, const std::vector<int> &faces, const QVector3D &way) {
+    for (int f : faces) {
+        if (surface.areas[size_t(f)] <= surface.nothing)
+            continue;
+        if (double(QVector3D::dotProduct(surface.normals[size_t(f)], way)) < halfScale - 1e-4)
+            return true;
+    }
+    return false;
+}
+
+// True when two triangles of the chart cover the same place. Shared edges do
+// not: only a crossing or a point strictly inside, which a fold or a helix
+// has and a smooth cap does not. Raster cells only choose which pairs to try.
+bool chartsOverlap(const Surface &surface, const std::vector<int> &faces, const Basis &basis) {
+    struct Tri {
+        int face;
+        Flat p[3];
+        double minX, maxX, minY, maxY;
+    };
+    std::vector<Tri> tris;
+    tris.reserve(faces.size() * 2);
+    double minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
+    const auto place = [&](const QVector3D &point) {
+        return Flat{double(QVector3D::dotProduct(point, basis.u)), double(QVector3D::dotProduct(point, basis.v))};
+    };
+    for (int f : faces) {
+        for (const auto &cut : faceTriangles(surface.mesh, f)) {
+            Tri tri;
+            tri.face = f;
+            bool live = true;
+            for (int k = 0; k < 3; ++k) {
+                if (cut[size_t(k)] < 0 || cut[size_t(k)] >= surface.mesh.vertices.size()) {
+                    live = false;
+                    break;
+                }
+                tri.p[k] = place(surface.mesh.vertices[cut[size_t(k)]]);
+            }
+            if (!live)
+                continue;
+            const double area = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]));
+            if (!(area > 0))
+                continue;
+            tri.minX = std::min({tri.p[0].x, tri.p[1].x, tri.p[2].x});
+            tri.maxX = std::max({tri.p[0].x, tri.p[1].x, tri.p[2].x});
+            tri.minY = std::min({tri.p[0].y, tri.p[1].y, tri.p[2].y});
+            tri.maxY = std::max({tri.p[0].y, tri.p[1].y, tri.p[2].y});
+            minX = std::min(minX, tri.minX);
+            maxX = std::max(maxX, tri.maxX);
+            minY = std::min(minY, tri.minY);
+            maxY = std::max(maxY, tri.maxY);
+            tris.push_back(tri);
+        }
+    }
+    if (tris.size() < 2)
+        return false;
+    const double span = std::max(maxX - minX, maxY - minY);
+    if (!(span > 0))
+        return false;
+    // Some few triangles to a cell however many there are, or the pairs to try
+    // would grow with the square of them.
+    const double cell = span / std::clamp(std::sqrt(double(tris.size())) / 2, 16.0, 2048.0);
+    const auto bucket = [&](double at, double origin) { return int(std::floor((at - origin) / cell)); };
+    std::unordered_map<quint64, std::vector<int>> grid;
+    const auto cellKey = [](int x, int y) { return quint64(quint32(x)) << 32 | quint32(y); };
+    for (int i = 0; i < int(tris.size()); ++i) {
+        const Tri &tri = tris[size_t(i)];
+        for (int y = bucket(tri.minY, minY); y <= bucket(tri.maxY, minY); ++y)
+            for (int x = bucket(tri.minX, minX); x <= bucket(tri.maxX, minX); ++x)
+                grid[cellKey(x, y)].push_back(i);
+    }
+    const auto turn = [](const Flat &a, const Flat &b, const Flat &c) { return cross(b - a, c - a); };
+    std::unordered_map<quint64, char> tried;
+    const auto pairKey = [](int a, int b) {
+        if (a > b)
+            std::swap(a, b);
+        return quint64(quint32(a)) << 32 | quint32(b);
+    };
+    for (const auto &entry : grid) {
+        const std::vector<int> &here = entry.second;
+        for (size_t i = 0; i < here.size(); ++i) {
+            for (size_t j = i + 1; j < here.size(); ++j) {
+                const int ia = here[i], ib = here[j];
+                if (tris[size_t(ia)].face == tris[size_t(ib)].face)
+                    continue;
+                if (!tried.emplace(pairKey(ia, ib), 1).second)
+                    continue;
+                ++g_work;
+                const Tri &a = tris[size_t(ia)];
+                const Tri &b = tris[size_t(ib)];
+                const double scale = std::max({a.maxX - a.minX, a.maxY - a.minY, b.maxX - b.minX, b.maxY - b.minY, span * 1e-6});
+                const double eps = scale * scale * 1e-4;
+                const auto crosses = [&](const Flat &p, const Flat &q, const Flat &r, const Flat &s) {
+                    const double t1 = turn(p, q, r), t2 = turn(p, q, s), t3 = turn(r, s, p), t4 = turn(r, s, q);
+                    return t1 * t2 < -eps && t3 * t4 < -eps;
+                };
+                const auto inside = [&](const Flat &p, const Tri &tri) {
+                    return turn(tri.p[0], tri.p[1], p) > eps && turn(tri.p[1], tri.p[2], p) > eps && turn(tri.p[2], tri.p[0], p) > eps;
+                };
+                bool over = inside((a.p[0] + a.p[1] + a.p[2]) * (1.0 / 3.0), b) || inside((b.p[0] + b.p[1] + b.p[2]) * (1.0 / 3.0), a);
+                for (int k = 0; !over && k < 3; ++k)
+                    over = inside(a.p[k], b) || inside(b.p[k], a);
+                for (int k = 0; !over && k < 3; ++k)
+                    for (int m = 0; !over && m < 3; ++m)
+                        over = crosses(a.p[k], a.p[(k + 1) % 3], b.p[m], b.p[(m + 1) % 3]);
+                if (over)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+void fillIsland(const Surface &surface, const std::vector<int> &faces, const Basis &basis, const std::vector<int> &mark, int stamp, Island *island) {
+    island->faces = faces;
+    island->corners.clear();
+    island->outline.clear();
+    island->stretched = 0;
+    const auto place = [&](const QVector3D &point) {
+        return Flat{double(QVector3D::dotProduct(point, basis.u)), double(QVector3D::dotProduct(point, basis.v))};
+    };
+    for (int f : faces) {
+        const double cosine = double(QVector3D::dotProduct(surface.normals[size_t(f)], basis.way));
+        if (surface.areas[size_t(f)] > surface.nothing)
+            island->stretched += surface.areas[size_t(f)] * std::min(1.0 / std::max(cosine, 1e-6), 100.0);
+        for (int c = surface.starts[size_t(f)]; c < surface.starts[size_t(f) + 1]; ++c) {
+            island->corners.push_back(place(surface.at(c)));
+            const int other = surface.across[size_t(c)];
+            if (other < 0 || mark[size_t(surface.faceOf[size_t(other)])] != stamp)
+                island->outline.push_back({place(surface.at(c)), place(surface.at(surface.next(c)))});
+        }
+    }
+}
+
+// Projects the faces, or parts them when that would pile two up or stretch a
+// face past half. Halving is the same cut the careful unwrap uses when a
+// sheet will not lie flat, so a helix or a fold comes apart instead of being
+// hoped clear.
+void layChart(const Surface &surface, const std::vector<int> &faces, std::vector<int> *scratch, std::vector<int> *mark, int *stamp, std::vector<Island> *out) {
+    g_work += qint64(faces.size());
+    if (faces.empty())
+        return;
+    const Basis basis = basisOf(surface, faces);
+    const bool one = faces.size() == 1;
+    if (one || (!facesLean(surface, faces, basis.way) && !chartsOverlap(surface, faces, basis))) {
+        if (++*stamp == 0) {
+            std::fill(mark->begin(), mark->end(), 0);
+            *stamp = 1;
+        }
+        for (int f : faces)
+            (*mark)[size_t(f)] = *stamp;
+        Island island;
+        fillIsland(surface, faces, basis, *mark, *stamp, &island);
+        if (!island.outline.empty())
+            out->push_back(std::move(island));
+        return;
+    }
+    std::vector<int> bad;
+    for (int f : faces)
+        if (surface.areas[size_t(f)] > surface.nothing && double(QVector3D::dotProduct(surface.normals[size_t(f)], basis.way)) < halfScale - 1e-4)
+            bad.push_back(f);
+    if (!bad.empty() && bad.size() < faces.size()) {
+        std::sort(bad.begin(), bad.end());
+        std::vector<int> good;
+        good.reserve(faces.size() - bad.size());
+        for (int f : faces)
+            if (!std::binary_search(bad.begin(), bad.end(), f))
+                good.push_back(f);
+        for (std::vector<int> &part : connected(surface, good, scratch))
+            layChart(surface, part, scratch, mark, stamp, out);
+        for (std::vector<int> &part : connected(surface, bad, scratch))
+            layChart(surface, part, scratch, mark, stamp, out);
+        return;
+    }
+    QVector3D low = faceCenter(surface.mesh, faces.front()), high = low;
+    for (int f : faces) {
+        const QVector3D c = faceCenter(surface.mesh, f);
+        for (int axis = 0; axis < 3; ++axis)
+            low[axis] = std::min(low[axis], c[axis]), high[axis] = std::max(high[axis], c[axis]);
+    }
+    const QVector3D size = high - low;
+    const int axis = size.x() >= size.y() && size.x() >= size.z() ? 0 : size.y() >= size.z() ? 1 : 2;
+    std::vector<int> sorted = faces;
+    std::sort(sorted.begin(), sorted.end(), [&](int a, int b) {
+        const float x = faceCenter(surface.mesh, a)[axis], y = faceCenter(surface.mesh, b)[axis];
+        return x != y ? x < y : a < b;
+    });
+    const auto middle = sorted.begin() + qsizetype(sorted.size() / 2);
+    for (const std::vector<int> &half : {std::vector<int>(sorted.begin(), middle), std::vector<int>(middle, sorted.end())})
+        for (std::vector<int> &part : connected(surface, half, scratch))
+            layChart(surface, part, scratch, mark, stamp, out);
+}
 } // namespace
 
 Unwrapped unwrapped(const PolyMesh &mesh, const UnwrapOptions &options) {
@@ -949,66 +1247,41 @@ Unwrapped unwrapped(const PolyMesh &mesh, const UnwrapOptions &options) {
         waiting = std::move(again);
     }
 
-    // Faces with no size have no outline, and all go in the corner.
-    std::vector<Island> islands;
-    for (Island &island : done)
-        if (!island.outline.empty())
-            islands.push_back(std::move(island));
-    std::sort(islands.begin(), islands.end(), [](const Island &a, const Island &b) { return a.faces.front() < b.faces.front(); });
+    writePacked(surface, std::move(done), area, double(options.margin), &result);
+    return result;
+}
 
-    // Packed on a grid some hundreds of squares across, in boxes of a few
-    // widths, of which the one nearest square wins.
-    const double margin = std::clamp(double(options.margin), 0.0, 0.2);
-    const int across = islands.size() > 2000 ? 1024 : 512;
-    const int apart = margin > 0 ? int(std::ceil(margin * across)) : 0;
-    double side = std::sqrt(area);
-    std::vector<Placed> placed, best;
-    double square = 0, bestSide = std::numeric_limits<double>::infinity();
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        // Again at the size it came to, so the margin is what was asked.
-        const double unit = side / across;
-        std::vector<std::array<Shape, 4>> shapes(islands.size());
-        for (size_t i = 0; i < islands.size(); ++i)
-            for (int turns = 0; turns < 4; ++turns)
-                shapes[i][size_t(turns)] = shapeOf(islands[i], turns, unit);
-        std::vector<int> order(islands.size());
-        std::iota(order.begin(), order.end(), 0);
-        const auto longest = [&](int i) { return std::max(shapes[size_t(i)][0].height, int(shapes[size_t(i)][0].low.size())); };
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return longest(a) > longest(b); });
-        bestSide = std::numeric_limits<double>::infinity();
-        for (double wide : {0.85, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3, 1.45, 1.6, 2.0, 3.0, 6.0, 20.0, 100.0}) {
-            const int width = int(across * wide) + 1;
-            if (across * wide * unit * 0.8 >= bestSide)
-                break;
-            placed.assign(islands.size(), {});
-            const int filled = pack(shapes, order, width, apart, &placed);
-            if (filled == std::numeric_limits<int>::max())
-                continue;
-            const double now = filled * unit;
-            if (now < bestSide)
-                bestSide = now, best = placed, square = unit;
-        }
-        side = bestSide;
-    }
+qint64 chartWork() { return g_work; }
 
-    Attribute uv{uvName, AttributeOn::Corner, AttributeType::Vector2, QVector<float>(mesh.faces.cornerCount() * 2, 0)};
-    double stretched = 0;
-    for (size_t i = 0; i < islands.size(); ++i) {
-        const Shape shape = shapeOf(islands[i], best[i].turns, square);
-        const Flat shift = Flat{best[i].x * square, best[i].y * square} - shape.corner;
-        size_t corner = 0;
-        for (int f : islands[i].faces)
-            for (int c = surface.starts[size_t(f)]; c < surface.starts[size_t(f) + 1]; ++c) {
-                const Flat p = quarterTurned(islands[i].corners[corner++], best[i].turns) + shift;
-                uv.values[qsizetype(c) * 2] = float(std::clamp(p.x / bestSide, 0.0, 1.0));
-                uv.values[qsizetype(c) * 2 + 1] = float(std::clamp(p.y / bestSide, 0.0, 1.0));
-            }
-        stretched += islands[i].stretched;
+Unwrapped charted(const PolyMesh &mesh, const UnwrapOptions &options) {
+    g_work = 0;
+    // Few faces: the careful unwrap is already quick, and it leaves fewer seams
+    // on a cube or a cylinder than parting every chart at 60 degrees.
+    if (int(mesh.faces.size()) <= carefulFaces)
+        return unwrapped(mesh, options);
+    Unwrapped result;
+    result.mesh = mesh;
+    if (mesh.faces.isEmpty()) {
+        result.error = "it has no faces to lay flat";
+        return result;
     }
-    result.mesh.attributes.removeIf([](const Attribute &old) { return old.name == uvName; });
-    result.mesh.attributes << uv;
-    result.islands = int(islands.size());
-    result.coverage = float(area / (bestSide * bestSide));
-    result.stretch = float(stretched / area);
+    const Surface surface(mesh);
+    double area = 0;
+    for (double each : surface.areas)
+        area += each;
+    if (!(area > 0) || !std::isfinite(area)) {
+        result.error = "its faces have no size, so there is nothing to lay flat";
+        return result;
+    }
+    std::vector<int> scratch(size_t(mesh.faces.size()), -1);
+    std::vector<int> all(scratch.size());
+    std::iota(all.begin(), all.end(), 0);
+    std::vector<int> mark(scratch.size(), 0);
+    int stamp = 0;
+    std::vector<Island> done;
+    for (std::vector<int> &piece : connected(surface, all, &scratch))
+        for (std::vector<int> &part : partByDirection(surface, piece, halfScale, &scratch))
+            layChart(surface, part, &scratch, &mark, &stamp, &done);
+    writePacked(surface, std::move(done), area, double(options.margin), &result);
     return result;
 }

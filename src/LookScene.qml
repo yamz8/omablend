@@ -22,6 +22,9 @@ Item {
 
     // The Backend.
     property var objects
+    // Its pictures of what varies, under a name of their own: what draws them has
+    // a `look` too, which would be meant by look.objects there.
+    readonly property var varyPictures: objects ? objects.varyPictures : null
     // "orthographic", "perspective", or "camera" for the render's view.
     property string view: "orthographic"
     property vector3d eyePosition: Qt.vector3d(0, 0, 10)
@@ -109,9 +112,9 @@ Item {
                 }
             }
         }
-        GroupedObjects { groups: objectGroups }
+        GroupedObjects { groups: objectGroups; drawn: varyPictures }
         HairStrands { from: shownHair; pixels: look.height * Screen.devicePixelRatio }
-        ParticleClouds { from: shownParticles; viewMode: "solid" }
+        ParticleClouds { from: shownParticles; viewMode: "solid"; drawn: varyPictures }
         Q3D.Repeater3D {
             model: objectGroups.singles
             delegate: Q3D.Model {
@@ -129,12 +132,13 @@ Item {
                 required property string itemShading
                 required property var itemTexture
                 required property var itemParts
+                required property var itemVary
                 // The plain views show no image, but the holes one cuts.
                 readonly property var holed: itemTexture.alpha ? itemTexture : ({})
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera" && itemKind !== "bone"
-                readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0
+                readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
                 GlyphList { id: letters; mesh: itemMesh }
                 Q3D.Repeater3D {
                     model: byLetter ? letters : 0
@@ -149,11 +153,11 @@ Item {
                             objectScale: itemScale
                         }
                         instancing: glyphPlaces
-                        materials: lookMaterial
+                        materials: plainMaterial
                     }
                 }
                 geometry: MeshGeometry { 
-                    mesh: itemParts.length || byLetter ? undefined : itemMesh
+                    mesh: itemParts.length || byLetter || itemVary.pictures ? undefined : itemMesh
                     shading: itemShading
                     texture: holed
                     kind: itemKind
@@ -167,16 +171,27 @@ Item {
                     kind: itemKind
                     objectScale: itemScale
                     glassClear: true
+                    drawn: varyPictures
+                }
+                VariedSurface {
+                    look: plainMaterial
+                    vary: itemParts.length ? {} : itemVary
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: holed
+                    kind: itemKind
+                    objectScale: itemScale
+                    drawn: varyPictures
                 }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
                 materials: ObjectMaterial {
-                    id: lookMaterial
+                    id: plainMaterial
                     viewMode: "solid"
-                    color: itemColor
-                    roughness: itemRoughness
-                    emission: itemEmission
+                    color: itemVary.setColor ? itemVary.color : itemColor
+                    roughness: itemVary.setRough ? itemVary.roughness : itemRoughness
+                    emission: itemVary.setGlow ? itemVary.emission : itemEmission
                     transmission: itemTransmission
                     glassClear: true
                     ior: itemIor

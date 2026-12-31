@@ -49,12 +49,12 @@ void InstanceTable::put(const std::vector<Entry> &entries) {
 bool ObjectLook::operator==(const ObjectLook &other) const {
     return metallic == other.metallic && roughness == other.roughness && emission == other.emission && ior == other.ior
         && clearcoat == other.clearcoat && clearcoatRoughness == other.clearcoatRoughness
-        && glow == other.glow && shading == other.shading && kind == other.kind && scale == other.scale && texture == other.texture
+        && glow == other.glow && shading == other.shading && kind == other.kind && scale == other.scale && texture == other.texture && vary == other.vary
         && mesh == other.mesh;
 }
 
 size_t ObjectLook::hash() const {
-    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, clearcoat, clearcoatRoughness, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size());
+    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, clearcoat, clearcoatRoughness, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size(), vary.value("share").toString());
     // Enough of the mesh to tell most apart; whole ones are compared after.
     const qsizetype size = mesh.vertices.size(), step = std::max<qsizetype>(1, size / 16);
     for (qsizetype i = 0; i < size; i += step) {
@@ -247,7 +247,7 @@ void ObjectGroups::readAll() {
 // False if that may take it from its group, and all of it is to be read.
 bool ObjectGroups::readPlace(int row) {
     const auto found = m_records.constFind(m_ids.at(row));
-    if (found == m_records.cend() || !(*found)->group || !(*found)->look.texture.isEmpty())
+    if (found == m_records.cend() || !(*found)->group || !(*found)->look.texture.isEmpty() || !(*found)->look.vary.isEmpty())
         return false;
     ObjectGroup *group = (*found)->group;
     ObjectGroup::Item &item = group->m_items[size_t((*found)->at)];
@@ -301,12 +301,39 @@ void ObjectGroups::read(int row, bool added) {
         look.kind = kind;
         look.scale = item.scale;
     }
+    // The material's own numbers. A constant layer replaces some of them, so
+    // these are read first: putting them back afterwards would throw that out.
     look.metallic = value(row, "itemMetallic").toFloat();
     look.roughness = value(row, "itemRoughness").toFloat();
     look.emission = value(row, "itemEmission").toFloat();
     look.ior = value(row, "itemIor").toFloat();
     look.clearcoat = value(row, "itemClearcoat").toFloat();
     look.clearcoatRoughness = value(row, "itemClearcoatRoughness").toFloat();
+    if (m_roles.contains("itemVary"))
+        look.vary = value(row, "itemVary").toMap();
+    if (!look.vary.isEmpty()) {
+        // A layer that is one number for the whole object is that number, and
+        // the copies stay together. A picture already holds the colour, so an
+        // instance colour would tint it a second time.
+        if (look.vary.value("constant").toBool()) {
+            if (look.vary.value("setColor").toBool())
+                item.color = look.vary.value("color").value<QColor>();
+            if (look.vary.value("setRough").toBool())
+                look.roughness = look.vary.value("roughness").toFloat();
+            if (look.vary.value("setMetal").toBool())
+                look.metallic = look.vary.value("metallic").toFloat();
+            if (look.vary.value("setGlow").toBool()) {
+                look.emission = look.vary.value("emission").toFloat();
+                look.glow = item.color;
+            }
+            look.vary.clear();
+        } else if (look.vary.value("pictures").toBool()) {
+            item.color = QColor(Qt::white);
+            look.emission = look.vary.value("emission").toFloat();
+            if (look.emission > 0)
+                look.glow = QColor(Qt::white);
+        }
+    }
     if (look.emission > 0)
         look.glow = item.color;
     // Glass is drawn after what is behind it, each on its own. A scale that
@@ -514,7 +541,9 @@ void ObjectGroups::fill(ObjectGroup *group, const Seen &seen) {
     std::vector<InstanceTable::Entry> tables[ObjectGroup::levels];
     tables[0].reserve(group->m_items.size());
     // Only a mesh with triangles to spare is worth another shape.
-    const bool shapes = seen.camera && !m_wires && group->m_look.mesh.faces.size() > 12;
+    const bool shapes = seen.camera && !m_wires && group->m_look.mesh.faces.size() > 12
+        // Its pictures are laid out on the corners it has in full.
+        && group->m_look.vary.isEmpty();
     for (const ObjectGroup::Item &item : group->m_items) {
         if (!item.visible)
             continue;

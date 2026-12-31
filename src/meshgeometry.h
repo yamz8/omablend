@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QPointer>
 #include <QQuick3DGeometry>
+#include <QQuick3DTextureData>
 #include <QVariant>
 #include <QVariantMap>
 #include <QVector3D>
@@ -53,6 +54,9 @@ class MeshGeometry : public QQuick3DGeometry {
     // moves is followed as it goes, before the scene has it, and what is masked
     // is darkened.
     Q_PROPERTY(QObject *brushes READ brushes WRITE setBrushes NOTIFY brushesChanged)
+    // Coordinates a picture was laid out on, one face after another (see
+    // varypictures.h). Empty, and the geometry is exactly what it was.
+    Q_PROPERTY(QByteArray layout READ layout WRITE setLayout NOTIFY layoutChanged)
     Q_PROPERTY(QList<QObject *> blocks READ blocks NOTIFY blocksChanged)
     Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
@@ -79,6 +83,9 @@ public:
     QObject *brushes() const;
     void setBrushes(QObject *brushes);
 
+    QByteArray layout() const { return m_layout; }
+    void setLayout(const QByteArray &layout);
+
     // As many triangles as this are drawn by blocks.
     static constexpr qsizetype manyTriangles = 200000;
     // And under a brush, where each step of the mouse sends what it changes.
@@ -94,6 +101,7 @@ signals:
     void inBlocksChanged();
     void blocksChanged();
     void brushesChanged();
+    void layoutChanged();
 
 private slots:
     void followBrush(const std::vector<int> &vertices);
@@ -130,6 +138,7 @@ private:
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.
     QVector<QVector2D> m_uvs;
+    QByteArray m_layout;
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;

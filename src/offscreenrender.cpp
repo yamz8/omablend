@@ -72,12 +72,17 @@ QImage OffscreenRenderer::render(SceneError::Kind *problem, QString *detail) {
         *problem = SceneError::NoCamera;
         return {};
     }
-    return draw(QSize(m_scene->renderWidth(), m_scene->renderHeight()), {}, problem, detail);
+    const QSize size(m_scene->renderWidth(), m_scene->renderHeight());
+    // The pictures are ready before the view asks, so the saved frame includes
+    // the vary. The window does not wait: it shows the last ones meanwhile.
+    m_scene->prepareVaryPictures(size);
+    return draw(size, {}, problem, detail);
 }
 
 QImage OffscreenRenderer::render(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem,
                                  QString *detail) {
     *problem = SceneError::None;
+    m_scene->prepareVaryPictures(size, properties);
     return draw(size, properties, problem, detail);
 }
 

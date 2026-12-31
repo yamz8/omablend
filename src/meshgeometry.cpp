@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 #include "materialparts.h"
@@ -13,6 +14,49 @@
 namespace {
 // How a texture as QML has it (see textureMap()) lies.
 TextureFit textureFit(const QVariantMap &texture) { return TextureFit(texture.value("fit").toInt()); }
+
+// The coordinates a vary picture was laid out on (see varypictures.h). Empty
+// when there are none, and the geometry is unchanged.
+QVector<QVector<QVector2D>> coordinatesOf(const QByteArray &bytes) {
+    QVector<QVector<QVector2D>> coordinates;
+    const char *p = bytes.constData(), *end = p + bytes.size();
+    const auto take = [&](void *out, int size) {
+        if (p + size > end)
+            return false;
+        std::memcpy(out, p, size_t(size));
+        p += size;
+        return true;
+    };
+    int faces = 0;
+    if (!take(&faces, int(sizeof faces)) || faces < 0)
+        return {};
+    coordinates.resize(faces);
+    for (int f = 0; f < faces; ++f) {
+        int corners = 0;
+        if (!take(&corners, int(sizeof corners)) || corners < 0)
+            return {};
+        coordinates[f].resize(corners);
+        for (int c = 0; c < corners; ++c) {
+            float u = 0, v = 0;
+            if (!take(&u, int(sizeof u)) || !take(&v, int(sizeof v)))
+                return {};
+            coordinates[f][c] = QVector2D(u, v);
+        }
+    }
+    return coordinates;
+}
+
+// A picture's layout belongs to the mesh it was made on. The window keeps the
+// last pictures while new ones are worked out, and a mesh that has since got
+// other faces would be read past the end of that layout.
+bool layoutFits(const PolyMesh &mesh, const QVector<QVector<QVector2D>> &given) {
+    if (given.size() != mesh.faces.size())
+        return false;
+    for (int f = 0; f < given.size(); ++f)
+        if (given.at(f).size() != mesh.faces.at(f).size())
+            return false;
+    return true;
+}
 
 // Many small blocks take longer to draw than a few, and a large one longer to
 // send: this is about the quickest of both.
@@ -301,6 +345,9 @@ void MeshGeometry::setMesh(const QVariant &value) {
         || (own && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh))
         || (!own && !mesh.unbent.isEmpty() && mesh.unbent == m_mesh.unbent && !laidByItsOwn(m_mesh, textureFit(m_texture)));
     // A part of a surface is cut from all of it, so it is made anew.
+    // A drag keeps the faces and only moves vertices. The pictures a vary
+    // looks up ride on the coordinates, which do not move with them, so the
+    // geometry is followed rather than made anew, as an ordinary mesh is.
     const bool dragged = m_part < 0 && m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
@@ -441,9 +488,15 @@ Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &text
 void MeshGeometry::rebuild() {
     m_isLive = false;
     m_uvs.clear();
+    QVector<QVector<QVector2D>> given = coordinatesOf(m_layout);
+    if (!given.isEmpty() && !layoutFits(m_mesh, given))
+        given.clear();
     // The brush goes on from the live surface, so it is that from the start.
     if (m_brushes && m_part < 0) {
-        if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
+        if (!given.isEmpty()) {
+            for (const QVector<QVector2D> &face : given)
+                m_uvs += face;
+        } else if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
             QVector<QVector<QVector2D>> laid;
             drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
             m_uvs.reserve(m_mesh.faces.cornerCount());
@@ -455,18 +508,29 @@ void MeshGeometry::rebuild() {
         draw(m_live.drawn());
         return;
     }
-    QVector<QVector<QVector2D>> laid;
-    const Mesh triangles = drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
+    QVector<QVector<QVector2D>> laid = given;
+    const Mesh triangles = given.isEmpty() ? drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid)
+                                           : triangulate(m_mesh, m_shading, given);
     // Kept for a drag to go on from.
-    if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
+    if (!given.isEmpty()) {
+        for (const QVector<QVector2D> &face : given)
+            m_uvs += face;
+    } else if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
         m_uvs.reserve(m_mesh.faces.cornerCount());
         for (const QVector<QVector2D> &face : std::as_const(laid))
             m_uvs += face;
     }
-    if (m_part >= 0)
-        draw(trianglesOfPart(triangles, partOfFaces(m_mesh, m_partCount), m_part));
-    else
-        draw(triangles);
+    const Mesh shown = m_part >= 0 ? trianglesOfPart(triangles, partOfFaces(m_mesh, m_partCount), m_part) : triangles;
+    draw(shown);
+}
+
+void MeshGeometry::setLayout(const QByteArray &layout) {
+    if (layout == m_layout)
+        return;
+    m_layout = layout;
+    if (m_built)
+        rebuild();
+    emit layoutChanged();
 }
 
 void MeshGeometry::draw(const Mesh &triangles) {
