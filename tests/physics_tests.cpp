@@ -985,9 +985,10 @@ private slots:
         QVERIFY(same(above.points[0], both.points[1]));
         QCOMPARE(both.met.size(), size_t(1));
         QCOMPARE(both.met[0].crossedFrom, -1);
-        // Taken with the solver of before.
-        const std::vector<std::pair<int, Vec>> before{{0, {-0.323996440931, -0.0551250839529, -0.333858711485}}, {40, {-0.32750234959, 0.235938837303, -0.0886638289535}},
-            {200, {0.160159005856, 0.254839781871, 0.280259722632}}, {288, {0.333007801916, -0.0625338346364, 0.313648295059}}};
+        // A sheet on a ball, once a flat thread is held off the curve. A change that
+        // moves these has to be looked at: cloth that meets nothing must stay put.
+        const std::vector<std::pair<int, Vec>> before{{0, {-0.314864412262, -0.0617014798346, -0.322623273869}}, {40, {-0.33404515788, 0.253291429352, -0.0912537736328}},
+            {200, {0.158833605474, 0.26135980581, 0.282194363758}}, {288, {0.339415546855, -0.047709944883, 0.338213474972}}};
         for (const auto &[i, p] : before)
             QVERIFY2(length(alone.points[0][size_t(i)] - p) < 1e-7, qPrintable(QString("%1: %2 %3 %4").arg(i).arg(alone.points[0][size_t(i)].x, 0, 'g', 12).arg(alone.points[0][size_t(i)].y, 0, 'g', 12).arg(alone.points[0][size_t(i)].z, 0, 'g', 12)));
     }
@@ -1201,6 +1202,129 @@ private slots:
             QCOMPARE(through.value("atEnd").toInt(), 0);
         }
         QVERIFY2(QJsonDocument(said.value("said").toArray()).toJson().contains("has come out by the end"), QJsonDocument(said).toJson().constData());
+    }
+
+    // A point that has gone through an open face belongs on the side it had at the
+    // start of that step, and one that sits on the edge is put back. A silk napkin
+    // dropped on a wide floor otherwise ends through it.
+    void silkDroppedOnAFloorStaysOnTop() {
+        const char *ops = R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [3, 1, 3]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Napkin', 'position': [0, 1.2, 0], 'scale': [0.36, 1, 0.36]},
+            {'op': 'drape', 'object': 'Napkin', 'made': 'silk', 'over': ['Floor'], 'detail': 24}])";
+        Backend once, twice;
+        const QJsonObject said = draped(apply(once, ops));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
+        apply(twice, ops);
+        QCOMPARE(pointsAt(once, "Napkin", 1), pointsAt(twice, "Napkin", 1));
+    }
+
+    // A surface edge through the middle of a cloth triangle is held out, as a corner
+    // would be. A silk napkin over a small floor otherwise hangs through that edge.
+    void silkOverASmallFloorDoesNotHangThrough() {
+        Backend backend;
+        const QJsonObject said = draped(apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [0.28, 1, 0.28]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Napkin', 'position': [0.02, 0.08, 0.01], 'scale': [0.55, 1, 0.5]},
+            {'op': 'drape', 'object': 'Napkin', 'made': 'silk', 'over': ['Floor'], 'detail': 24}])"));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
+    }
+
+    // A pin that lies on an edge of what it hits is a hair inside one face, and the
+    // thread from it then counts as through. It is put just outside, or a flag pinned
+    // to its pole is said to go through the pole.
+    void flagPinnedToItsPoleStaysOut() {
+        Backend backend;
+        const QJsonObject said = flowed(apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 36, 'fps': 24},
+            {'op': 'add', 'kind': 'cylinder', 'name': 'Pole', 'position': [0, 2.5, 0], 'scale': [0.06, 2.2, 0.06]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0.78, 2.5, 0], 'rotation': [90, 0, 0], 'scale': [1.5, 1, 0.9]},
+            {'op': 'cloth', 'object': 'Flag', 'pins': [[[0.03, 2.05, 0], [0.03, 2.95, 0]]], 'wind': [7, 0, 1.5], 'made': 'silk', 'before': 24, 'over': ['Pole'], 'detail': 24}])"));
+        QVERIFY2(!said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
+        QCOMPARE(said.value("pinned").toInt(), 17);
+    }
+
+    // An intersection that forms in the last steps of a frame is drawn out before it
+    // is reported. A cape in a gust otherwise ends the frame tangled in itself.
+    void capeInAGustEndsUntangled() {
+        Backend backend;
+        const QJsonObject said = flowed(apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 48, 'fps': 24},
+            {'op': 'add', 'kind': 'cylinder', 'name': 'Body', 'position': [0, 0.9, 0], 'scale': [0.32, 1.55, 0.22]},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Head', 'position': [0, 1.8, 0], 'scale': 0.2},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cape', 'position': [0, 1.15, -0.3], 'rotation': [85, 0, 0], 'scale': [1.4, 1, 1.5]},
+            {'op': 'cloth', 'object': 'Cape', 'detail': 18, 'made': 'silk', 'pins': [[[-0.7, 1.897, -0.365], [0.7, 1.897, -0.365]]], 'wind': [9, 10, 14], 'gust': 0.9, 'before': 36, 'over': ['Body', 'Head']}])"));
+        QCOMPARE(said.value("throughItself").toObject().value("atEnd").toInt(), 0);
+        QVERIFY(said.value("points").toInt() == 289);
+    }
+
+    // Silk on a turned ramp slides off and hangs below the plane, which is where it
+    // belongs. Taking it for the front side keeps it moving and puts it through.
+    void silkOnATurnedRampComesToRest() {
+        const char *ops = R"([{'op': 'add', 'kind': 'plane', 'name': 'Ramp', 'position': [0, 0.4, 0], 'scale': [1.2, 1, 1.2], 'rotation': [20, 0, 12]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'position': [0, -0.4, 0], 'scale': [5, 1, 5]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 0.9, 0], 'scale': [0.8, 1, 0.8]},
+            {'op': 'drape', 'object': 'Cloth', 'over': ['Ramp', 'Floor'], 'made': 'silk', 'detail': 22}])";
+        Backend once, twice;
+        const QJsonObject said = draped(apply(once, ops));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers") && !said.contains("throughItself"), QJsonDocument(said).toJson().constData());
+        apply(twice, ops);
+        QCOMPARE(pointsAt(once, "Cloth", 1), pointsAt(twice, "Cloth", 1));
+    }
+
+    // Points keep their distance, but a flat triangle between them sinks into a
+    // round face. Leather over a ball otherwise shows the ball through in dozens of places.
+    void leatherOverABallIsNotCalledThrough() {
+        Backend backend;
+        const QJsonObject said = draped(apply(backend, R"([{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 0.4, 0], 'scale': 0.8},
+            {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [4, 1, 4]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 1, 0], 'scale': [1.6, 1, 1.6]},
+            {'op': 'drape', 'object': 'Cloth', 'over': ['Ball', 'Floor'], 'made': 'leather', 'detail': 22}])"));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers") && !said.contains("throughItself"), QJsonDocument(said).toJson().constData());
+    }
+
+    // A cone's tip sits between cloth points. The triangle there has to be held
+    // off the tip, or the tip sticks through and the threads cut the sides.
+    void silkOverAConeDoesNotLetTheTipThrough() {
+        Backend backend;
+        const QJsonObject said = draped(apply(backend, R"([{'op': 'add', 'kind': 'cone', 'name': 'Cone', 'position': [0, 0.5, 0], 'scale': 1},
+            {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [4, 1, 4]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 1.2, 0], 'scale': [1.4, 1, 1.4]},
+            {'op': 'drape', 'object': 'Cloth', 'over': ['Cone', 'Floor'], 'made': 'silk', 'detail': 26}])"));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers") && !said.contains("throughItself"), QJsonDocument(said).toJson().constData());
+    }
+
+    // How far a point stays off a face goes over from each into the next, and only the
+    // point of a cone is held as one. Leather over a small cone otherwise never lies
+    // still, and silk over a leaning one is thrown off it and past the floor.
+    void clothOverConesLiesStillOnThem() {
+        for (const char *ops : {R"([{'op': 'add', 'kind': 'cone', 'name': 'Thing', 'position': [0, 0.5543, 0], 'scale': [0.887, 0.7777, 0.887], 'rotation': [0, 0, 0]},
+                    {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [5, 1, 5]},
+                    {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0.1392, 1.497, 0], 'scale': [1.4977, 1, 1.396], 'rotation': [0, 26.5713, 0]},
+                    {'op': 'drape', 'object': 'Cloth', 'over': ['Thing', 'Floor'], 'made': 'leather', 'detail': 20}])",
+                                R"([{'op': 'add', 'kind': 'cone', 'name': 'Thing', 'position': [0, 0.3629, 0], 'scale': [0.4875, 0.5807, 0.4875], 'rotation': [-53.9721, 24.9254, 0]},
+                    {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [5, 1, 5]},
+                    {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [-0.1316, 1.0146, 0], 'scale': [1.1762, 1, 0.9217], 'rotation': [0, 17.8904, 0]},
+                    {'op': 'drape', 'object': 'Cloth', 'over': ['Thing', 'Floor'], 'made': 'silk', 'detail': 14}])"}) {
+            Backend backend;
+            const QJsonObject said = draped(apply(backend, ops));
+            QVERIFY2(said.value("atRest").toBool(), QJsonDocument(said).toJson().constData());
+            QVERIFY2(!said.contains("throughOthers") && !said.contains("throughItself"), QJsonDocument(said).toJson().constData());
+            QVERIFY2(said.value("from").toDouble() > -0.01, QJsonDocument(said).toJson().constData());
+        }
+    }
+
+    // Over a finely divided surface the nearest triangles stand for those in their
+    // plane, which halves the time. The cloth lies on it as well as if all of them
+    // were looked at. (Not timed here: how long it takes is the machine's affair.)
+    void drapeOverAFinelyDividedSurfaceLiesOnIt() {
+        Backend backend;
+        const QJsonObject said = draped(apply(backend, R"([{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 0.35, 0], 'scale': 0.7, 'modifiers': [{'type': 'subdivision', 'levels': 3}]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 0.85, 0], 'scale': [1.1, 1, 1.1]},
+            {'op': 'drape', 'object': 'Cloth', 'over': ['Ball'], 'detail': 24}])"));
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY2(!said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
     }
 
     void clothSaysWhatIsWrong() {

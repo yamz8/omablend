@@ -79,6 +79,13 @@ void nearestParts(const Vec &p, const Vec &q, const Vec &a, const Vec &b, double
     }
 }
 
+// How far a flat thread sinks past a sharp tip at this distance: the tip's
+// neighbourhood is narrower than the thread, so the middle comes through.
+double pastTip(double spacing, double dist) {
+    dist = std::max(dist, 0.25 * spacing);
+    return std::min(spacing * spacing / (2 * dist), 0.5 * spacing);
+}
+
 bool goesThrough(const Vec &p, const Vec &q, const Vec &a, const Vec &b, const Vec &c) {
     const Vec n = cross(b - a, c - a);
     const double dp = dot(p - a, n), dq = dot(q - a, n);
@@ -141,6 +148,8 @@ private:
     // carried is how far what it is pushed by went in this step.
     void push(const int *points, const double *parts, int count, const Vec &way, double by, const Vec &carried);
     void keepOut(const Close &close);
+    // A pinned thread that has gone through a face, which the contacts do not see once the pin is inside.
+    void pullThreadsOut();
     bool insideFold(const Close &close, const Vec &d, const double *parts) const;
     int throughSurfaces() const;
     void findDeep();
@@ -168,8 +177,23 @@ private:
         Vec at, out;
         int triangle = 0, number = 0; // One that has it for a corner, and which,
         std::vector<int> around;      // and all that do.
+        double agree = 1;             // How far its faces' normals agree: 1 when they all look the same way.
+        bool point = false;           // Of a cone: a tip with no crease that leads to it, which nothing else would hold.
     };
     std::vector<Tip> tips;
+    // How much further a point stays off each face at each of its corners, where a
+    // flat thread would sink into a round one. Between them it is in between, so
+    // that nothing jumps where a point goes from one face to the next.
+    std::vector<std::array<double, 3>> lifts;
+    double maxLift = 0;
+    double liftAt(int face, const double *w, const Vec &p) const {
+        const std::array<double, 3> &lift = lifts[size_t(face)];
+        double most = w[0] * lift[0] + w[1] * lift[1] + w[2] * lift[2];
+        if (const int tip = faceTip[size_t(face)]; tip >= 0)
+            most += pastTip(spacing, length(p - tips[size_t(tip)].at));
+        return most;
+    }
+    std::vector<int> faceTip; // The point of a cone this face runs into, or -1.
     Box whole; // All of the surfaces, when points in them are looked for.
 
     std::vector<Close> close;
@@ -276,6 +300,7 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
     // Its points as balls that none of the others fits between.
     apart = std::max(cloth.thickness, 0.75 * spacing);
 
+    std::vector<std::map<int, std::vector<int>>> arounds; // Of each surface, the triangles round each corner.
     for (const std::vector<Vec> &one : surfaces) {
         bool closed = false;
         const int first = int(surface.size());
@@ -283,7 +308,7 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
         cornersFrom.push_back(int(cornersNow.size()));
         cornersNow.insert(cornersNow.end(), one.begin(), one.end());
         std::map<int, std::pair<Vec, std::pair<Vec, int>>> corners;
-        std::map<int, std::vector<int>> around;
+        std::map<int, std::vector<int>> &around = arounds.emplace_back();
         for (Triangle t : trianglesOf(one, &closed)) {
             for (int &n : t.next)
                 n = n < 0 ? n : n + first;
@@ -313,8 +338,106 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
             if (const auto &[sum, number] = corner.second.second; length(sum) < 0.9 * number || !closed || (how && how->bends)) {
                 const std::vector<int> &all = around[corner.first];
                 const Triangle &t = surface[size_t(all[0])];
-                tips.push_back({corner.second.first, closed ? unit(sum) : Vec{}, all[0], t.point[0] == corner.first ? 0 : t.point[1] == corner.first ? 1 : 2, all});
+                const double agree = number > 0 ? length(sum) / double(number) : 1;
+                tips.push_back({corner.second.first, closed ? unit(sum) : Vec{}, all[0], t.point[0] == corner.first ? 0 : t.point[1] == corner.first ? 1 : 2, all, agree});
             }
+    }
+    // A flat thread between points that sit on a round face sinks in by about
+    // spacing² / (8R), the diagonal of a square by twice that, and the middle of
+    // a square with both by a little more. A face's roundness is the angle to the
+    // next over the way across the two; a crease is left to its edge, or a flat
+    // face beside one would hold cloth off a table.
+    constexpr double creased = 0.966;
+    const auto smooth = [&](const Triangle &t, int e) { return t.next[e] >= 0 && t.bend[e] >= creased; };
+    lifts.assign(surface.size(), {0, 0, 0});
+    std::vector<double> round(surface.size(), 0);
+    const auto across = [](const Triangle &t, int e) {
+        const Vec edge = t.corner[(e + 1) % 3] - t.corner[e];
+        return length(cross(edge, t.corner[(e + 2) % 3] - t.corner[e])) / std::max(length(edge), 1e-12);
+    };
+    // Between two slivers a hair's turn looks as round as a needle. A thread feels
+    // the turn over its own length, so where the faces are smaller than that, they
+    // are no rounder than the surface about them: all its edges turn, over its area.
+    struct Turned {
+        double turn = 0, area = 0;
+    };
+    std::map<std::array<int, 3>, Turned> patches;
+    const auto patchOf = [&](const Triangle &t, int e) {
+        const Vec middle = (t.corner[e] + t.corner[(e + 1) % 3]) * (0.5 / spacing);
+        const auto cell = [](double v) { return int(std::floor(std::clamp(v, -1e9, 1e9))); };
+        return std::array<int, 3>{cell(middle.x), cell(middle.y), cell(middle.z)};
+    };
+    const auto eachEdge = [&](const auto &with) {
+        for (size_t i = 0; i < surface.size(); ++i)
+            for (int e = 0; e < 3; ++e) {
+                const Triangle &t = surface[i];
+                if (!smooth(t, e))
+                    continue;
+                const Triangle &other = surface[size_t(t.next[e])];
+                int back = 0;
+                while (back < 2 && other.next[back] != int(i))
+                    ++back;
+                const double way = 0.5 * (across(t, e) + across(other, back));
+                if (way > 1e-8)
+                    with(i, e, way, std::acos(std::clamp(t.bend[e], -1.0, 1.0)));
+            }
+    };
+    eachEdge([&](size_t i, int e, double way, double turn) {
+        if (way >= 0.5 * spacing)
+            return;
+        const Triangle &t = surface[i];
+        const double along = length(t.corner[(e + 1) % 3] - t.corner[e]);
+        Turned &patch = patches[patchOf(t, e)];
+        patch.turn += turn * along, patch.area += way * along / 3; // Each face is met at its three edges.
+    });
+    std::map<std::array<int, 3>, double> patchRound;
+    for (const auto &patch : patches) {
+        Turned all;
+        for (int n = 0; n < 27; ++n)
+            if (const auto near = patches.find({patch.first[0] + n % 3 - 1, patch.first[1] + n / 3 % 3 - 1, patch.first[2] + n / 9 - 1}); near != patches.end())
+                all.turn += near->second.turn, all.area += near->second.area;
+        patchRound[patch.first] = all.turn / all.area;
+    }
+    eachEdge([&](size_t i, int e, double way, double turn) {
+        round[i] = std::max(round[i], way >= 0.5 * spacing ? turn / way : std::min(turn / way, patchRound[patchOf(surface[i], e)]));
+    });
+    // The faces round a corner that go over into each other without a crease.
+    for (const auto &around : arounds)
+        for (const auto &corner : around)
+            for (const int f : corner.second) {
+                std::vector<int> fan{f};
+                double most = 0;
+                for (size_t n = 0; n < fan.size(); ++n) {
+                    const Triangle &t = surface[size_t(fan[n])];
+                    most = std::max(most, round[size_t(fan[n])]);
+                    for (int e = 0; e < 3; ++e)
+                        if ((t.point[e] == corner.first || t.point[(e + 1) % 3] == corner.first) && smooth(t, e) && std::find(fan.begin(), fan.end(), t.next[e]) == fan.end())
+                            fan.push_back(t.next[e]);
+                }
+                const Triangle &t = surface[size_t(f)];
+                for (int c = 0; c < 3; ++c)
+                    if (t.point[c] == corner.first) {
+                        lifts[size_t(f)][size_t(c)] = std::min(spacing * spacing * most / 2, 0.5 * spacing);
+                        maxLift = std::max(maxLift, lifts[size_t(f)][size_t(c)]);
+                    }
+            }
+    // The faces of a cone run together in its point, and a thread across them there
+    // sinks in by more the closer it is, which the angles between them don't say.
+    faceTip.assign(surface.size(), -1);
+    for (size_t i = 0; i < tips.size(); ++i) {
+        Tip &tip = tips[i];
+        tip.point = tip.agree < 0.9 && dot(tip.out, tip.out) > 0;
+        const int own = surface[size_t(tip.triangle)].point[tip.number];
+        for (const int f : tip.around)
+            for (int e = 0; e < 3; ++e) {
+                const Triangle &t = surface[size_t(f)];
+                tip.point = tip.point && ((t.point[e] != own && t.point[(e + 1) % 3] != own) || smooth(t, e));
+            }
+        if (tip.point)
+            for (const int f : tip.around)
+                faceTip[size_t(f)] = int(i);
+        if (tip.point)
+            maxLift = std::max(maxLift, 0.5 * spacing);
     }
     sortSurfaces();
 }
@@ -482,7 +605,7 @@ void Draping::lookAround(double atLeast, double h) {
                 continue;
             Box box;
             box.add(p);
-            box.grow(near);
+            box.grow(near + maxLift);
             triangles.clear();
             faceTree.near(box, [&](int t) { triangles.push_back(t); });
             if (triangles.empty())
@@ -497,7 +620,10 @@ void Draping::lookAround(double atLeast, double h) {
                 double w[3];
                 const Vec on = nearestOn(p, one.corner[0], one.corner[1], one.corner[2], w), d = p - on;
                 const double far = length(d);
-                if (far > near + comes(t))
+                // A round face is felt from further off, by as much as a flat thread sinks in.
+                // A flat one is unchanged, so the wider box does not take in faces it would have missed.
+                const double extra = liftAt(t, w, p);
+                if (far > near + extra + comes(t))
                     continue;
                 seen.push_back({t, on, far, dot(d, one.normal), w[0] > 1e-9 && w[1] > 1e-9 && w[2] > 1e-9});
                 // Of two as near, the one it is most in front of or behind.
@@ -508,6 +634,32 @@ void Draping::lookAround(double atLeast, double h) {
             }
             if (nearest < 0)
                 continue;
+            // A finely divided surface has dozens of triangles within the room a
+            // point is given, and while it settles they push the same way. The
+            // nearest stands for those in its plane; one that faces another way,
+            // as at a corner, is kept. Cloth that is watched keeps them all: a
+            // foot or a ball of small faces would otherwise pass between looks.
+            if (!how && seen.size() > 6) {
+                const Seen nearestSeen = seen[size_t(nearest)];
+                const Vec n0 = surface[size_t(nearestSeen.t)].normal;
+                std::vector<Seen> other, near;
+                for (const Seen &one : seen) {
+                    if (one.t == nearestSeen.t)
+                        continue;
+                    if (dot(surface[size_t(one.t)].normal, n0) < 0.98)
+                        other.push_back(one);
+                    else if (one.far <= reach)
+                        near.push_back(one);
+                }
+                std::sort(near.begin(), near.end(), [](const Seen &a, const Seen &b) { return a.far < b.far; });
+                if (near.size() > 4)
+                    near.resize(4);
+                std::vector<Seen> fewer{nearestSeen};
+                fewer.insert(fewer.end(), other.begin(), other.end());
+                fewer.insert(fewer.end(), near.begin(), near.end());
+                seen.swap(fewer);
+                nearest = 0;
+            }
             const Seen first = seen[size_t(nearest)];
             const bool inside = shut[size_t(first.t)] && first.side < 0;
             for (const Seen &one : seen) {
@@ -520,13 +672,29 @@ void Draping::lookAround(double atLeast, double h) {
                 // those of a closed surface out is always the way of the normal, or it is drawn in as it slides on.
                 const bool beyond = how && shut[size_t(one.t)] && one.side < 0 && !inside;
                 double side = inside || beyond || one.side >= 0 ? 1 : -1;
-                // What has no inside is come through by a hair now and then: it stays on the side it was on.
-                if (!shut[size_t(one.t)] && one.far < shallow) {
-                    const auto had = std::lower_bound(onFaces.begin(), onFaces.end(), std::make_pair(int(i), one.t), [](const Close &c, const std::pair<int, int> &key) {
-                        return std::make_pair(c.own, c.face) < key;
-                    });
-                    if (had != onFaces.end() && had->own == int(i) && had->face == one.t)
-                        side = dot(had->way, t.normal) > 0 ? 1 : -1;
+                // What has no inside is come through in one step, not only by a hair. The side
+                // it had at the start of that step is the one it belongs on, while that place
+                // is still near the plane: a corner of a silk napkin otherwise lands on the
+                // shared edge of the floor and stays on the back. In the look that swaps before
+                // with where the step ends, before is that end, and a back side there is not a
+                // reason to put a point that is still in front onto the back. One that has slid
+                // off the face and hangs behind the plane belongs there: forcing the front would
+                // drag a cloth back up a ramp it has already left.
+                if (!shut[size_t(one.t)]) {
+                    const double then = dot(before[size_t(i)] - t.corner[0], t.normal);
+                    if (one.far < shallow && !(then < -1e-9 && one.side >= 0)) {
+                        if (std::abs(then) > 1e-9)
+                            side = then > 0 ? 1 : -1;
+                        else {
+                            const auto had = std::lower_bound(onFaces.begin(), onFaces.end(), std::make_pair(int(i), one.t), [](const Close &c, const std::pair<int, int> &key) {
+                                return std::make_pair(c.own, c.face) < key;
+                            });
+                            if (had != onFaces.end() && had->own == int(i) && had->face == one.t)
+                                side = dot(had->way, t.normal) > 0 ? 1 : -1;
+                        }
+                    } else if (then > 1e-9 && then < 2 * room && one.over) {
+                        side = 1;
+                    }
                 }
                 found[size_t(run)].push_back({Close::PointOnFace, int(i), {t.corner[0], t.corner[1], t.corner[2]}, t.normal * side, one.t, !aside && ((one.over && !beyond) || inside) ? 1.0 : 0.0, inside});
             }
@@ -635,13 +803,57 @@ void Draping::lookAround(double atLeast, double h) {
             const auto &t = m_cloth.triangles[size_t(f)];
             double w[3];
             const Vec d = nearestOn(tip.at, x[size_t(t[0])], x[size_t(t[1])], x[size_t(t[2])], w) - tip.at;
-            if (length(d) > reach + 2 * std::max({roomOf(t[0]), roomOf(t[1]), roomOf(t[2])}) + comes(tip.triangle))
+            // A sharp tip is held from a thread's length away, or the cloth slides off it
+            // between looks and the threads cut the faces below.
+            const double hold = tip.point ? reach + spacing : reach;
+            if (length(d) > hold + 2 * std::max({roomOf(t[0]), roomOf(t[1]), roomOf(t[2])}) + comes(tip.triangle))
                 continue;
             ++kept;
             const Vec a = x[size_t(t[0])];
             const bool in = length(d) < shallow && dot(d, tip.out) < -0.6 * length(d);
             const double side = dot(cross(x[size_t(t[1])] - a, x[size_t(t[2])] - a), in ? tip.out : d) >= 0 ? 1 : -1;
             close.push_back({Close::FaceOnCorner, f, {tip.at, {}, {}}, tip.out, int(number), w[0] > 0 && w[1] > 0 && w[2] > 0 ? side : 0});
+        }
+    }
+    // A surface edge through the middle of a cloth triangle is neither a thread
+    // crossing that edge nor a corner in the triangle, and is counted as going
+    // through. The place it crosses is held out as a corner would be. A silk
+    // napkin over a small floor otherwise hangs through the floor's edge. Cloth
+    // that is watched already has those edges as threads meet them; adding them
+    // here would move a ball that cloth never touches.
+    if (!how && !edges.empty() && kept < mostClose) {
+        const double nearEdge = reach + 2 * room;
+        for (size_t f = 0; f < m_cloth.triangles.size() && kept < mostClose; ++f) {
+            const auto &tri = m_cloth.triangles[f];
+            const Vec a = x[size_t(tri[0])], b = x[size_t(tri[1])], c = x[size_t(tri[2])];
+            const Vec n = cross(b - a, c - a);
+            const double nn = dot(n, n);
+            if (!(nn > 0))
+                continue;
+            Box box;
+            box.add(a), box.add(b), box.add(c);
+            box.grow(nearEdge);
+            edgeTree.near(box, [&](int e) {
+                if (kept >= mostClose)
+                    return;
+                const Edge &edge = edges[size_t(e)];
+                const Vec along = edge.to - edge.from;
+                const double denom = dot(along, n);
+                if (!(std::abs(denom) > 1e-8 * std::sqrt(std::max(dot(along, along), 0.0) * nn)))
+                    return;
+                const double u = dot(a - edge.from, n) / denom;
+                if (u <= 0 || u >= 1)
+                    return;
+                if (!goesThrough(edge.from, edge.to, a, b, c))
+                    return;
+                const Vec at = edge.from + along * u;
+                // Out of a closed edge, or onto the front of an open one. Where the cloth
+                // sits now is the wrong side to ask: that is how it came to hang through.
+                const Vec prefer = length(edge.out) > 0 ? edge.out : length(edge.side) > 0 ? edge.side : unit(n);
+                const double sign = dot(n, prefer) >= 0 ? 1.0 : -1.0;
+                close.push_back({Close::FaceOnCorner, int(f), {at, {}, {}}, prefer, e, sign});
+                ++kept;
+            });
         }
     }
     // What slides off an edge whips its corners round, and the faster they go the wider it has
@@ -706,6 +918,9 @@ void Draping::keepOut(const Close &one) {
     int count = 0;
     Vec d, way = one.way, carried;
     bool over = one.sign != 0;
+    // An open face, and this point has come through from its front: it is put back
+    // even on the boundary, where a weight is 0. Closed faces keep the spacing limit.
+    bool across = false;
     if (one.kind == Close::PointOnFace) {
         points[count] = one.own, parts[count++] = 1;
         const Vec p = x[size_t(one.own)];
@@ -729,8 +944,22 @@ void Draping::keepOut(const Close &one) {
             }
         }
         // Beside it and behind: the triangle it is over sees to it, and this one
-        // would push it on through.
-        if (!over && dot(d, way) < 0)
+        // would push it on through. An open face still holds a point that sits on
+        // its boundary, where a weight is 0, once that point has come through from
+        // the front. One that began behind is left, and one whose projection is off
+        // the triangle is not this face's to move.
+        if (!shut[size_t(one.face)]) {
+            const Vec n = cross(one.other[1] - one.other[0], one.other[2] - one.other[0]);
+            const double nn = dot(n, n);
+            if (nn > 1e-24 && dot(way, n) > 0) {
+                const Vec unitN = n * (1 / std::sqrt(nn));
+                const double began = dot(before[size_t(one.own)] - one.other[0], unitN);
+                const double along = dot(d, unitN);
+                const double beside = std::sqrt(std::max(0.0, dot(d, d) - along * along));
+                across = began >= -1e-9 && beside <= 1e-5;
+            }
+        }
+        if (!over && dot(d, way) < 0 && !across)
             return;
     } else {
         Vec square;
@@ -755,11 +984,29 @@ void Draping::keepOut(const Close &one) {
             const auto &t = m_cloth.triangles[size_t(one.own)];
             const Vec a = x[size_t(t[0])], b = x[size_t(t[1])], c = x[size_t(t[2])];
             d = nearestOn(one.other[0], a, b, c, parts) - one.other[0];
+            // The point of a cone holds a thread and a corner too, or the cloth slides
+            // off it and leaves a hole. What it has come through goes back along its
+            // axis; what lies beside it is left to the cone's faces.
+            // (An edge held here has its own number, which may be that of a tip elsewhere.)
+            if (size_t(one.face) < tips.size() && tips[size_t(one.face)].point && length(one.other[0] - tips[size_t(one.face)].at) < 1e-6) {
+                const Tip &tip = tips[size_t(one.face)];
+                const double along = dot(d, tip.out), off = length(d);
+                const bool through = along < -std::sqrt(std::max(0.0, 1 - tip.agree * tip.agree)) * off;
+                if (off <= reach + spacing && (through || off < reach)) {
+                    if (how && moves[size_t(tip.triangle)])
+                        carried = went[size_t(tip.triangle)][size_t(tip.number)];
+                    std::copy(t.begin(), t.end(), points);
+                    push(points, parts, 3, through ? tip.out : unit(d, tip.out), reach - (through ? along : off), carried);
+                }
+                return;
+            }
             if (parts[0] <= 0 || parts[1] <= 0 || parts[2] <= 0)
                 return;
             std::copy(t.begin(), t.end(), points), count = 3;
-            if (const Tip &tip = tips[size_t(one.face)]; how && moves[size_t(tip.triangle)])
-                carried = went[size_t(tip.triangle)][size_t(tip.number)];
+            // A surface edge held here has no tip: its face is the edge's number.
+            if (how && size_t(one.face) < tips.size())
+                if (const Tip &tip = tips[size_t(one.face)]; moves[size_t(tip.triangle)])
+                    carried = went[size_t(tip.triangle)][size_t(tip.number)];
             square = unit(cross(b - a, c - a), {});
         }
         // To the side it was on when last looked for; or, where it has come over it
@@ -774,11 +1021,58 @@ void Draping::keepOut(const Close &one) {
         over = dot(way, way) > 0;
     }
     const double far = length(d);
-    if (over && dot(d, way) < 0) {
-        if (far < spacing)
-            push(points, parts, count, way, reach - dot(d, way), carried);
-    } else if (far < reach) {
-        push(points, parts, count, unit(d, way), reach - far, carried);
+    // On a round face the points stay further off, by as much as the flat thread between them sinks.
+    double gap = reach;
+    if (one.kind == Close::PointOnFace) {
+        const Vec p = x[size_t(one.own)];
+        double w[3];
+        nearestOn(p, one.other[0], one.other[1], one.other[2], w);
+        gap += liftAt(one.face, w, p);
+    }
+    if ((over || across) && dot(d, way) < 0) {
+        // A step can carry a point farther through an open face than the cloth's
+        // own spacing, and still less than the room it was given. A closed face
+        // keeps the shorter limit: what is deeper than that came in another way.
+        const double limit = across ? std::max(spacing, 2 * room) : spacing;
+        if (far < limit)
+            push(points, parts, count, way, gap - dot(d, way), carried);
+    } else if (far < gap) {
+        push(points, parts, count, unit(d, way), gap - far, carried);
+    }
+}
+
+// A pin that lies on an edge of what it hits is a hair inside one face, from the faces
+// being flat and from rounding, and the thread from it then counts as through. The pin
+// is put just outside. It is put back on its line at the next step, so this is not the
+// cloth's thickness, which would throw the thread beside it. A free point is left alone:
+// pulling it out by its depth folds a cloth that is pressed onto a ball through itself.
+// Nothing is done where the thread does not actually cross, so a near miss is left to
+// keepOut. Cloth that only settles is not scanned here; that would look at every edge
+// of a drape over a fine surface.
+void Draping::pullThreadsOut() {
+    if (!how || surface.empty())
+        return;
+    const double cap = std::max(spacing, reach);
+    const double hair = std::max(1e-6, 1e-4 * spacing);
+    for (const auto &edge : own) {
+        const int ia = edge[0], ib = edge[1];
+        // A pin meets a free thread. Two pins, or two free ends, are not this.
+        if ((light[size_t(ia)] <= 0) == (light[size_t(ib)] <= 0))
+            continue;
+        const int pin = light[size_t(ia)] <= 0 ? ia : ib;
+        Box box;
+        box.add(x[size_t(ia)]), box.add(x[size_t(ib)]);
+        faceTree.near(box, [&](int t) {
+            const Triangle &tri = surface[size_t(t)];
+            if (!goesThrough(x[size_t(ia)], x[size_t(ib)], tri.corner[0], tri.corner[1], tri.corner[2]))
+                return;
+            const double depth = -dot(x[size_t(pin)] - tri.corner[0], tri.normal);
+            if (!(depth > 0))
+                return;
+            const Vec delta = tri.normal * std::min(std::max(depth, hair), cap);
+            x[size_t(pin)] += delta;
+            before[size_t(pin)] += delta;
+        });
     }
 }
 
@@ -971,6 +1265,7 @@ void Draping::lie(double h) {
         moveSurfaces(m_part, h);
     for (const Close &one : close)
         keepOut(one);
+    pullThreadsOut();
 }
 
 // Where cloth is pinched between others, or drawn out of a tangle, what pushes it apart and what
@@ -1149,7 +1444,7 @@ void Draping::moveSurfaces(double part, double h) {
         } else if (one.kind == Close::ThreadOnEdge) {
             const Edge &edge = edges[size_t(one.face)];
             one.other[0] = edge.from, one.other[1] = edge.to, one.other[2] = edge.side, one.way = edge.out;
-        } else {
+        } else if (size_t(one.face) < tips.size()) {
             one.other[0] = tips[size_t(one.face)].at, one.way = tips[size_t(one.face)].out;
         }
     }
@@ -1466,6 +1761,22 @@ std::vector<Flowed> flow(const std::vector<Falling> &all, const Vec &gravity, st
         }
         if (lost())
             return ended(frame);
+        // An intersection that formed in the last steps of the frame has not yet been
+        // drawn out. Do that before it is reported, or a cape in a gust ends the frame
+        // tangled when the next step would have freed it.
+        for (int extra = 0; extra < 16 && !lost(); ++extra) {
+            std::vector<char> tangled(count);
+            bool any = false;
+            for (size_t i = 0; i < count; ++i)
+                any = (tangled[i] = cloths[i]->throughItself() > 0) || any;
+            if (!any)
+                break;
+            for (size_t i = 0; i < count; ++i)
+                if (tangled[i])
+                    meeting.untangle(int(i));
+            meeting.keepApart(h);
+            meeting.check(h);
+        }
         for (size_t i = 0; i < count; ++i) {
             int crossed = 0;
             more = cloths[i]->closeFrame(frame, &crossed) && more;
