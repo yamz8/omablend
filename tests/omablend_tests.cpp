@@ -862,6 +862,19 @@ private slots:
         QTRY_COMPARE(x->property("text").toString(), QString("-2.25"));
         QVERIFY(w.clean());
     }
+
+    // The quiet eye used to be 0.25 of the foreground, about 2:1 on the panel.
+    void theIdleEyeIsDarkEnoughToSee() {
+        WindowUnderTest w;
+        w.backend.add("cube");
+        QVERIFY(w.load());
+        // Adding selects it, and a selected eye is drawn stronger. Idle is the quiet one.
+        w.backend.select(-1);
+        QQuickItem *mark = nullptr;
+        QVERIFY(QTest::qWaitFor([&] { return mark = w.item("eyeMark0"); }));
+        QVERIFY2(mark->opacity() >= 0.7, qPrintable(QString::number(mark->opacity())));
+        QVERIFY(w.clean());
+    }
 };
 
 QTEST_MAIN(OmablendTests)

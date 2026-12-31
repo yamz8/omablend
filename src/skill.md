@@ -131,7 +131,8 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
   little each.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
-  reads it: it is long.
+  reads it: it is long. A command that fails with `--json` prints
+  `{"ok": false, "error": "..."}` on stdout, the same words as on stderr, and exits 1.
 - `look` draws the front, right, top, a three-quarter view and the camera's, with
   each object's index. `--object Name` looks closer, `--frame N` at a moment.
 - `render scene.omablend out.png --size 960x540` is the finished picture.

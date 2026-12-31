@@ -232,7 +232,10 @@ struct Command {
     bool load(Backend &backend) const {
         const QString path = argument(1);
         if (path.isEmpty()) {
-            print(stderr, "Name an .omablend scene.");
+            const QString message = QStringLiteral("Name an .omablend scene.");
+            if (parser.isSet("json"))
+                print({{"ok", false}, {"error", message}});
+            print(stderr, message);
             return false;
         }
         if (openAsShown(&backend, path))
@@ -271,7 +274,9 @@ int check(const QStringList &arguments) {
     Command command("check", "Check a scene: report what is wrong with it, or list its objects.");
     command.scene();
     command.json();
-    command.parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, arguments, &failed))
+        return failed;
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -523,7 +528,9 @@ int exportScene(const QStringList &arguments) {
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
     command.parser.addOption({"scale", "Make an .stl this many times as large: 1000 for millimetres from a scene in metres (slicers read one unit as a millimetre)", "N"});
     command.json();
-    command.parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, arguments, &failed))
+        return failed;
     const QString output = command.argument(2);
     const QString format = QFileInfo(output).suffix().toLower();
     float scale = 1;
@@ -531,12 +538,12 @@ int exportScene(const QStringList &arguments) {
         bool number = false;
         scale = command.parser.value("scale").toFloat(&number);
         if (!number || !(scale >= 1e-6f && scale <= 1e6f))
-            return fail("--scale takes a number from 0.000001 to 1000000, like 1000.");
+            return commandFailed(arguments, "--scale takes a number from 0.000001 to 1000000, like 1000.");
         if (format != "stl")
-            return fail("--scale is for .stl, which has no units; the other formats say theirs.");
+            return commandFailed(arguments, "--scale is for .stl, which has no units; the other formats say theirs.");
     }
     if (format != "obj" && format != "glb" && format != "usda" && format != "usdz" && format != "stl")
-        return fail("Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
+        return commandFailed(arguments, "Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -710,7 +717,9 @@ int importModel(const QStringList &arguments) {
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
-    command.parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, arguments, &failed))
+        return failed;
     const QString input = command.argument(1), output = command.argument(2);
     const bool json = command.parser.isSet("json");
     auto refuse = [&](const QString &message) {
@@ -719,9 +728,9 @@ int importModel(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj file to import.");
+        return commandFailed(arguments, "Name a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
-        return fail("Name an output scene ending in .omablend.");
+        return commandFailed(arguments, "Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.
     if (QFileInfo::exists(output) && !command.parser.isSet("force"))
         return refuse(output + " exists; pass --force to replace it.");
@@ -826,7 +835,9 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"estimate", "Write nothing, and say about how long the traced render would take"});
     command.parser.addOption({"no-denoise", "Leave a traced render's grain as it is"});
     command.parser.addOption({"passes", "Write a traced render's depth, normals, colours and ids beside it, as .exr"});
-    command.parser.process(withFramesValue(arguments));
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, withFramesValue(arguments), &failed))
+        return failed;
     const QString output = command.argument(2);
     const bool json = command.parser.isSet("json");
     const QString suffix = QFileInfo(output).suffix().toLower();
@@ -834,24 +845,24 @@ int render(const QStringList &arguments) {
     const bool frames = command.parser.isSet("frames");
     const bool one = command.parser.isSet("frame");
     if (video && suffix != "mp4")
-        return fail("Name an output video ending in .mp4.");
+        return commandFailed(arguments, "Name an output video ending in .mp4.");
     if (!video && suffix != "png")
-        return fail("Name an output image ending in .png, or a video ending in .mp4.");
+        return commandFailed(arguments, "Name an output image ending in .png, or a video ending in .mp4.");
     if (one && (frames || video))
-        return fail("--frame renders one image; leave out --frames and --video, or --frame.");
+        return commandFailed(arguments, "--frame renders one image; leave out --frames and --video, or --frame.");
     if (command.parser.isSet("keep-frames") && !video)
-        return fail("--keep-frames is for a video; a sequence keeps its frames anyway.");
+        return commandFailed(arguments, "--keep-frames is for a video; a sequence keeps its frames anyway.");
     int frame = 0;
     if (one) {
         bool number = false;
         frame = command.parser.value("frame").toInt(&number);
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
-            return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
+            return commandFailed(arguments, QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
     }
     bool shutterGiven = false;
     const double shutter = command.parser.value("shutter").toDouble(&shutterGiven);
     if (command.parser.isSet("shutter") && (!shutterGiven || !(shutter >= 0 && shutter <= RenderSettings::maxShutter)))
-        return fail(QString("--shutter takes a share of a frame from 0 to %1.").arg(RenderSettings::maxShutter));
+        return commandFailed(arguments, QString("--shutter takes a share of a frame from 0 to %1.").arg(RenderSettings::maxShutter));
     const QString exposureText = command.parser.value("exposure");
     const bool autoExposure = exposureText == "auto";
     double stops = 0;
@@ -859,27 +870,27 @@ int render(const QStringList &arguments) {
         bool number = false;
         stops = exposureText.toDouble(&number);
         if (!number || !(std::abs(stops) <= PictureView::maxExposure))
-            return fail(QString("--exposure takes stops from -%1 to %1, or auto.").arg(PictureView::maxExposure));
+            return commandFailed(arguments, QString("--exposure takes stops from -%1 to %1, or auto.").arg(PictureView::maxExposure));
     }
     QRectF region = wholePicture;
     if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
-        return fail(regionAdvice());
+        return commandFailed(arguments, regionAdvice());
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
     for (const char *option : {"samples", "seconds", "no-denoise", "passes", "estimate"})
         if (!traced && command.parser.isSet(option))
-            return fail(QString("--%1 is for a traced render; add --traced.").arg(option));
+            return commandFailed(arguments, QString("--%1 is for a traced render; add --traced.").arg(option));
     if (command.parser.isSet("samples")) {
         bool number = false;
         trace.samples = command.parser.value("samples").toInt(&number);
         if (!number || trace.samples < 1 || trace.samples > PathTrace::maxSamples)
-            return fail(QString("--samples takes a number from 1 to %1.").arg(PathTrace::maxSamples));
+            return commandFailed(arguments, QString("--samples takes a number from 1 to %1.").arg(PathTrace::maxSamples));
     }
     if (command.parser.isSet("seconds")) {
         bool number = false;
         trace.seconds = command.parser.value("seconds").toDouble(&number);
         if (!number || !(trace.seconds > 0 && trace.seconds <= 86400))
-            return fail("--seconds takes a number of seconds above 0, up to 86400.");
+            return commandFailed(arguments, "--seconds takes a number of seconds above 0, up to 86400.");
         // The time is the limit then, unless both are given.
         if (!command.parser.isSet("samples"))
             trace.samples = PathTrace::maxSamples;
@@ -894,9 +905,9 @@ int render(const QStringList &arguments) {
                                     .arg(Timing::maxFrame);
     QList<int> wanted = rangeText.isEmpty() ? QList<int>() : parseFrames(rangeText);
     if (!rangeText.isEmpty() && wanted.isEmpty())
-        return fail(rangeAdvice);
+        return commandFailed(arguments, rangeAdvice);
     if (video && !wanted.isEmpty() && wanted.last() - wanted.first() + 1 != wanted.size())
-        return fail("A video needs every frame of a range, like --frames 1-48; name a .png to have the frames given, one each.");
+        return commandFailed(arguments, "A video needs every frame of a range, like --frames 1-48; name a .png to have the frames given, one each.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -1482,7 +1493,9 @@ int render(const QStringList &arguments) {
 int guide(const QStringList &arguments) {
     Command command("guide", "Print topics of the guide that the skill leaves out, or with none say what topics there are.");
     command.parser.addPositionalArgument("topic", "One or more topics, or all", "[<topic>...]");
-    command.parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, arguments, &failed))
+        return failed;
     QStringList topics;
     for (const QString &name : QDir(":/guide").entryList(QDir::Files, QDir::Name))
         topics << name.chopped(3);
@@ -1515,7 +1528,9 @@ int skill(const QStringList &arguments) {
     Command command("skill", "Print the agent skill, or install it for your coding agents with: skill install.");
     command.parser.addPositionalArgument("install", "Copy to ~/.agents/skills/omablend and link into ~/.claude/skills",
                                          "[install]");
-    command.parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(command.parser, arguments, &failed))
+        return failed;
     QFile bundled(":/skill.md");
     if (!bundled.open(QIODevice::ReadOnly))
         return fail("This build of omablend has no skill bundled.");
@@ -1562,6 +1577,26 @@ bool isMistyped(const QString &word) {
         && !QFileInfo::exists(word);
 }
 } // namespace
+
+int commandFailed(const QStringList &arguments, const QString &message) {
+    // The same words as stderr, so a script that asked for JSON and one that
+    // didn't are told the same thing. process() used to exit before this could.
+    if (arguments.contains(QStringLiteral("--json")))
+        fprintf(stdout, "%s",
+                QJsonDocument(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), message}}).toJson().constData());
+    fprintf(stderr, "%s\n", qPrintable(message));
+    return 1;
+}
+
+bool takeCommandArguments(QCommandLineParser &parser, const QStringList &arguments, int *failed) {
+    if (!parser.parse(arguments)) {
+        *failed = commandFailed(arguments, parser.errorText());
+        return false;
+    }
+    // Parse already succeeded, so this only honours --help and --version, which exit.
+    parser.process(arguments);
+    return true;
+}
 
 bool wantsWindow(const QStringList &arguments) {
     if (!arguments.isEmpty() && (commands.contains(arguments.first()) || isMistyped(arguments.first())))
@@ -1626,9 +1661,9 @@ int runCli(const QStringList &arguments) {
     }
     for (const QString &argument : rest) {
         if (argument.startsWith('-'))
-            return fail("Unknown option " + argument + ".\n\n" + usage());
+            return commandFailed(arguments, "Unknown option " + argument + ".\n\n" + usage());
     }
     if (isMistyped(command))
-        return fail(QString("There is no command \"%1\", and no file of that name.\n\n").arg(command) + usage());
-    return fail("Open one scene at a time.\n\n" + usage());
+        return commandFailed(arguments, QString("There is no command \"%1\", and no file of that name.\n\n").arg(command) + usage());
+    return commandFailed(arguments, "Open one scene at a time.\n\n" + usage());
 }

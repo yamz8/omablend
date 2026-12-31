@@ -1,4 +1,5 @@
 #include "agentcommands.h"
+#include "cli.h"
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -216,7 +217,9 @@ int bakeCommand(const QStringList &arguments) {
     parser.addOption({"out", "Save the scene to this file and leave the one it came from as it was", "file"});
     parser.addOption({"dry-run", "Say how it would be laid out and what would be written, but bake nothing"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    int failed = 0;
+    if (!takeCommandArguments(parser, arguments, &failed))
+        return failed;
 
     const bool json = parser.isSet("json"), dry = parser.isSet("dry-run");
     const auto failWith = [&](const QString &message, const QJsonObject &extra = {}) {
