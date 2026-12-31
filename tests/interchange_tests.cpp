@@ -1443,7 +1443,7 @@ private slots:
         QVERIFY(parseGlb(read(w.path("room.glb"))).problem.isEmpty());
         QVERIFY(w.menuGone());
 
-        // A digit: STL, the third. Up from the first wraps to the last, USDZ.
+        // A digit: STL, the third. Up from the first wraps to the last, USDC.
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_3);
         QCOMPARE(w.picker.asked.last(), QString("stl"));
@@ -1453,6 +1453,13 @@ private slots:
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Return);
+        QCOMPARE(w.picker.asked.last(), QString("usdc"));
+        QCOMPARE(w.picker.suggested.last(), w.path("room.usdc"));
+        w.picker.choose(w.path("room.usdc"));
+        QVERIFY(read(w.path("room.usdc")).startsWith("PXR-USDC"));
+        QVERIFY(w.menuGone());
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_5);
         QCOMPARE(w.picker.asked.last(), QString("usdz"));
         QCOMPARE(w.picker.suggested.last(), w.path("room.usdz"));
         w.picker.choose(w.path("room.usdz"));
