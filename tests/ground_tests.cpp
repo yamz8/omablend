@@ -1296,6 +1296,37 @@ private slots:
         QVERIFY2(!kinds(scene).contains("slides") && !kinds(scene).contains("into"), said(scene));
     }
 
+    // Under a bridge it goes on below, and over it on top, as it began.
+    void underABridgeAndOverIt() {
+        const auto bridge = [](double from, double to) {
+            return ops(QString("[{'op': 'add', 'kind': 'plane', 'name': 'Land', 'scale': [20, 1, 20]}, {'op': 'add', 'kind': 'cube', 'name': 'Bridge', 'position': [0, 2.5, %1], 'scale': [3, 0.2, %2]}]")
+                           .arg((from + to) / 2).arg(to - from));
+        };
+        Scene under, over;
+        QVERIFY(under.apply(walkOn(4) + bridge(1.5, 3)) && under.apply("[" + feet + "'on': ['Land', 'Bridge']}]"));
+        QVERIFY(over.apply(walkOn(4) + bridge(-2, 8)) && over.apply("[" + feet + "'on': ['Land', 'Bridge']}]"));
+        for (const char *name : {"Step.L", "Step.R"})
+            for (int frame = 1; frame <= 97; ++frame) {
+                QVERIFY2(under.at(name, frame).position.y() < 0.15f, qPrintable(QString("%1 at %2").arg(name).arg(frame)));
+                QVERIFY(over.at(name, frame).position.y() > 2.59f);
+            }
+        QVERIFY2(kinds(under).isEmpty(), said(under));
+    }
+
+    void floorsOverEachOther() {
+        Scene scene;
+        QVERIFY(scene.apply("[{'op': 'add', 'kind': 'cube', 'name': 'Low', 'position': [0, 0, 0], 'scale': [4, 1, 4]}, {'op': 'add', 'kind': 'cube', 'name': 'High', 'position': [0, 3, 0], 'scale': [2, 1, 2]}]"));
+        const Ground ground(scene.backend.storedObjects(), {0, 1});
+        QCOMPARE(ground.at(0.1, 0.2).height, 3.5);
+        QCOMPARE(ground.at(0.1, 0.2, 2).height, 0.5);
+        // What begins in something is on top of it.
+        QCOMPARE(ground.at(0.1, 0.2, 3).height, 3.5);
+        QCOMPARE(ground.floors(0.1, 0.2, 1.9), (std::vector<double>{3.5, 0.5}));
+        QCOMPARE(ground.floors(0.1, 0.2, 2.1), std::vector<double>{3.5});
+        QCOMPARE(ground.floors(1.5, 0.2, 2), std::vector<double>{0.5});
+        QVERIFY(ground.floors(5, 0, 1).empty());
+    }
+
     void aHoleIsToldOf() {
         Scene scene;
         QVERIFY2(scene.apply(field("Short", [](double, double) { return 0.2; }, -2, 2, 10) + ops("[{'op': 'scene', 'first': 1, 'last': 40}, {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 0.5, 0]},"
