@@ -561,9 +561,10 @@ int Writer::materialOf(int row, const WornMaterial &look, QHash<QString, QVector
     const bool own = object.materialId.isEmpty() || (look.part == 0 && changesMaterial(object));
     const QString id = own ? QStringLiteral("of %1").arg(row) : object.materialId;
     QVector<int> &places = (*known)[look.part == 0 ? id : id + u'\n' + look.name];
-    // Recipes may bring objects of one material parts that only share a name.
+    // Recipes may bring objects of one material parts that only share a name, and one
+    // that varies may have been given a picture for each object.
     for (const int place : std::as_const(places))
-        if (const WornMaterial &other = m_materials[place].look; look.part == 0 || (other.color == look.color && other.material == look.material))
+        if (const WornMaterial &other = m_materials[place].look; other.color == look.color && other.material == look.material)
             return place;
     QString name = QStringLiteral("Material_") + plainName(id, QStringLiteral("0"));
     if (look.part > 0)
