@@ -1564,6 +1564,74 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // How fast the wind is that hair stands in, which way it goes and its gusts,
+    // each change one undo step; the last two only where there is any.
+    void hairWindIsSetInThePanel() {
+        Flow w;
+        QVERIFY(w.load());
+        QByteArray ops = "[{'op': 'add', 'kind': 'sphere', 'name': 'A'}, {'op': 'hair', 'object': 'A', 'strands': 300}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        w.backend.select(w.backend.storedObjects()[0].id);
+        const auto hair = [&] { return w.backend.storedObjects()[0].hairs[0]; };
+        const Hair still = hair();
+        const auto type = [&](const char *name, const QString &text) {
+            QQuickItem *field = w.item(name);
+            if (!field || !field->isVisible())
+                return false;
+            field->forceActiveFocus(Qt::TabFocusReason);
+            field->setProperty("text", text);
+            w.key(Qt::Key_Return);
+            return true;
+        };
+        const auto blows = [&](float x, float y, float z) { return (hair().wind - QVector3D(x, y, z)).length() < 1e-4f; };
+        QTRY_VERIFY(w.item("hair0_wind"));
+        QVERIFY(!w.item("hair0_windWay")->isVisible() && !w.item("hair0_gust")->isVisible());
+
+        QVERIFY(type("hair0_wind", "4"));
+        QVERIFY(blows(4, 0, 0));
+        QTRY_VERIFY(w.item("hair0_windWay")->isVisible());
+        QVERIFY(type("hair0_windWay", "90"));
+        QVERIFY(blows(0, 0, 4));
+        QVERIFY(type("hair0_windWay", "-90"));
+        QVERIFY(blows(0, 0, -4));
+        QTRY_COMPARE(w.item("hair0_windWay")->property("text").toString(), "270");
+        QVERIFY(type("hair0_wind", "2"));
+        QVERIFY(blows(0, 0, -2));
+        QVERIFY(type("hair0_gust", "7"));
+        QCOMPARE(hair().gust, 1.0f);
+        if (!s_out.isEmpty() && s_draws) {
+            QTest::qWait(300);
+            const auto grab = w.item("hairSection")->grabToImage();
+            QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+            grab->image().save(s_out + "/hair-wind.png");
+        }
+        for (int i = 0; i < 5; ++i)
+            w.backend.undo();
+        QCOMPARE(hair(), still);
+
+        // What an agent had blow upwards too goes on doing so, and as fast as
+        // can be is still a wind the file takes.
+        const int id = w.backend.storedObjects()[0].id;
+        QVERIFY(applyOps(w.backend, QJsonDocument::fromJson(R"([{"op": "hair", "object": "A", "wind": [3, 4, 0]}])").array(), &results, &error, &failedAt));
+        w.backend.setHairNumber(id, 0, "windWay", 90);
+        QVERIFY(blows(0, 4, 3));
+        w.backend.setHairNumber(id, 0, "windWay", 37);
+        w.backend.setHairNumber(id, 0, "wind", 1e9);
+        QVERIFY(hair().wind.length() > 99.9f);
+        Hair read;
+        QString why;
+        QVERIFY2(hairFromJson(hairToJson(hair()), &read, &why), qPrintable(why));
+        w.backend.setHairNumber(id, 0, "wind", 0);
+        QVERIFY(hair().wind.isNull());
+        // There is no way to turn where no wind goes.
+        w.backend.setHairNumber(id, 0, "windWay", 45);
+        QVERIFY(hair().wind.isNull());
+        QVERIFY(w.clean());
+    }
+
     // What an object gives off is seen in the views that show the surfaces, and
     // a hundred thousand of them are drawn at a rate that can be played.
     void particlesAreSeenAndKeepUp() {

@@ -2,9 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <QtMath>
 
 // Hair from the window's side (see hair.h). An agent says the rest of it with
 // the hair operation.
+
+// Which way over the ground a wind goes, in whole turns of 360 degrees: 0 along
+// X and 90 along Z.
+static double wayOf(const QVector3D &wind) {
+    // To a hundredth, or what is a hair off X the other way would read 360.
+    const double way = std::round(qRadiansToDegrees(std::atan2(double(wind.z()), double(wind.x()))) * 100) / 100;
+    return way < 0 ? way + 360 : std::abs(way);
+}
 
 QVariantList Backend::hairsOf(const SceneObject &object) const {
     QVariantList list;
@@ -20,7 +29,10 @@ QVariantList Backend::hairsOf(const SceneObject &object) const {
                             {"otherColor", named(hair.otherColor)},
                             {"otherTip", named(hair.otherTip)},
                             {"otherShare", hair.otherShare},
-                            {"shades", hair.shades}};
+                            {"shades", hair.shades},
+                            {"wind", hair.wind.length()},
+                            {"windWay", wayOf(hair.wind)},
+                            {"gust", hair.gust}};
     }
     return list;
 }
@@ -67,6 +79,21 @@ void Backend::setHairNumber(int id, int index, const QString &field, double valu
             hair.shades = float(std::clamp(value, 0.0, double(maxHairShades)));
         else if (field == "otherShare")
             hair.otherShare = float(std::clamp(value, 0.0, 1.0));
+        else if (field == "gust")
+            hair.gust = float(std::clamp(value, 0.0, 1.0));
+        else if (field == "wind") {
+            // As fast as that the way it goes, and along X where there was none.
+            // A hair under the most, or its length could round to over it.
+            const QVector3D way = hair.wind.isNull() ? QVector3D(1, 0, 0) : hair.wind.normalized();
+            hair.wind = way * float(std::clamp(value, 0.0, double(maxHairWind) * (1 - 1e-6)));
+        } else if (field == "windWay") {
+            // What goes up or down in it stays so.
+            const float over = std::hypot(hair.wind.x(), hair.wind.z());
+            if (over <= 0)
+                return false;
+            const double way = qDegreesToRadians(std::fmod(value, 360.0));
+            hair.wind = {over * float(std::cos(way)), hair.wind.y(), over * float(std::sin(way))};
+        }
         else
             return false;
         return true;
