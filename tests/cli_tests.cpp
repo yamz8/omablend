@@ -1115,6 +1115,46 @@ private slots:
                 }
     }
 
+    // Glass is seen through other glass, as it is beside it, and through two
+    // panes as well; and the shadow of what is before it stays where it was.
+    void glassIsSeenThroughGlass() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        // A pane clear as air, of 1 by 1, this far before the red one behind it.
+        const auto pane = [](double x, double z) {
+            return QString("{'kind': 'cube', 'name': 'Pane %1 %2', 'position': [%1, 0, %2], 'rotation': [0, 0, 0], 'scale': [1, 1, 0.02], 'color': '#ffffff', 'roughness': 0, 'transmission': 1, 'ior': 1}, ").arg(x).arg(z);
+        };
+        const auto drawn = [&](const QString &before, QImage *picture) {
+            write(path("glass.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ %1"
+                "{'kind': 'cube', 'name': 'Red', 'position': [0, 0, -1], 'rotation': [0, 0, 0], 'scale': [3, 0.5, 0.02], 'color': '#e02020', 'roughness': 0.1, 'transmission': 1, 'ior': 1}, "
+                "{'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -3], 'rotation': [0, 0, 0], 'scale': [12, 12, 0.1], 'color': '#ffffff'}, "
+                "{'kind': 'sun', 'name': 'Sun', 'position': [0, 4, 0], 'rotation': [0, -20, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 1}}, "
+                "{'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 40}}]}").arg(before).replace('\'', '"').toUtf8());
+            const auto result = run({"render", "glass.omablend", "glass.png", "--size", "480x240"}, gpu);
+            *picture = QImage(path("glass.png"));
+            return result;
+        };
+        QImage bare, one, two;
+        const auto first = drawn("", &bare);
+        if (first.code != 0 && first.err.contains("GPU"))
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so glass isn't checked: " + first.err.trimmed()));
+        QVERIFY2(first.code == 0, qPrintable(first.err));
+        QVERIFY(drawn(pane(0, 1), &one).code == 0 && drawn(pane(0, 1) + pane(0, 2), &two).code == 0);
+        const auto redness = [](const QColor &c) { return c.red() - (c.green() + c.blue()) / 2; };
+        const QPoint middle(240, 120), beside(330, 120);
+        const int red = redness(bare.pixelColor(middle));
+        QVERIFY2(red > 60, qPrintable(bare.pixelColor(middle).name()));
+        QVERIFY2(redness(one.pixelColor(middle)) > 0.75 * red, qPrintable(one.pixelColor(middle).name()));
+        QVERIFY2(redness(two.pixelColor(middle)) > 0.6 * red, qPrintable(two.pixelColor(middle).name()));
+        // Where nothing is before it, it is what it was without.
+        for (const QImage &picture : {one, two}) {
+            const QColor was = bare.pixelColor(beside), is = picture.pixelColor(beside);
+            QVERIFY2(std::abs(was.red() - is.red()) <= 3 && std::abs(was.green() - is.green()) <= 3 && std::abs(was.blue() - is.blue()) <= 3,
+                     qPrintable(was.name() + " " + is.name()));
+        }
+    }
+
     // A wall that the sun falls on aslant isn't partly in its own shadow: it is
     // as light as with no shadows at all, and even.
     void aWallAslantToTheSunIsInNoShadow() {

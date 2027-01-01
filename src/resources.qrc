@@ -4,6 +4,13 @@
         <file alias="grid.vert">grid.vert</file>
         <file alias="cutout.frag">cutout.frag</file>
         <file alias="hair.vert">hair.vert</file>
+        <file alias="glassghost.vert">glassghost.vert</file>
+        <file alias="glassghost.frag">glassghost.frag</file>
+        <file alias="glassstandin.vert">glassstandin.vert</file>
+        <file alias="glassstandin.frag">glassstandin.frag</file>
+        <file alias="GlassStandIn.qml">GlassStandIn.qml</file>
+        <file alias="BehindGlass.qml">BehindGlass.qml</file>
+        <file alias="RenderEye.qml">RenderEye.qml</file>
         <file alias="hair.frag">hair.frag</file>
         <file alias="particles.vert">particles.vert</file>
         <file alias="particles.frag">particles.frag</file>

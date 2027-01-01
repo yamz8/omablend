@@ -27,11 +27,18 @@ Q3D.Repeater3D {
     property Q3D.Material instead: null
     // The scene's varyPictures, which holds the coordinates the pictures use.
     property var drawn: null
+    // A render's BehindGlass, and how many panes this is seen through.
+    property var behind: null
+    property int glassLevel: -1
 
     readonly property int revision: drawn ? drawn.revision : 0
     model: vary && vary.pictures ? 1 : 0
     delegate: Q3D.Model {
+        id: surface
         castsShadows: varied.castsShadows
+        readonly property bool inLayer: varied.glassLevel >= 0 && (varied.look.transmission ?? 0) > 0
+        layers: inLayer ? varied.behind.own(varied.glassLevel) : Q3D.ContentLayer.Layer0
+        GlassStandIn { behind: varied.behind; level: surface.inLayer ? varied.glassLevel : -1; geometry: surface.geometry }
         instancing: varied.instancing
         geometry: varied.shape ?? made
         materials: varied.instead ?? own
