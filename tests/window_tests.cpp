@@ -1416,10 +1416,12 @@ private slots:
         Flow w;
         QVERIFY(w.load());
         w.window->resize(1240, 1000);
+        // Fewer where the processor draws, as on GitHub: see particlesAreSeenAndKeepUp.
+        const QByteArray strands = qEnvironmentVariableIsSet("OMABLEND_TEST_GPU") ? "2000" : "20000";
         QByteArray ops = "[{'op': 'add', 'kind': 'cylinder', 'name': 'Limb', 'scale': [0.4, 2, 0.4], 'position': [0, 1, 0], 'color': '#0000ff'}, {'op': 'remesh', 'object': 'Limb', 'size': 0.05},"
                          "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
                          "{'op': 'skin', 'object': 'Limb', 'root': 'Upper'},"
-                         "{'op': 'hair', 'object': 'Limb', 'strands': 20000, 'length': 0.12, 'comb': [0, 1, 0], 'thickness': 0.02, 'color': '#ff0000', 'roughness': 1},"
+                         "{'op': 'hair', 'object': 'Limb', 'strands': " + strands + ", 'length': 0.12, 'comb': [0, 1, 0], 'thickness': 0.02, 'color': '#ff0000', 'roughness': 1},"
                          "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 120, 'bones': {'Lower': [0, 0, 85]}}]";
         QJsonArray results;
         QString error;
