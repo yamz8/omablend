@@ -103,6 +103,27 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   must be told (`omablend guide export`). OBJ and STL have it as it is at
   rest. Motion blur blurs a bend, drawn or traced, and the hair with it.
 
+## A walk from here to there
+
+`walk` keys all of that, for two legs or any number, on level ground:
+
+```json
+[{"op": "walk", "object": "Hips", "points": [[0, 3], [2, 5]], "speed": 1.2}]
+```
+
+- `object` is the bone that carries the legs. Its feet are found by what they
+  `reach` for, those of hands left out, and it has to face +Z at rest. Their
+  targets hang from nothing that goes along.
+- It sets off from where it stands through the `points`, or goes along a `path`,
+  a curve, from its start. It begins and ends standing. `"gait": "trot"` is
+  faster, and on two legs a jog. Four walk one foot after the other and trot with
+  two at once; six go three and three.
+- `speed` and `stride` have defaults by how long the legs are. `frame` begins it
+  later, and a second walk from the frame where the first ended goes on from
+  there. The result says what `frames` it takes and where it `ends`.
+- They are ordinary keys on the targets and on that bone: change them, and key
+  arms, a tail and the head yourself. Have `ground` do the rest.
+
 ## Over hills, stairs and rubble
 
 Make the walk on level ground, and have `ground` put it on what is there. After
@@ -121,13 +142,15 @@ the walker above, a hill it goes up:
   goes from the one height to the next in an arch that clears what is between.
   A foot right before a stair waits a few frames while it is lifted.
 - `on` is one mesh, several or a collection, as drawn at each frame, moving or
-  not. The highest of them at a place counts, so leave out roofs, bridges it
-  goes under and the crowns of trees. What is hidden in a collection is left out;
+  not. The highest of them at a place counts, but feet stay on the floor they are
+  on: under a bridge, or the next turn of a winding stair. Leave out the crowns
+  of trees. What is hidden in a collection is left out;
   name a hidden one by itself to have it count.
 - `tilt` leans what stands with the slope, by `most` (35 degrees) at most. What
   turns over as it goes, as a ball, isn't leaned.
 - The hips, or whatever over the legs has keys, go up and down with the feet
-  evenly, and lower where a leg would be too short. `body` names them otherwise,
+  evenly, and lower where a leg would be too short. On more than two legs they lean
+  with the feet too, by `most`, with or without `tilt`. `body` names them otherwise,
   and `[]` leaves them out. They stay together: doing it again, or undoing it, for
   one foot does it for the other and the body too. `level` is the height the walk was made for.
 - It sets ordinary keys, more of them where the ground needs it. **Doing it again
@@ -149,8 +172,10 @@ the walker above, a hill it goes up:
   with them, and the timing stays. The walk may then end elsewhere: `steps` in
   the result has where (`ends`), by how much (`moved`) and what couldn't be
   fitted (`unfitted`), and `trouble` names what went along by keys of its own
-  and wasn't moved. Without it, `said` tells how much would do. Steps are moved,
-  not turned or added, and only on ground that stands still.
+  and wasn't moved. Without it, `said` tells how much would do. Steps
+  turn with the way round a bend or a winding stair. None are added, and the
+  ground has to stand still. For treads much deeper or shallower than its steps,
+  make the walk with a `stride` of two treads first: each foot then takes the next.
 - A foot is lifted higher, or waits, where the leg over it would go into a stair
   as it swings. One that is in it as it stands is only told of: down stairs that
   takes deeper treads, or `stride`. Up steep ones the knees bend deep: `"method":

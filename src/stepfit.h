@@ -1,11 +1,22 @@
 #pragma once
 
+#include <QQuaternion>
 #include <QVector3D>
 #include <functional>
 #include <vector>
 
 // Where the steps of a walk go when each may be a little shorter or longer: the
 // ground operation asks for it, so that feet land on the treads of a stair.
+
+// What is beside a way at one place of it, put beside it at another: it goes along, and
+// round a bend it turns with the way.
+struct StepMove {
+    QVector3D from, to;
+    QQuaternion turn;
+    bool turns = false;
+    // By how much that moves something that is there.
+    QVector3D by(const QVector3D &place) const { return turns ? to + turn.rotatedVector(place - from) - place : to - from; }
+};
 
 // The way something goes, seen from above, with how far along it is at each frame.
 class StepWay {
@@ -19,10 +30,9 @@ public:
     // How far along a place beside the way is, looked for no further than reach from where
     // it is at that frame, as a way may cross itself.
     double nearest(const QVector3D &place, size_t frame, double reach) const;
-    // From one place along the way to another: straight on before its beginning and after its end.
-    QVector3D between(double from, double to) const { return placeAt(to) - placeAt(from); }
-    // How many degrees the way turns between them.
-    double turn(double from, double to) const;
+    // From one place along the way to another. Before its
+    // beginning and after its end it goes on as it bends there.
+    StepMove between(double from, double to) const;
 
 private:
     QVector3D placeAt(double along) const;
@@ -30,6 +40,7 @@ private:
     std::vector<QVector3D> m_places;
     std::vector<double> m_along;
     QVector3D m_begins, m_ends; // Which way it goes there.
+    double m_bendsFirst = 0, m_bendsLast = 0; // How much it bends there, in radians a unit.
     bool m_straight = false;
 };
 

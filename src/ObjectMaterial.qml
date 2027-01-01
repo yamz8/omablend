@@ -56,7 +56,8 @@ Q3D.PrincipledMaterial {
     // Glass shows what is behind it, a little bent. The traced render does
     // it in full.
     transmissionFactor: viewMode === "material" ? transmission : 0
-    indexOfRefraction: ior
+    // At exactly 1, which bends nothing, Quick 3D (6.12) draws it black.
+    indexOfRefraction: Math.max(1.001, ior)
     // The varnish on top, as the traced render has it. Quick 3D's material
     // has no sheen and no light under the skin, so those show only there.
     clearcoatAmount: viewMode === "material" ? clearcoat : 0

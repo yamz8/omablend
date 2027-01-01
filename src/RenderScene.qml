@@ -75,12 +75,15 @@ Q3D.View3D {
     readonly property real unit: fit.scale
     Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
 
+    // Which glass is seen through which (see BehindGlass.qml).
+    readonly property var glassOrder: objects && objects.glassOrder ? objects.glassOrder : ({deepest: 0, levels: {}})
+
     // Without perspective: how many scene units it shows from top to bottom.
     readonly property real parallelHeight: hasCamera ? cameraObject.parallelHeight || 0 : 0
-    readonly property real eyeBack: parallelHeight > 0 ? parallelCamera.eyeBack : 0
+    readonly property real eyeBack: parallelHeight > 0 ? renderEye.parallel.eyeBack : 0
     readonly property real wholeAspect: width / Math.max(1, height) * region.height / region.width
 
-    camera: parallelHeight > 0 ? parallelCamera.eye : lensOn || inPart ? lensCamera : renderCamera
+    camera: renderEye.chosen
     environment: StudioEnvironment {
         id: sceneEnvironment
         background: view.objects ? view.objects.renderBackground : "#404040"
@@ -115,10 +118,10 @@ Q3D.View3D {
             strength: sceneEnvironment.strength
             turn: sceneEnvironment.rotation
             covered: sceneEnvironment.glass ? 1 : 0
-            rotation: renderCamera.eulerRotation
+            rotation: renderEye.plain.eulerRotation
             // All of what is behind is as far off as can be, so without
             // perspective it is the same everywhere in the picture.
-            fieldOfView: view.parallelHeight > 0 ? 0 : renderCamera.fieldOfView
+            fieldOfView: view.parallelHeight > 0 ? 0 : renderEye.plain.fieldOfView
             aspect: view.wholeAspect
             region: view.region
             shift: view.lensOn ? Qt.vector2d(view.lensShift.x / view.lensFocus, view.lensShift.y / view.lensFocus) : Qt.vector2d(0, 0)
@@ -132,48 +135,22 @@ Q3D.View3D {
         times: !view.inPart ? 1 : Math.max(1, Math.min(1 / view.region.width, 1 / view.region.height, Math.min(view.width, view.height) / 16))
     }
 
-    Q3D.PerspectiveCamera {
-        id: renderCamera
-        position: view.hasCamera ? view.cameraObject.position : Qt.vector3d(0, 1.5, 6)
-        eulerRotation: view.hasCamera ? view.cameraObject.rotation : Qt.vector3d(0, 0, 0)
-        fieldOfView: view.hasCamera ? view.cameraObject.fieldOfView : 50
-        fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
-        clipNear: 0.05 * view.unit
-        clipFar: 500 * view.unit
+    RenderEye {
+        id: renderEye
+        view: view
+        // With glass behind glass, what this picture alone shows as well.
+        sees: behindGlass.on ? Q3D.ContentLayer.Layer0 | behindGlass.own(0) : Q3D.ContentLayer.LayerAll
     }
-    ParallelCamera {
-        id: parallelCamera
-        position: renderCamera.position
-        eulerRotation: renderCamera.eulerRotation
-        fit: view.fit
-        height: view.parallelHeight > 0 ? view.parallelHeight * view.region.height : 1
-        pixels: Math.max(1, view.height)
-        middle: Qt.vector2d((2 * view.region.x + view.region.width - 1) / 2 * view.parallelHeight * view.wholeAspect,
-                            (1 - 2 * view.region.y - view.region.height) / 2 * view.parallelHeight)
-        shift: view.lensOn ? view.lensShift : Qt.vector2d(0, 0)
-        focus: view.lensFocus
-        creases: true
-    }
-    // The eye on the lens: placed and turned as the camera, moved across
-    // its view, and its frustum's window at the near plane slid back by as
-    // much as the move comes to there at the focus's distance, so what lies
-    // at lensFocus is drawn where the plain camera draws it.
-    Q3D.Node {
-        position: renderCamera.position
-        eulerRotation: renderCamera.eulerRotation
-        Q3D.FrustumCamera {
-            id: lensCamera
-            readonly property real halfHeight: clipNear * Math.tan(renderCamera.fieldOfView * Math.PI / 360)
-            readonly property real halfWidth: halfHeight * view.width / Math.max(1, view.height) * view.region.height / view.region.width
-            readonly property real slide: clipNear / Math.max(0.001, view.lensFocus)
-            position: Qt.vector3d(view.lensShift.x, view.lensShift.y, 0)
-            left: halfWidth * (2 * view.region.x - 1) - view.lensShift.x * slide
-            right: halfWidth * (2 * (view.region.x + view.region.width) - 1) - view.lensShift.x * slide
-            bottom: halfHeight * (1 - 2 * (view.region.y + view.region.height)) - view.lensShift.y * slide
-            top: halfHeight * (1 - 2 * view.region.y) - view.lensShift.y * slide
-            clipNear: renderCamera.clipNear
-            clipFar: renderCamera.clipFar
-        }
+    BehindGlass {
+        id: behindGlass
+        parent: view
+        width: view.width
+        height: view.height
+        view: view
+        environment: sceneEnvironment
+        deepest: view.glassOrder.deepest
+        eye: view.camera ? view.camera.scenePosition : Qt.vector3d(0, 0, 0)
+        ahead: view.camera ? view.camera.forward : Qt.vector3d(0, 0, -1)
     }
 
     // A scene with lights of its own is lit by them (see
@@ -244,6 +221,8 @@ Q3D.View3D {
         objectName: "renderObjects"
         model: objectGroups.singles
         delegate: Q3D.Model {
+            id: thing
+            required property int itemId
             required property string itemKind
             required property var itemMesh
             required property vector3d itemPosition
@@ -267,9 +246,14 @@ Q3D.View3D {
             // lights, and the camera is the eye.
             visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                      && itemKind !== "camera" && itemKind !== "bone"
+            // How many panes of glass it is seen through, where that matters.
+            readonly property int glassLevel: behindGlass.on ? view.glassOrder.levels[itemId] ?? -1 : -1
+            readonly property bool inLayer: glassLevel >= 0 && itemTransmission > 0
+            layers: inLayer ? behindGlass.own(glassLevel) : Q3D.ContentLayer.Layer0
+            GlassStandIn { behind: behindGlass; level: thing.inLayer ? thing.glassLevel : -1; geometry: thing.geometry }
             // A long text is its letters, each shape once: the same picture,
             // without a copy of every letter's points.
-            readonly property bool byLetter: letters.active && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
+            readonly property bool byLetter: letters.active && !(glassLevel >= 0 && itemTransmission > 0) && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
             GlyphList { id: letters; mesh: itemMesh }
             Q3D.Repeater3D {
                 model: byLetter ? letters : 0
@@ -296,6 +280,8 @@ Q3D.View3D {
                 viewMode: "material"
                 glowOff: view.glowOff
                 drawn: view.objects ? view.objects.varyPictures : null
+                behind: behindGlass
+                glassLevel: thing.glassLevel
             }
             VariedSurface {
                 look: plainMaterial
@@ -307,6 +293,8 @@ Q3D.View3D {
                 objectScale: itemScale
                 glowOff: view.glowOff
                 drawn: view.objects ? view.objects.varyPictures : null
+                behind: behindGlass
+                glassLevel: thing.glassLevel
             }
             geometry: MeshGeometry {
                 mesh: itemParts.length || byLetter || itemVary.pictures ? undefined : itemMesh

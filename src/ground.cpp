@@ -71,15 +71,45 @@ void Ground::add(const Surface &surface) {
     m_surfaces.push_back(surface);
 }
 
-Ground::Spot Ground::at(double x, double z) const {
+double Ground::over() const {
+    // By its own size over it, as a ray that starts on a surface may miss it.
+    return double((m_still ? std::max(m_top, m_still->m_top) : m_top) + 0.01f * (m_still ? std::max(m_size, m_still->m_size) : m_size));
+}
+
+Ground::Spot Ground::at(double x, double z, double below) const {
     if (!isKnown(float(x), float(x), float(z), float(z)))
-        return m_whole()->at(x, z);
-    const float top = m_still ? std::max(m_top, m_still->m_top) : m_top, size = m_still ? std::max(m_size, m_still->m_size) : m_size;
+        return m_whole()->at(x, z, below);
+    if (isEmpty())
+        return {};
+    const double top = over();
+    if (below < top)
+        if (const Spot spot = lookDown(x, z, below); !spot.under)
+            return spot;
+    return lookDown(x, z, top);
+}
+
+std::vector<double> Ground::floors(double x, double z, double room) const {
+    if (!isKnown(float(x), float(x), float(z), float(z)))
+        return m_whole()->floors(x, z, room);
+    std::vector<double> all;
+    if (isEmpty())
+        return all;
+    const double top = over(), hair = 2e-5 * double(m_still ? std::max(m_size, m_still->m_size) : m_size);
+    Spot last;
+    for (Spot spot = lookDown(x, z, top); spot.found(); spot = lookDown(x, z, spot.height - hair)) {
+        if (!last.found() || (last.under && !spot.under && last.height - spot.height >= room))
+            all.push_back(spot.height);
+        last = spot;
+    }
+    return all;
+}
+
+Ground::Spot Ground::lookDown(double x, double z, double height) const {
+    const float size = m_still ? std::max(m_size, m_still->m_size) : m_size;
     const auto look = [&](double px, double pz) {
         Spot spot;
         float nearest = std::numeric_limits<float>::infinity();
-        // From a height of its own size over it, as a ray that starts on a surface may miss it.
-        const V from(float(px), top + 0.01f * size, float(pz)), down(0, -1, 0);
+        const V from{float(px), float(height), float(pz)}, down(0, -1, 0);
         each([&](const Surface &one) {
             V start = from, way = down;
             float longer = 1;
@@ -95,15 +125,14 @@ Ground::Spot Ground::at(double x, double z) const {
             spot.row = one.row;
             const V corner = one.corner(hit.triangle, 0);
             const V normal = one.carried ? V::normal(one.corner(hit.triangle, 1) - corner, one.corner(hit.triangle, 2) - corner) : one.tree->normal(hit.triangle);
-            spot.normal = normal.y() < 0 ? -normal : normal;
+            spot.under = normal.y() < 0;
+            spot.normal = spot.under ? -normal : normal;
             // By the triangle's plane rather than the ray, which is far off and rounded.
             spot.height = spot.normal.y() > 1e-4f ? double(corner.y()) - (double(spot.normal.x()) * (px - double(corner.x())) + double(spot.normal.z()) * (pz - double(corner.z()))) / double(spot.normal.y())
                                                   : double(from.y() - nearest);
         });
         return spot;
     };
-    if (isEmpty())
-        return {};
     Spot spot = look(x, z);
     // Just on the line between two triangles, and at the rim, rounding can have a
     // ray miss both, so it is tried a hair to each side.
@@ -268,12 +297,12 @@ QQuaternion GroundSlope::turn(double most) const {
     return QQuaternion::fromAxisAndAngle(V::crossProduct(V(0, 1, 0), V(float(-x), 0, float(-z)).normalized()), float(angle));
 }
 
-GroundSlope slopeUnder(const Ground &ground, const QVector<V> &places) {
+GroundSlope slopeUnder(const Ground &ground, const QVector<V> &places, double below) {
     GroundSlope slope;
     std::vector<std::pair<V, Ground::Spot>> spots;
     double x = 0, y = 0, z = 0;
     for (const V &p : places)
-        if (const Ground::Spot spot = ground.at(p.x(), p.z()); spot.found()) {
+        if (const Ground::Spot spot = ground.at(p.x(), p.z(), below); spot.found()) {
             spots.emplace_back(p, spot);
             x += double(p.x()), y += spot.height, z += double(p.z());
         }

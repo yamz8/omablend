@@ -439,6 +439,11 @@ set_tests_properties(meshshape_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offs
 # model; rendering a frame sequence and encoding it; glTF animation; and
 # keyframes in the scene, its edits and its file; and rendering the animation
 # to a sequence or a video, with fake frames.
+# Which glass is seen through which.
+add_executable(glassorder_tests tests/glassorder_tests.cpp)
+target_link_libraries(glassorder_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME glassorder_tests COMMAND glassorder_tests)
+
 foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests keyframe_tests animationrender_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)

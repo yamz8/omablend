@@ -24,14 +24,19 @@ public:
         double height = 0;
         QVector3D normal{0, 1, 0}; // Up, whichever way its face looks.
         int row = -1;              // Of the object, or -1 where there is nothing.
+        bool under = false;        // Whether its face looks down, as that of a ceiling does.
         bool found() const { return row >= 0; }
     };
 
     // shown is the scene as a frame has it, and rows those of it that are the ground.
     Ground(const QVector<SceneObject> &shown, const QVector<int> &rows);
     bool isEmpty() const { return m_surfaces.empty() && (!m_still || m_still->isEmpty()); }
-    // The highest surface at a place. A bridge hides what goes under it.
-    Spot at(double x, double z) const;
+    // The highest surface at a place, or the highest no higher than below: a bridge hides
+    // what goes under it, but for one who is there. What is solid at that height counts whole.
+    Spot at(double x, double z, double below = std::numeric_limits<double>::infinity()) const;
+    // The heights there where one can stand, highest first: the top, and under a ceiling
+    // those with so much room over them.
+    std::vector<double> floors(double x, double z, double room) const;
     // No lower than all of it over a rectangle, and seldom by more than a triangle or two;
     // below every height where there is nothing.
     double topOver(float x0, float x1, float z0, float z1) const;
@@ -63,6 +68,8 @@ private:
         return m_areas.empty() || std::any_of(m_areas.cbegin(), m_areas.cend(), [&](const Area &one) { return one.holds(x0, x1, z0, z1); });
     }
     void add(const Surface &surface);
+    double over() const; // A height over all of it.
+    Spot lookDown(double x, double z, double from) const;
     template <typename Work>
     void each(const Work &work) const {
         if (m_still)
@@ -133,7 +140,7 @@ struct GroundSlope {
     // The turn from upright to square on it, of most degrees at most.
     QQuaternion turn(double most) const;
 };
-GroundSlope slopeUnder(const Ground &ground, const QVector<QVector3D> &places);
+GroundSlope slopeUnder(const Ground &ground, const QVector<QVector3D> &places, double below = std::numeric_limits<double>::infinity());
 
 // What is said where the keys of some that were put on the ground became others, so
 // that what they were before is no longer remembered.

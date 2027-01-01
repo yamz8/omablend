@@ -24,6 +24,9 @@ Q3D.Repeater3D {
     property Q3D.Material instead: null
     // The scene's varyPictures.
     property var drawn: null
+    // A render's BehindGlass, and how many panes this is seen through.
+    property var behind: null
+    property int glassLevel: -1
 
     model: parts ?? []
     delegate: Q3D.Model {
@@ -31,6 +34,9 @@ Q3D.Repeater3D {
         required property var modelData
         readonly property var texture: worn.textured || modelData.texture.alpha ? modelData.texture : ({})
         castsShadows: worn.castsShadows
+        readonly property bool inLayer: worn.glassLevel >= 0 && modelData.transmission > 0
+        layers: inLayer ? worn.behind.own(worn.glassLevel) : Q3D.ContentLayer.Layer0
+        GlassStandIn { behind: worn.behind; level: piece.inLayer ? worn.glassLevel : -1; geometry: piece.geometry }
         geometry: MeshGeometry {
             part: piece.modelData.part
             partCount: piece.modelData.count
@@ -69,6 +75,8 @@ Q3D.Repeater3D {
             instead: worn.instead
             glowOff: worn.glowOff
             drawn: worn.drawn
+            behind: worn.behind
+            glassLevel: worn.glassLevel
         }
     }
 }

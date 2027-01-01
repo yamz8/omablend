@@ -26,6 +26,8 @@ Q3D.Node {
     property real reach: 500
     // The Backend's shadowFit: the scale the scene is drawn at, and where it is.
     property var fit: ({scale: 1})
+    // The layers it sees.
+    property int sees: Q3D.ContentLayer.LayerAll
     readonly property real unit: fit.scale
     readonly property real farthest: {
         if (fit.middle === undefined)
@@ -69,7 +71,7 @@ Q3D.Node {
         scale: Qt.vector3d(standing.stretch, 1, 1 / standing.stretch)
         Q3D.OrthographicCamera {
             id: eye
-            layers: Q3D.ContentLayer.LayerAll
+            layers: standing.sees
             rotation: standing.turned(Qt.vector3d(0, 1, 0), standing.inward * 180 / Math.PI).times(standing.turned(Qt.vector3d(0, 0, 1), -standing.aside))
             horizontalMagnification: standing.pixels / standing.height / standing.unit
             verticalMagnification: horizontalMagnification

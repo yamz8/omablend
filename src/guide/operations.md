@@ -209,6 +209,8 @@ positions in scene units, Y up; angles in degrees):
   channels: see `omablend guide formulas`. A text is a formula, `null`
   removes one.
 - `reach`: has a limb of bones bring its end to an object: see `omablend guide characters`.
+- `walk`: has a character walk or trot somewhere, and `ground` puts that on hills
+  and stairs: in the same guide.
 - `follow`: puts objects on a curve: see `omablend guide follow`.
 - `aim`: has a camera, a lamp, a head or an eye go on facing another object,
   wherever either goes: in the same guide. `lookAt` turns one once.

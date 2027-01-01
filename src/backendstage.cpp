@@ -1,5 +1,6 @@
 #include "backendparts.h"
 #include "depthoffield.h"
+#include "glassorder.h"
 #include "roomlight.h"
 #include "shownscene.h"
 #include "studiokey.h"
@@ -47,7 +48,24 @@ QVariantMap Backend::roomLight() const {
 
 bool Backend::showsGlass() const {
     return std::any_of(m_objects.cbegin(), m_objects.cend(),
-                       [](const SceneObject &object) { return object.hasMesh() && object.material.transmission > 0; });
+                       [](const SceneObject &object) {
+                           if (!object.hasMesh())
+                               return false;
+                           const QVector<MaterialPart> parts = shownParts(object);
+                           return object.material.transmission > 0
+                               || std::any_of(parts.cbegin(), parts.cend(), [](const MaterialPart &part) { return part.material.transmission > 0; });
+                       });
+}
+
+QVariantMap Backend::glassOrder() const {
+    const int row = rowOf(activeCameraId());
+    if (row < 0 || !showsGlass())
+        return {{"deepest", 0}, {"levels", QVariantMap()}};
+    const GlassOrder order = ::glassOrder(objects(), objects()[row], double(m_render.width) / std::max(1, m_render.height));
+    QVariantMap levels;
+    for (auto one = order.levels.cbegin(); order.deepest > 0 && one != order.levels.cend(); ++one)
+        levels.insert(QString::number(one.key()), one.value());
+    return {{"deepest", order.deepest}, {"levels", levels}};
 }
 
 bool Backend::showsHoles() const {

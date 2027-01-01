@@ -40,6 +40,8 @@ struct Walker {
     // Points of its underside, in its own space.
     QVector<V> points;
     float size = 0;
+    std::vector<double> ceiling; // By frame, over what height nothing is its ground; none for all.
+    double below(size_t f) const { return ceiling.empty() ? std::numeric_limits<double>::infinity() : ceiling[f]; }
     std::vector<Pose> poses; // As it was.
     std::vector<Pose> now;   // The same, or a little sooner or later where it waits.
     std::vector<QMatrix4x4> flat;
@@ -183,6 +185,8 @@ std::optional<QVector<Track>> withoutGround(const SceneObject &object, bool asIt
     }
     return tracks;
 }
+
+double degreesOf(const QQuaternion &turn) { return 2 * qRadiansToDegrees(std::acos(std::clamp(double(std::abs(turn.scalar())), 0.0, 1.0))); }
 
 SceneObject placedAs(const SceneObject &object, const Pose &pose) {
     SceneObject placed;
@@ -354,8 +358,11 @@ public:
             see(&walker);
             walker.rolls = walkerRolls(walker);
         }
-        if (m_op.value("stride").toDouble() > 0)
+        findStoreys();
+        if (m_op.value("stride").toDouble() > 0) {
             stepOut();
+            findStoreys();
+        }
         leave();
         write();
         tell();
@@ -726,6 +733,125 @@ private:
             walker->size = length > 0 ? float(length) / 3 : 0.3f;
     }
 
+    // Under a bridge and on a winding stair there are several floors over each other. Those
+    // that walk together begin on the one from which they go on with the fewest leaps, the
+    // highest where it is all the same, and stay on what a leg can reach from the one before.
+    void findStoreys() {
+        std::vector<std::vector<size_t>> groups;
+        QSet<int> taken;
+        for (int pass = 0; pass < 2; ++pass)
+            for (const Leg &leg : m_legs) {
+                const int foot = m_walkers[leg.walker].id;
+                if (taken.contains(foot))
+                    continue;
+                std::vector<size_t> group{leg.walker};
+                for (int body : std::as_const(m_body))
+                    if (const QVector<int> feet = m_feet.value(body); pass == 0 && feet.contains(foot)) {
+                        group.clear();
+                        for (size_t i = 0; i < m_walkers.size(); ++i)
+                            if (feet.contains(m_walkers[i].id))
+                                group.push_back(i);
+                        break;
+                    }
+                if (pass == 0 && group.size() < 2)
+                    continue;
+                for (size_t i : group)
+                    taken << m_walkers[i].id;
+                groups.push_back(group);
+            }
+        for (const std::vector<size_t> &group : groups) {
+            double reach = 0;
+            for (const Leg &leg : m_legs)
+                if (std::find(group.cbegin(), group.cend(), leg.walker) != group.cend())
+                    reach = std::max(reach, leg.length);
+            struct Place {
+                size_t foot;
+                int from;
+                std::vector<double> floors;
+            };
+            std::vector<Place> places;
+            for (size_t foot : group) {
+                Walker &walker = m_walkers[foot];
+                walker.ceiling.clear();
+                for (const Walker::Stand &stand : walker.stands) {
+                    const size_t f = size_t(stand.from);
+                    const QVector<V> sole = soleOf(placedBy(walker.points, walker.flat[f]), walker.low[f], walker.size);
+                    V middle = walker.stepped.empty() ? V() : walker.stepped[f];
+                    for (const V &p : sole)
+                        middle += p / float(sole.size());
+                    places.push_back({foot, stand.from, groundAt(f)->floors(double(middle.x()), double(middle.z()), 1.5 * reach)});
+                }
+            }
+            std::stable_sort(places.begin(), places.end(), [](const Place &a, const Place &b) { return a.from < b.from; });
+            const auto begin = std::find_if(places.cbegin(), places.cend(), [](const Place &place) { return !place.floors.empty(); });
+            if (begin == places.cend())
+                continue;
+            std::vector<double> best;
+            int fewest = std::numeric_limits<int>::max();
+            for (double start : begin->floors) {
+                double at = start;
+                int leaps = 0;
+                std::vector<double> heights;
+                for (const Place &place : places) {
+                    if (!place.floors.empty()) {
+                        const auto next = std::find_if(place.floors.cbegin(), place.floors.cend(), [&](double floor) { return floor <= at + reach; });
+                        const double to = next == place.floors.cend() ? place.floors.back() : *next;
+                        leaps += std::abs(to - at) > reach;
+                        at = to;
+                    }
+                    heights.push_back(at);
+                }
+                if (leaps < fewest)
+                    best = heights, fewest = leaps;
+            }
+            for (size_t foot : group) {
+                std::vector<double> &ceiling = m_walkers[foot].ceiling;
+                ceiling.assign(m_poses.size(), 0);
+                size_t f = 0;
+                double at = best.front();
+                const auto until = [&](size_t to, double height) {
+                    for (; f < to; ++f)
+                        ceiling[f] = height + 1.25 * reach;
+                };
+                bool first = true;
+                for (size_t i = 0; i < places.size(); ++i)
+                    if (places[i].foot == foot) {
+                        // In the air it is under what is over both.
+                        const auto stand = std::find_if(m_walkers[foot].stands.cbegin(), m_walkers[foot].stands.cend(), [&](const Walker::Stand &one) { return one.from == places[i].from; });
+                        until(size_t(stand->from), first ? best[i] : std::max(at, best[i]));
+                        until(size_t(stand->to) + 1, best[i]);
+                        at = best[i], first = false;
+                    }
+                until(ceiling.size(), at);
+            }
+            // Where nothing is overhead all of the ground counts, as it does for a ball.
+            if (std::none_of(group.cbegin(), group.cend(), [&](size_t foot) { return isUnder(m_walkers[foot]); }))
+                for (size_t foot : group)
+                    m_walkers[foot].ceiling.clear();
+        }
+    }
+
+    // Whether a foot ever goes under something that is over its ceiling.
+    bool isUnder(const Walker &walker) const {
+        for (size_t f = 0; f < m_poses.size(); ++f) {
+            QVector<V> points = placedBy(walker.points, walker.flat[f]);
+            for (V &p : points)
+                p += walker.stepped.empty() ? V() : walker.stepped[f];
+            V low = points.first(), high = low;
+            for (const V &p : std::as_const(points))
+                for (int i : {0, 2})
+                    low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+            const std::shared_ptr<const Ground> ground = groundAt(f);
+            const double ceiling = walker.ceiling[f];
+            if (ground->topOver(low.x(), high.x(), low.z(), high.z()) <= ceiling)
+                continue;
+            for (const V &p : fewer(points, 60))
+                if (ground->at(p.x(), p.z()).height > ceiling && ground->at(p.x(), p.z(), ceiling).height <= ceiling)
+                    return true;
+        }
+        return false;
+    }
+
     // Those that walk together, step by step in the order they are taken.
     std::vector<Walk> walks() const {
         const int frames = int(m_poses.size());
@@ -847,13 +973,17 @@ private:
 
     // Whether all of a sole is on one level: from the middle of it each place is as high
     // as the slopes there say, with no riser between.
-    bool isLevel(const QVector<V> &sole, const V &moved, double size, size_t frame) const {
+    bool isLevel(const QVector<V> &sole, const StepMove &move, double size, size_t frame, double below) const {
         const std::shared_ptr<const Ground> ground = groundAt(frame);
         V middle;
         for (const V &p : sole)
             middle += p / float(sole.size());
-        const auto at = [&](const V &p) { return ground->at(double(p.x() + moved.x()), double(p.z() + moved.z())); };
-        const auto slope = [](const Ground::Spot &spot, const V &by) {
+        const auto at = [&](const V &p) {
+            const V moved = move.by(p);
+            return ground->at(double(p.x() + moved.x()), double(p.z() + moved.z()), below);
+        };
+        const auto slope = [&](const Ground::Spot &spot, const V &along) {
+            const V by = move.turn.rotatedVector(along);
             return -(double(spot.normal.x()) * double(by.x()) + double(spot.normal.z()) * double(by.z())) / std::max(0.05, double(spot.normal.y()));
         };
         const Ground::Spot here = at(middle);
@@ -872,8 +1002,8 @@ private:
             if (known != walk->known[i].cend())
                 return *known;
             const Walk::Step &step = walk->steps[i];
-            const V moved = walk->way.between(step.along, step.along + cell * cellOf(*walk));
-            const double is = !isLevel(step.sole, moved, double(m_walkers[step.foot].size), size_t(step.from)) ? 1 : step.over.isEmpty() ? 0 : std::min(0.3, legWrong(step, moved) / walk->size);
+            const StepMove moved = walk->way.between(step.along, step.along + cell * cellOf(*walk));
+            const double is = !isLevel(step.sole, moved, double(m_walkers[step.foot].size), size_t(step.from), m_walkers[step.foot].below(size_t(step.from))) ? 1 : step.over.isEmpty() ? 0 : std::min(0.3, legWrong(step, moved) / walk->size);
             walk->known[i].insert(cell, is);
             return is;
         };
@@ -928,21 +1058,34 @@ private:
                     by.back() = last;
                 }
                 walker.stepped.assign(frames, V());
+                std::vector<QQuaternion> turns(frames);
+                const auto put = [&](size_t f, const StepMove &move) {
+                    walker.stepped[f] = move.by(walker.places[f]);
+                    turns[f] = move.turn;
+                };
                 const double reach = 2 * walk.size + 0.1 * walk.way.length();
                 for (size_t f = 0; f < frames; ++f) {
                     mean[f] += by[f] / double(walk.feet.size());
                     const double along = walk.way.nearest(walker.places[f], f, reach);
-                    walker.stepped[f] = walk.way.between(along, along + by[f]);
+                    put(f, walk.way.between(along, along + by[f]));
                 }
                 // To a hair the same for as long as it stands.
                 for (size_t i = 0; i < walk.steps.size(); ++i)
                     if (const Walk::Step &step = walk.steps[i]; step.foot == foot)
-                        std::fill(walker.stepped.begin() + step.from, walker.stepped.begin() + step.to + 1, walk.way.between(step.along, step.along + walk.by[i]));
+                        for (int f = step.from; f <= step.to; ++f)
+                            put(size_t(f), walk.way.between(step.along, step.along + walk.by[i]));
+                // Round a bend it points along the way where it is now.
+                for (size_t f = 0; f < frames; ++f)
+                    if (!turns[f].isIdentity()) {
+                        V &rotation = walker.poses[f].rotation;
+                        rotation = nearestSameTurn((turns[f] * QQuaternion::fromEulerAngles(rotation)).normalized().toEulerAngles(), f > 0 ? walker.poses[f - 1].rotation : rotation);
+                        putAt(&walker, f, walker.poses[f]);
+                    }
                 walker.steppedFirst = walker.stepped.front(), walker.steppedLast = walker.stepped.back();
             }
             // What they carry goes by as much as they do between them, evened like its height.
             const int wide = std::max(2, m_run.backend.timing().fps / 6);
-            std::vector<V> &body = m_stepped[walk.body >= 0 ? m_scene[walk.body].id : -1];
+            std::vector<StepMove> &body = m_stepped[walk.body >= 0 ? m_scene[walk.body].id : -1];
             for (int f = 0; f < int(frames); ++f) {
                 const int reach = std::min({wide, f, int(frames) - 1 - f});
                 double sum = 0;
@@ -954,7 +1097,7 @@ private:
             // Others over the same feet go with it.
             for (int id : std::as_const(m_body))
                 if (!m_stepped.contains(id) && std::any_of(walk.feet.cbegin(), walk.feet.cend(), [&](size_t foot) { return m_feet.value(id).contains(m_walkers[foot].id); })) {
-                    const std::vector<V> same = body;
+                    const std::vector<StepMove> same = body;
                     m_stepped.insert(id, same);
                     break;
                 }
@@ -964,7 +1107,8 @@ private:
     // How deep the level a foot is on is along the way, and how long the foot is.
     std::pair<double, double> roomFor(const Walk &walk, size_t i, double by) const {
         const Walk::Step &step = walk.steps[i];
-        const V ahead = walk.way.between(step.along - 0.01 * walk.size, step.along + 0.01 * walk.size).normalized();
+        const StepMove onward = walk.way.between(step.along - 0.01 * walk.size, step.along + 0.01 * walk.size);
+        const V ahead = (onward.to - onward.from).normalized();
         double low = std::numeric_limits<double>::infinity(), high = -low;
         V middle;
         for (const V &p : step.sole) {
@@ -977,7 +1121,7 @@ private:
             for (int k = 1; k <= 200; ++k) {
                 // From the middle outward, until there is a riser.
                 const QVector<V> pair{middle, middle, middle + ahead * float(way * k * 0.02 * walk.size)};
-                if (!isLevel(pair, walk.way.between(step.along, step.along + by), walk.size, size_t(step.from)))
+                if (!isLevel(pair, walk.way.between(step.along, step.along + by), walk.size, size_t(step.from), m_walkers[step.foot].below(size_t(step.from))))
                     break;
                 deep += 0.02 * walk.size;
             }
@@ -1067,13 +1211,8 @@ private:
                     if (badOf(&walk, fit(&walk, percent / 100.0)) < bad)
                         enough = percent;
                 *trouble << QString("%1 would have to change its steps by more than %2 percent to be on a tread from %3%4")
-                                .arg(name).arg(most).arg(framesSaid(bound), enough > 0 ? QString(": \"stride\": %1 does more").arg(enough) : QString(", and 50 wouldn't do either: make them otherwise"));
+                                .arg(name).arg(most).arg(framesSaid(bound), enough > 0 ? QString(": \"stride\": %1 does more").arg(enough) : QString(", and 50 wouldn't do either: have walk make the steps, with \"stride\" twice as long as a tread is deep"));
             }
-            double turns = 0;
-            for (size_t i = 0; i < walk.steps.size(); ++i)
-                turns = std::max(turns, walk.way.turn(walk.steps[i].along, walk.steps[i].along + walk.by[i]));
-            if (turns > 10)
-                *trouble << QString("%1 goes round a bend, and is as much as %2 degrees off the way it goes now, as steps are moved and not turned").arg(name).arg(turns, 0, 'f', 0);
             if (std::any_of(walk.by.cbegin(), walk.by.cend(), [&](double by) { return std::abs(by) > 0.25 * walk.size; }))
                 tellCompanions(walk, name, trouble);
         }
@@ -1142,18 +1281,21 @@ private:
     }
 
     // How far that would be in the ground.
-    double legWrong(const Walk::Step &step, const V &moved) const {
+    double legWrong(const Walk::Step &step, const StepMove &move) const {
         const std::shared_ptr<const Ground> ground = groundAt(size_t(step.from));
+        const double below = m_walkers[step.foot].below(size_t(step.from));
         double sum = 0, most = 0;
         int count = 0;
-        for (const V &p : step.sole)
-            if (const Ground::Spot spot = ground->at(double(p.x() + moved.x()), double(p.z() + moved.z())); spot.found())
+        for (const V &p : step.sole) {
+            const V moved = move.by(p);
+            if (const Ground::Spot spot = ground->at(double(p.x() + moved.x()), double(p.z() + moved.z()), below); spot.found())
                 sum += spot.height, ++count;
+        }
         if (count == 0)
             return 0;
         for (const V &p : step.over)
-            if (const V there = p + moved + V(0, float(sum / count), 0); double(p.y()) < 2 * double(m_walkers[step.foot].size))
-                most = std::max(most, inGround(*ground, there, 0));
+            if (const V there = p + move.by(p) + V(0, float(sum / count), 0); double(p.y()) < 2 * double(m_walkers[step.foot].size))
+                most = std::max(most, inGround(*ground, there, 0, below));
         return most;
     }
 
@@ -1228,7 +1370,7 @@ private:
     }
 
     // How far a leg is in the ground at a frame, at the worst.
-    double digs(const Leg &leg, const QVector<SceneObject> &scene, const QVector<Pose> &poses, const Ground *ground) const {
+    double digs(const Leg &leg, const QVector<SceneObject> &scene, const QVector<Pose> &poses, const Ground *ground, double below) const {
         double most = 0;
         const QVector<V> placed = placesOf(leg, scene, poses);
         if (!ground) {
@@ -1243,19 +1385,19 @@ private:
         const double top = ground->topOver(low.x(), high.x(), low.z(), high.z());
         for (const V &p : placed)
             if (top - double(p.y()) > most)
-                most = std::max(most, inGround(*ground, p, 0.012 * leg.length));
+                most = std::max(most, inGround(*ground, p, 0.012 * leg.length, below));
         return most;
     }
 
     // How far a place is under the ground, or nothing where it is out of that a hair to
     // the side: a calf that touches a riser is as deep under the tread as that is high.
-    static double inGround(const Ground &ground, const V &p, double hair) {
-        const Ground::Spot spot = ground.at(p.x(), p.z());
+    static double inGround(const Ground &ground, const V &p, double hair, double below) {
+        const Ground::Spot spot = ground.at(p.x(), p.z(), below);
         const double deep = spot.found() ? spot.height - double(p.y()) : 0;
         if (deep <= 0)
             return 0;
         for (int i = 0; i < 8; ++i) {
-            const Ground::Spot beside = ground.at(double(p.x()) + hair * std::cos(i * M_PI / 4), double(p.z()) + hair * std::sin(i * M_PI / 4));
+            const Ground::Spot beside = ground.at(double(p.x()) + hair * std::cos(i * M_PI / 4), double(p.z()) + hair * std::sin(i * M_PI / 4), below);
             if (beside.found() && beside.height <= double(p.y()))
                 return 0;
         }
@@ -1272,7 +1414,7 @@ private:
             for (size_t f = 0; f < frames; ++f) {
                 const QVector<Pose> poses = shownPoses(level, m_first + int(f));
                 for (size_t i = 0; i < m_legs.size(); ++i)
-                    m_levelDigs[i][f] = digs(m_legs[i], level, poses, nullptr);
+                    m_levelDigs[i][f] = digs(m_legs[i], level, poses, nullptr, 0);
             }
         }
         std::vector<std::vector<double>> in(m_legs.size(), std::vector<double>(frames, 0));
@@ -1280,7 +1422,7 @@ private:
             const QVector<Pose> poses = shownPoses(m_scene, m_first + int(f));
             const std::shared_ptr<const Ground> ground = groundAt(f);
             for (size_t i = 0; i < m_legs.size(); ++i)
-                in[i][f] = digs(m_legs[i], m_scene, poses, ground.get()) - m_levelDigs[i][f];
+                in[i][f] = digs(m_legs[i], m_scene, poses, ground.get(), m_walkers[m_legs[i].walker].below(f)) - m_levelDigs[i][f];
         }
         if (m_firstDigs.empty())
             m_firstDigs = in;
@@ -1389,7 +1531,7 @@ private:
         for (const V &p : std::as_const(points)) {
             if (top - double(p.y()) <= most.value_or(-std::numeric_limits<double>::infinity()))
                 break;
-            if (const Ground::Spot spot = ground->at(p.x(), p.z()); spot.found())
+            if (const Ground::Spot spot = ground->at(p.x(), p.z(), walker.below(f)); spot.found())
                 most = std::max(most.value_or(-std::numeric_limits<double>::infinity()), spot.height - double(p.y()));
         }
         // On the level it kept some way over it, or into it, and does so here.
@@ -1451,7 +1593,7 @@ private:
         for (V &p : placed)
             p += walker->shift[f];
         const QVector<V> sole = fewer(soleOf(placed, walker->low[f], walker->size), 60);
-        const GroundSlope slope = slopeUnder(*groundAt(f), sole);
+        const GroundSlope slope = slopeUnder(*groundAt(f), sole, walker->below(f));
         *edge = slope.edge || (slope.found > 0 && slope.found * 2 < sole.size());
         return m_op.value("tilt").toBool() && !walker->rolls ? slope.turn(m_op.value("most").toDouble(35)) : QQuaternion();
     }
@@ -1467,7 +1609,7 @@ private:
         // close after the other, and at a step there is a gap between them.
         const double none = -std::numeric_limits<double>::infinity(), size = double(walker.size);
         const auto needs = [&](const V &p) {
-            const Ground::Spot spot = groundAt(f)->at(p.x(), p.z());
+            const Ground::Spot spot = groundAt(f)->at(p.x(), p.z(), walker.below(f));
             return spot.found() ? spot.height - double(p.y()) : none;
         };
         std::vector<double> all;
@@ -1511,14 +1653,13 @@ private:
         return {};
     }
 
-    // A ball or a wheel turns over as it goes, and has no way up to be tilted from.
+    // A ball or a wheel turns over as it goes, and has no way up to be tilted from. What
+    // goes round a bend keeps the side up that was up, however far it turns.
     bool walkerRolls(const Walker &walker) const {
         double turned = 0;
-        const V first = walker.flat.front().mapVector(V(0, 1, 0)).normalized();
-        for (size_t f = 1; f < walker.flat.size(); ++f) {
-            const V b = walker.flat[f].mapVector(V(0, 1, 0)).normalized();
-            turned = std::max(turned, qRadiansToDegrees(std::acos(std::clamp(double(V::dotProduct(first, b)), -1.0, 1.0))));
-        }
+        const V up(0, 1, 0), side = QQuaternion::fromEulerAngles(walker.poses.front().rotation).inverted().rotatedVector(up);
+        for (const Pose &pose : walker.poses)
+            turned = std::max(turned, qRadiansToDegrees(std::acos(std::clamp(double(QQuaternion::fromEulerAngles(pose.rotation).rotatedVector(side).y()), -1.0, 1.0))));
         return turned > 100;
     }
 
@@ -1736,28 +1877,105 @@ private:
         return {begins && b > a + 1 ? speed(a + 1, 1) : 0, ends && b > a + 1 ? speed(b, -1) : 0};
     }
 
-    // How far what the legs carry is raised: as far as the feet are between them, evenly,
-    // and never so far that a leg has to be longer than it is.
-    std::vector<double> bodyRaise(int body, double *lowered) {
+    // How a body on more than two feet leans, frame by frame, with the ground its feet have
+    // under them: a beast goes up a hill or a stair along it, where one on two legs stays
+    // upright. None where there are no more than two, or something else turns it than keys.
+    std::vector<QQuaternion> bodyLeans(int body, const std::vector<V> &middles, const std::vector<StepMove> &stepped) const {
         const QVector<int> feet = m_feet[body];
-        const std::vector<V> stepped = m_stepped.value(body);
+        const size_t frames = m_poses.size();
+        const SceneObject &object = m_scene[m_run.rowOf(body)];
+        std::vector<const Leg *> legs;
+        for (const Leg &leg : m_legs)
+            if (feet.contains(m_walkers[leg.walker].id))
+                legs.push_back(&leg);
+        if (feet.size() < 3 || legs.size() < 3 || object.rig.drivesChannel(Channel::Rotation) || object.rig.aim.isSet())
+            return {};
+        // Under each leg the ground goes evenly from where its foot stands to where it stands
+        // next, and then is evened over a whole round of the feet, in which each has stood.
+        std::vector<std::vector<double>> under;
+        QVector<int> cycles;
+        for (const Leg *leg : legs) {
+            const Walker &walker = m_walkers[leg->walker];
+            std::vector<double> &height = under.emplace_back(walker.raise);
+            if (walker.stands.empty())
+                continue;
+            for (size_t i = 0; i + 1 < walker.stands.size(); ++i) {
+                const int from = walker.stands[i].to, to = walker.stands[i + 1].from;
+                cycles << to - walker.stands[i].from;
+                for (int f = from + 1; f < to; ++f)
+                    height[size_t(f)] = walker.raise[size_t(from)] + (walker.raise[size_t(to)] - walker.raise[size_t(from)]) * (f - from) / (to - from);
+            }
+            std::fill(height.begin(), height.begin() + walker.stands.front().from, walker.raise[size_t(walker.stands.front().from)]);
+            std::fill(height.begin() + walker.stands.back().to, height.end(), walker.raise[size_t(walker.stands.back().to)]);
+        }
+        std::sort(cycles.begin(), cycles.end());
+        const int wide = std::max(cycles.isEmpty() ? 0 : cycles[cycles.size() / 2] / 2, m_run.backend.timing().fps / 6);
+        for (std::vector<double> &height : under)
+            height = evened(height, wide);
+        std::vector<QQuaternion> leans(frames);
+        for (size_t f = 0; f < frames; ++f) {
+            // The plane that goes nearest to what is under them all.
+            double y = 0, xx = 0, xz = 0, zz = 0, xy = 0, zy = 0;
+            for (const std::vector<double> &height : under)
+                y += height[f] / double(legs.size());
+            for (size_t i = 0; i < legs.size(); ++i) {
+                const V from = movedBy(stepped, f, m_poses[f][legs[i]->start].position) - middles[f];
+                const double dx = double(from.x()), dz = double(from.z()), dy = under[i][f] - y;
+                xx += dx * dx, xz += dx * dz, zz += dz * dz, xy += dx * dy, zy += dz * dy;
+            }
+            const double wider = xx + zz, det = xx * zz - xz * xz;
+            // Legs in one row say nothing of how it lies across that.
+            if (wider < 1e-12 || det < 1e-4 * wider * wider)
+                continue;
+            leans[f] = GroundSlope{(xy * zz - zy * xz) / det, (zy * xx - xy * xz) / det}.turn(m_op.value("most").toDouble(35));
+        }
+        return leans;
+    }
+
+    static V movedBy(const std::vector<StepMove> &stepped, size_t f, const V &place) { return stepped.empty() ? place : place + stepped[f].by(place); }
+
+    // Each the mean of those about it, as many to each side.
+    static std::vector<double> evened(const std::vector<double> &values, int reach) {
+        const int frames = int(values.size());
+        std::vector<double> even(values.size());
+        for (int f = 0; f < frames; ++f) {
+            double sum = 0;
+            for (int g = f - reach; g <= f + reach; ++g)
+                sum += values[size_t(std::clamp(g, 0, frames - 1))];
+            even[size_t(f)] = sum / (2 * reach + 1);
+        }
+        return even;
+    }
+
+    // How what the legs carry is moved.
+    struct Carried {
+        std::vector<double> raise;
+        std::vector<V> middles;          // Between its legs, about which it leans.
+        std::vector<QQuaternion> leans; // Or none at all.
+        double lowered = 0;
+    };
+
+    // It is raised as far as the feet are between them, evenly, and never so far that a
+    // leg has to be longer than it is.
+    Carried carry(int body) {
+        const QVector<int> feet = m_feet[body];
+        const std::vector<StepMove> stepped = m_stepped.value(body);
         const int frames = int(m_poses.size());
-        std::vector<double> raise(size_t(frames), 0), low(size_t(frames), 0);
+        Carried all;
+        std::vector<double> &raise = all.raise, low(size_t(frames), 0);
+        raise.assign(size_t(frames), 0);
+        all.middles.assign(size_t(frames), V());
+        const auto legs = std::count_if(m_legs.cbegin(), m_legs.cend(), [&](const Leg &leg) { return feet.contains(m_walkers[leg.walker].id); });
+        for (const Leg &leg : m_legs)
+            if (feet.contains(m_walkers[leg.walker].id))
+                for (size_t f = 0; f < size_t(frames); ++f)
+                    all.middles[f] += movedBy(stepped, f, m_poses[f][leg.start].position) / float(legs);
+        all.leans = bodyLeans(body, all.middles, stepped);
         for (size_t f = 0; f < size_t(frames); ++f)
             for (const Walker &walker : m_walkers)
                 if (feet.contains(walker.id))
                     raise[f] += walker.raise[f] / double(feet.size());
         const int wide = std::max(2, m_run.backend.timing().fps / 6);
-        const auto evened = [&](const std::vector<double> &values, int reach) {
-            std::vector<double> even(values.size());
-            for (int f = 0; f < frames; ++f) {
-                double sum = 0;
-                for (int g = f - reach; g <= f + reach; ++g)
-                    sum += values[size_t(std::clamp(g, 0, frames - 1))];
-                even[size_t(f)] = sum / (2 * reach + 1);
-            }
-            return even;
-        };
         raise = evened(raise, wide);
         for (const Leg &leg : m_legs) {
             QVector<int> tooFar;
@@ -1765,15 +1983,16 @@ private:
             if (!feet.contains(walker.id))
                 continue;
             for (size_t f = 0; f < size_t(frames); ++f) {
-                const V start = m_poses[f][leg.start].position + (stepped.empty() ? V() : stepped[f]), was = walker.flat[f].map(leg.place);
+                const V upright = movedBy(stepped, f, m_poses[f][leg.start].position), was = walker.flat[f].map(leg.place);
+                const V start = all.leans.empty() ? upright : all.middles[f] + all.leans[f].rotatedVector(upright - all.middles[f]);
                 const V end = walker.places[f] + walker.tilt[f].rotatedVector(was - walker.places[f]) + walker.shift[f] + V(0, float(walker.raise[f]), 0);
                 // How high its upper end may be for the leg not to be quite straight.
-                const auto highest = [&](const V &foot) {
+                const auto highest = [&](const V &foot, const V &start) {
                     const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.995 * leg.length;
                     return aside < length ? double(foot.y()) + std::sqrt(length * length - aside * aside) - double(start.y()) : -std::numeric_limits<double>::infinity();
                 };
                 // Where it was too short on level ground too, it is so by no more.
-                const double before = std::min(0.0, highest(matrixOf(m_scene[walker.row], walker.poses[f]).map(leg.place) + (stepped.empty() ? V() : stepped[f]))), room = highest(end);
+                const double before = std::min(0.0, highest(movedBy(stepped, f, matrixOf(m_scene[walker.row], m_poses[f][walker.row]).map(leg.place)), upright)), room = highest(end, start);
                 if (!std::isfinite(room) || !std::isfinite(before)) {
                     if (std::isfinite(before))
                         tooFar << m_first + int(f);
@@ -1794,15 +2013,15 @@ private:
         held = evened(held, around);
         for (size_t f = 0; f < size_t(frames); ++f) {
             raise[f] -= held[f];
-            *lowered = std::max(*lowered, held[f]);
+            all.lowered = std::max(all.lowered, held[f]);
         }
-        return raise;
+        return all;
     }
 
     struct Goal {
         int id = 0, row = -1;
         std::vector<Pose> poses; // As it is to be shown.
-        double tight = 0, lowered = 0;
+        double tight = 0, lowered = 0, leans = 0;
         const Walker *walker = nullptr;
         bool turns = false;
     };
@@ -1863,12 +2082,25 @@ private:
             for (int id : std::as_const(m_body)) {
                 Goal goal;
                 goal.id = id, goal.row = m_run.rowOf(id), goal.tight = length > 0 ? 0.006 * length : 0.003;
-                const std::vector<double> raise = bodyRaise(id, &goal.lowered);
-                for (size_t f = 0; f < raise.size(); ++f) {
+                const Carried all = carry(id);
+                goal.lowered = all.lowered;
+                for (size_t f = 0; f < all.raise.size(); ++f) {
                     Pose pose = m_poses[f][goal.row];
-                    pose.position.setY(float(double(pose.position.y()) + raise[f]));
-                    if (m_stepped.contains(id))
-                        pose.position += m_stepped[id][f];
+                    if (m_stepped.contains(id)) {
+                        const StepMove &move = m_stepped[id][f];
+                        pose.position += move.by(pose.position);
+                        if (!move.turn.isIdentity()) {
+                            goal.turns = true;
+                            pose.rotation = nearestSameTurn((move.turn * QQuaternion::fromEulerAngles(pose.rotation)).normalized().toEulerAngles(), goal.poses.empty() ? pose.rotation : goal.poses.back().rotation);
+                        }
+                    }
+                    if (!all.leans.empty() && !all.leans[f].isIdentity()) {
+                        goal.turns = true;
+                        goal.leans = std::max(goal.leans, degreesOf(all.leans[f]));
+                        pose.position = all.middles[f] + all.leans[f].rotatedVector(pose.position - all.middles[f]);
+                        pose.rotation = nearestSameTurn((all.leans[f] * QQuaternion::fromEulerAngles(pose.rotation)).normalized().toEulerAngles(), goal.poses.empty() ? pose.rotation : goal.poses.back().rotation);
+                    }
+                    pose.position.setY(float(double(pose.position.y()) + all.raise[f]));
                     goal.poses.push_back(pose);
                 }
                 goals.push_back(goal);
@@ -1949,7 +2181,7 @@ private:
                 key.value = turns[size_t(key.frame - m_first)];
             if (turned.keys.isEmpty()) {
                 all.clear();
-                for (const Walker::Stand &stand : walker->stands)
+                for (const Walker::Stand &stand : walker ? walker->stands : std::vector<Walker::Stand>())
                     for (int f : {stand.from, stand.to})
                         setKey(&all, Channel::Rotation, m_first + f, turns[size_t(f)], Ease::Through);
                 if (all.isEmpty())
@@ -1987,7 +2219,7 @@ private:
         if (walker) {
             double leans = 0;
             for (const QQuaternion &tilt : walker->tilt)
-                leans = std::max(leans, 2 * qRadiansToDegrees(std::acos(std::clamp(double(std::abs(tilt.scalar())), 0.0, 1.0))));
+                leans = std::max(leans, degreesOf(tilt));
             const auto [least, most] = std::minmax_element(walker->raise.begin(), walker->raise.end());
             said.insert("stands", int(walker->stands.size()));
             said.insert("raised", QJsonArray{std::round(*least * 1e4) / 1e4, std::round(*most * 1e4) / 1e4});
@@ -1998,6 +2230,8 @@ private:
                 said.insert("onEdge", framesJson(walker->onEdge));
         } else {
             said.insert("lowered", std::round(goal.lowered * 1e4) / 1e4);
+            if (goal.leans > 0)
+                said.insert("tilted", std::round(goal.leans * 10) / 10);
         }
         return said;
     }
@@ -2069,7 +2303,7 @@ private:
     double m_level = 0;
     QStringList m_trouble;
     std::vector<Walk> m_walks;
-    QHash<int, std::vector<V>> m_stepped; // By body, how far it is moved along its way at each frame.
+    QHash<int, std::vector<StepMove>> m_stepped; // By body, how far it is moved along its way at each frame.
     QHash<int, V> m_ends;                 // By row, where each is at the last frame.
     QMap<int, QString> m_lifted;          // By leg, what is said of its being lifted.
     std::vector<std::vector<double>> m_firstDigs; // The same in the ground, before a foot is lifted for it.

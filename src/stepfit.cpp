@@ -1,6 +1,5 @@
 #include "stepfit.h"
 
-#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,6 +8,8 @@ using V = QVector3D;
 
 namespace {
 V level(const V &v) { return {v.x(), 0, v.z()}; }
+// Turned about Y, by radians.
+V bent(const V &v, double by) { return QQuaternion::fromAxisAndAngle(0, 1, 0, float(by * 180 / M_PI)).rotatedVector(v); }
 } // namespace
 
 StepWay::StepWay(const std::vector<V> &places, int cycle) {
@@ -38,20 +39,31 @@ StepWay::StepWay(const std::vector<V> &places, int cycle) {
         m_along.push_back(m_along.back() + (m_straight ? std::max(0.0, double(V::dotProduct(step, ahead))) : double(step.length())));
     }
     m_begins = m_ends = ahead;
-    if (m_straight)
+    if (m_straight || length() <= 0)
         return;
-    const double some = 0.05 * length();
-    m_begins = (placeAt(some) - m_places.front()).normalized();
-    m_ends = (m_places.back() - placeAt(length() - some)).normalized();
+    // Before and after it, it goes on bending as it does there: who walks round a post and
+    // takes longer steps goes farther round it, and not off at the end.
+    const double some = 0.1 * length();
+    const auto bend = [&](const V &from, const V &to) { return double(std::atan2(from.z() * to.x() - from.x() * to.z(), V::dotProduct(from, to))) / some; };
+    const auto chord = [&](double from) { return placeAt(from + some) - placeAt(from); };
+    m_bendsFirst = bend(chord(0), chord(some)), m_bendsLast = bend(chord(length() - 2 * some), chord(length() - some));
+    m_begins = bent(chord(0).normalized(), -m_bendsFirst * some / 2), m_ends = bent(chord(length() - some).normalized(), m_bendsLast * some / 2);
 }
 
 V StepWay::placeAt(double along) const {
     if (m_places.empty())
         return {};
-    if (m_straight || along <= 0)
+    if (m_straight)
         return m_places.front() + m_begins * float(along);
+    // Along an arc, by its chord.
+    const auto beyond = [](const V &from, const V &ahead, double bends, double by) {
+        const double half = bends * by / 2;
+        return from + bent(ahead, half) * float(by * (std::abs(half) < 1e-6 ? 1 : std::sin(half) / half));
+    };
+    if (along <= 0)
+        return beyond(m_places.front(), m_begins, m_bendsFirst, along);
     if (along >= length())
-        return m_places.back() + m_ends * float(along - length());
+        return beyond(m_places.back(), m_ends, m_bendsLast, along - length());
     const size_t after = size_t(std::lower_bound(m_along.cbegin(), m_along.cend(), along) - m_along.cbegin());
     const double from = m_along[after - 1], to = m_along[after];
     return m_places[after - 1] + (m_places[after] - m_places[after - 1]) * float((along - from) / std::max(1e-12, to - from));
@@ -62,10 +74,13 @@ V StepWay::headingAt(double along) const {
     return (placeAt(along + some) - placeAt(along - some)).normalized();
 }
 
-double StepWay::turn(double from, double to) const {
-    if (m_straight || length() <= 0)
-        return 0;
-    return qRadiansToDegrees(std::acos(std::clamp(double(V::dotProduct(headingAt(from), headingAt(to))), -1.0, 1.0)));
+StepMove StepWay::between(double from, double to) const {
+    StepMove move{placeAt(from), placeAt(to), {}, false};
+    if (m_straight || length() <= 0 || from == to)
+        return move;
+    move.turn = QQuaternion::rotationTo(headingAt(from), headingAt(to));
+    move.turns = true;
+    return move;
 }
 
 double StepWay::nearest(const V &place, size_t frame, double reach) const {
@@ -80,13 +95,14 @@ double StepWay::nearest(const V &place, size_t frame, double reach) const {
             best = off, found = from + (to - from) * double(t);
     };
     const double low = m_along[frame] - reach, high = m_along[frame] + reach;
-    if (low < 0)
-        look(low, 0);
+    // In pieces, as it may bend there.
+    for (int i = 0; low < 0 && i < 8; ++i)
+        look(low * (i + 1) / 8, low * i / 8);
     for (size_t f = 1; f < m_along.size(); ++f)
         if (m_along[f] > m_along[f - 1] && m_along[f] >= low && m_along[f - 1] <= high)
             look(m_along[f - 1], m_along[f]);
-    if (high > length())
-        look(length(), high);
+    for (int i = 0; high > length() && i < 8; ++i)
+        look(length() + (high - length()) * i / 8, length() + (high - length()) * (i + 1) / 8);
     return found;
 }
 

@@ -173,6 +173,78 @@ QJsonArray flight(double z, double tread, double rise, int count, double landing
     block(top + landing + (count - 1) * tread, top + landing + 30);
     return list;
 }
+// A way from above, by how far along it is: where, and how many degrees round from +Z.
+struct Spot {
+    double x = 0, z = 0, turn = 0;
+};
+using Way = std::function<Spot(double)>;
+// Round to the left about a middle beside it, from straight ahead on.
+Way roundAbout(double radius) {
+    return [=](double along) { return Spot{radius * (1 - std::cos(along / radius)), radius * std::sin(along / radius), qRadiansToDegrees(along / radius)}; };
+}
+struct Paw {
+    QString name;
+    double side = 0, ahead = 0, phase = 0;
+};
+// A walk of a stride a cycle along a way, each foot half the time on the ground. The
+// targets are bones along +Z, and so is the body, unless it is upright.
+QJsonArray paced(const QVector<Paw> &paws, const QString &body, QVector3D rest, bool upright, double stride, int cycle, int cycles, const Way &way) {
+    QJsonArray list;
+    const auto keyed = [&](const QString &name, const QVector<std::array<double, 5>> &at, bool up) {
+        QJsonArray places, turns;
+        for (const auto &[frame, side, height, along, steep] : at) {
+            const Spot spot = way(along);
+            const double turn = qDegreesToRadians(spot.turn);
+            places << QJsonObject{{"frame", frame}, {"value", QJsonArray{spot.x + side * std::cos(turn), height, spot.z - side * std::sin(turn)}}};
+            turns << QJsonObject{{"frame", frame}, {"value", up ? QJsonArray{0, spot.turn, 0} : QJsonArray{-90 - steep, 180 + spot.turn, 0}}};
+        }
+        list << QJsonObject{{"op", "key"}, {"object", name}, {"channel", "position"}, {"ease", "through"}, {"keys", places}}
+             << QJsonObject{{"op", "key"}, {"object", name}, {"channel", "rotation"}, {"ease", "through"}, {"keys", turns}};
+    };
+    const int last = 1 + cycle * cycles;
+    for (const Paw &paw : paws) {
+        QVector<std::array<double, 5>> at;
+        for (int k = -1; k <= cycles; ++k) {
+            const double from = 1 + cycle * (k + paw.phase), along = stride * (k + paw.phase + 0.25) + paw.ahead;
+            for (const auto &[frame, height, on] : {std::array<double, 3>{from, 0, 0}, {from + cycle / 2, 0, 0}, {from + cycle * 3 / 4, 0.12 * stride, stride / 2}})
+                if (frame >= 1 && frame <= last)
+                    at << std::array<double, 5>{frame, paw.side, height, along + on, 0};
+        }
+        keyed(paw.name, at, false);
+    }
+    QVector<std::array<double, 5>> at;
+    for (int k = 0; k <= 4 * cycles; ++k)
+        at << std::array<double, 5>{1.0 + cycle * k / 4, double(rest.x()), double(rest.y()), stride * k / 4 + double(rest.z()), 0};
+    keyed(body, at, upright);
+    return list + ops(QString("[{'op': 'scene', 'first': 1, 'last': %1, 'fps': 24}]").arg(last));
+}
+// The guide's walker along a way.
+QJsonArray walkAlong(const Way &way, int cycles) {
+    QJsonArray list;
+    for (const QJsonValue &op : walker())
+        if (op["op"].toString() != "pose")
+            list << op;
+    return list + paced({{"Step.L", 0.18, 0.25, 0}, {"Step.R", -0.18, 0.25, 0.5}}, "Hips", {0, 0.74f, 0}, true, 1, 24, cycles, way);
+}
+
+// A beast on four legs that trots straight on.
+QJsonArray beast(int cycles) {
+    QJsonArray list = ops("[{'op': 'skeleton', 'bones': [{'name': 'Back', 'head': [0, 0.5, -0.35], 'tail': [0, 0.5, 0.35]}]},"
+                          "{'op': 'add', 'kind': 'cube', 'name': 'Trunk', 'position': [0, 0.61, 0], 'scale': [0.16, 0.16, 0.8], 'parent': 'Back'}]");
+    QVector<Paw> paws;
+    for (const QString &leg : {QString("FL"), QString("FR"), QString("HL"), QString("HR")}) {
+        const double x = leg.endsWith('L') ? 0.1 : -0.1, z = leg.startsWith('F') ? 0.28 : -0.28, bend = leg.startsWith('F') ? -0.07 : 0.07;
+        list = list + ops(QString("[{'op': 'skeleton', 'parent': 'Back', 'bones': [{'name': 'Upper.%1', 'head': [%2, 0.48, %3], 'tail': [%2, 0.27, %4]},"
+                                  "{'name': 'Lower.%1', 'parent': 'Upper.%1', 'tail': [%2, 0.05, %3]}, {'name': 'Paw.%1', 'parent': 'Lower.%1', 'tail': [%2, 0.02, %5]}]},"
+                                  "{'op': 'skeleton', 'bones': [{'name': 'Aim.%1', 'head': [%2, 0, %5], 'tail': [%2, 0, %6]}]},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Pad.%1', 'position': [%2, 0.025, %7], 'scale': [0.06, 0.05, 0.1], 'parent': 'Paw.%1'},"
+                                  "{'op': 'reach', 'object': 'Paw.%1', 'target': 'Aim.%1', 'turn': true}]")
+                              .arg(leg).arg(x).arg(z).arg(z + bend).arg(z + 0.07).arg(z + 0.15).arg(z + 0.02));
+        paws << Paw{"Aim." + leg, x, z + 0.07, leg == "FL" || leg == "HR" ? 0.0 : 0.5};
+    }
+    return list + paced(paws, "Back", {0, 0.47f, -0.35f}, false, 0.6, 16, cycles, [](double along) { return Spot{0, along, 0}; });
+}
+
 const QString undo = "[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]";
 const QString feet = "{'op': 'ground', 'objects': ['Step.L', 'Step.R'], ";
 } // namespace
@@ -291,17 +363,68 @@ private slots:
             QVERIFY2(scene.over("Walker", frame, hill) > -0.03, qPrintable(QString("%1 at %2").arg(scene.over("Walker", frame, hill)).arg(frame)));
     }
 
+    // Feet that go round a bend turn by more than a half turn, and are no wheels for it.
+    void aBendOnASlopeIsNoBall() {
+        Scene scene;
+        QVERIFY2(scene.apply(walkAlong(roundAbout(1.5), 5) + field("Hill", [](double, double z) { return 0.3 * z; }, -4, 6, 20)), qPrintable(scene.error));
+        QVERIFY2(scene.apply("[" + feet + "'on': ['Hill'], 'tilt': true}]"), qPrintable(scene.error));
+        QVERIFY2(!words(scene, "said").contains("turns over"), qPrintable(words(scene, "said")));
+        const QVector3D up = QVector3D(0, 1, -0.3f).normalized();
+        for (int frame = 5; frame <= 120; frame += 24) {
+            // The sole was level at rest, where its own Z looked down or up.
+            const QQuaternion rest = QQuaternion::fromEulerAngles(scene.named("Step.L").rotation), now = QQuaternion::fromEulerAngles(scene.at("Step.L", frame).rotation);
+            QVERIFY2(QVector3D::dotProduct((now * rest.inverted()).rotatedVector({0, 1, 0}), up) > 0.999f, qPrintable(QString::number(frame)));
+        }
+    }
+
+    // A beast goes up a hill along it. Level, its forelegs were folded up until they
+    // turned over, and its hind legs had to be longer than they are.
+    void aBeastLeansWithTheGround() {
+        const QString paws = "[{'op': 'ground', 'objects': ['Aim.FL', 'Aim.FR', 'Aim.HL', 'Aim.HR'], 'on': ['Hill']";
+        const auto lean = [](const Scene &scene, int frame) {
+            const QQuaternion rest = QQuaternion::fromEulerAngles(scene.named("Back").rotation), now = QQuaternion::fromEulerAngles(scene.at("Back", frame).rotation);
+            return qRadiansToDegrees(std::asin(double((now * rest.inverted()).rotatedVector({0, 0, 1}).y())));
+        };
+        Scene flat, scene, level;
+        QVERIFY2(flat.apply(beast(6)), qPrintable(flat.error));
+        QVERIFY2(scene.apply(beast(6) + field("Hill", [](double, double z) { return 0.45 * std::max(0.0, z); })), qPrintable(scene.error));
+        QVERIFY2(scene.apply(paws + ", 'tilt': true}]"), qPrintable(scene.error));
+        QVERIFY2(std::abs(lean(scene, 70) - qRadiansToDegrees(std::atan(0.45))) < 1.5, qPrintable(QString::number(lean(scene, 70))));
+        QVERIFY(std::abs(scene.last["grounded"].toArray().last()["tilted"].toDouble() - qRadiansToDegrees(std::atan(0.45))) < 1.5);
+        QVERIFY2(!kinds(scene).contains("jerks") && !kinds(scene).contains("slides") && !kinds(scene).contains("hovers"), said(scene));
+        for (const char *name : {"Upper.FL", "Upper.FR", "Upper.HL", "Upper.HR"})
+            for (int frame = 2; frame <= 97; ++frame) {
+                const QQuaternion before = QQuaternion::fromEulerAngles(scene.at(name, frame - 1).rotation), now = QQuaternion::fromEulerAngles(scene.at(name, frame).rotation);
+                QVERIFY2(std::abs(QQuaternion::dotProduct(before, now)) > 0.93f, qPrintable(QString("%1 turns over at %2").arg(name).arg(frame)));
+            }
+        // No more than it may, and not at all on the level.
+        QVERIFY(scene.apply(paws + ", 'most': 10}]"));
+        QVERIFY2(std::abs(lean(scene, 70) - 10) < 0.5, qPrintable(QString::number(lean(scene, 70))));
+        QVERIFY(level.apply(beast(6) + field("Hill", [](double, double) { return 0.5; })) && level.apply(paws + "}]"));
+        QVERIFY(trackFor(level.named("Back").tracks, Channel::Rotation)->keys == trackFor(flat.named("Back").tracks, Channel::Rotation)->keys);
+        // And undone it is as it was.
+        QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['Aim.FL'], 'undo': true}]"));
+        for (const char *name : {"Back", "Aim.FL", "Aim.HR"})
+            QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
+    }
+
     void theGuidesExample() {
-        // Both of the guide's lists as they are printed there, one after the other.
+        // The guide's lists as they are printed there: its walker, put on a hill, and a
+        // walk made for it.
         QFile file(QFINDTESTDATA("../src/guide/characters.md"));
         QVERIFY(file.open(QFile::ReadOnly));
         const QStringList blocks = QString::fromUtf8(file.readAll()).split("```");
         Scene scene;
-        QVERIFY(blocks.size() >= 5 && blocks[1].startsWith("json") && blocks[3].startsWith("json"));
+        QVERIFY(blocks.size() >= 7 && blocks[1].startsWith("json") && blocks[3].startsWith("json") && blocks[5].startsWith("json"));
         QVERIFY2(scene.apply(ops(blocks[1].mid(4))), qPrintable(scene.error));
-        QVERIFY2(scene.apply(ops(blocks[3].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
+        QVERIFY2(scene.apply(ops(blocks[5].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
         QVERIFY(scene.at("Step.L", 25).position.y() > scene.at("Step.L", 1).position.y() + 0.1f);
         QVERIFY2(kinds(scene).isEmpty(), said(scene));
+        Scene goes;
+        QVERIFY(goes.apply(ops(blocks[1].mid(4))));
+        QVERIFY2(goes.apply(ops(blocks[3].mid(4))), qPrintable(goes.error));
+        QVERIFY(goes.apply(QString("[{'op': 'scene', 'last': %1}]").arg(goes.last["walk"].toObject()["frames"][1].toInt())));
+        QVERIFY2(kinds(goes).isEmpty(), said(goes));
     }
 
     void aWalkUpStairs() {
@@ -400,6 +523,149 @@ private slots:
         QVERIFY(scene.apply(undo));
         for (const char *name : {"Step.L", "Step.R", "Hips"})
             QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
+    }
+
+    // Up stairs that wind round a post, over themselves at the end: each foot is on one
+    // tread, as far from the post as it was, and points along the way there.
+    void stepsRoundAWindingStair() {
+        const double radius = 2.2;
+        // It walks round the post at the origin from +Z on, over to +X.
+        const Way way = [=](double along) { const double turn = (along - 0.3) / radius; return Spot{radius * std::sin(turn), radius * std::cos(turn), qRadiansToDegrees(turn) + 90}; };
+        Scene scene;
+        QVERIFY2(scene.apply(walkAlong(way, 16) + ops("[{'op': 'add', 'kind': 'cube', 'name': 'Stairs', 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:spiral_stairs',"
+            "'inputs': {'steps': 32, 'rise': 0.15, 'radius': 3.2, 'degrees': 15.5, 'rail': 0}}]}]")), qPrintable(scene.error));
+        QVERIFY2(scene.apply("[" + feet + "'on': ['Stairs'], 'stride': 30}]"), qPrintable(scene.error));
+        const QJsonArray unfitted = scene.last["steps"][0]["unfitted"].toArray();
+        QVERIFY2(unfitted.isEmpty() || unfitted.last().toInt() < 14, qPrintable(words(scene, "trouble")));
+        for (const QString &name : {QString("Step.L"), QString("Step.R")}) {
+            double before = 0;
+            for (int stand = 1; stand < 16; ++stand) {
+                const int from = (name == "Step.L" ? 1 : 13) + 24 * stand;
+                QVERIFY(strays(scene, name, from, from + 12) < 2e-3);
+                const QVector3D at = scene.at(name, from + 4).position;
+                const double turn = qRadiansToDegrees(std::atan2(double(at.x()), double(at.z()))), out = std::hypot(double(at.x()), double(at.z()));
+                // The last go farther round than the walk did, where its way is a guess.
+                QVERIFY2(std::abs(out - radius - (name == "Step.L" ? -0.18 : 0.18)) < 0.1, qPrintable(QString("%1 at %2: %3 from the post").arg(name).arg(from).arg(out)));
+                const QVector3D ahead = QQuaternion::fromEulerAngles(scene.at(name, from + 4).rotation).rotatedVector({0, 1, 0});
+                const double off = std::remainder(qRadiansToDegrees(std::atan2(double(ahead.x()), double(ahead.z()))) - turn - 90, 360);
+                QVERIFY2(std::abs(off) < 4, qPrintable(QString("%1 at %2 is %3 degrees off").arg(name).arg(from).arg(off)));
+                // Higher each time, by one tread or so, also where there is another turn overhead.
+                const double rise = double(at.y()) - before;
+                QVERIFY2(stand == 1 || (rise > 0.05 && rise < 0.5), qPrintable(QString("%1 at %2 goes up %3").arg(name).arg(from).arg(rise)));
+                const double tread = double(at.y()) / 0.15;
+                QVERIFY2(std::abs(tread - std::round(tread)) < 0.03, qPrintable(QString("%1 at %2 is at %3").arg(name).arg(from).arg(at.y())));
+                before = double(at.y());
+            }
+        }
+        QVERIFY2(!kinds(scene).contains("jumps") && !kinds(scene).contains("slides"), said(scene));
+    }
+
+    // The walk operation makes what was keyed by hand above, for any number of feet.
+    void aWalkIsMade() {
+        const auto unkeyed = [](const QJsonArray &list) {
+            QJsonArray still;
+            for (const QJsonValue &op : list)
+                if (op["op"].toString() != "pose" && op["op"].toString() != "key")
+                    still << op;
+            return still + ops("[{'op': 'add', 'kind': 'cube', 'name': 'Yard', 'position': [0, -0.5, 0], 'scale': [30, 1, 30]}]");
+        };
+        struct Case {
+            QJsonArray figure;
+            QString body, gait;
+            QStringList feet;
+        };
+        const QStringList paws{"Aim.FL", "Aim.FR", "Aim.HL", "Aim.HR"};
+        for (const Case &one : {Case{unkeyed(walker()), "Hips", "walk", {"Step.L", "Step.R"}}, Case{unkeyed(beast(1)), "Back", "walk", paws}, Case{unkeyed(beast(1)), "Back", "trot", paws}}) {
+            Scene scene;
+            QVERIFY2(scene.apply(one.figure), qPrintable(scene.error));
+            Scene rest;
+            QVERIFY(rest.apply(one.figure));
+            QVERIFY2(scene.apply(QString("[{'op': 'walk', 'object': '%1', 'gait': '%2', 'points': [[0, 3], [2, 5]]}]").arg(one.body, one.gait)), qPrintable(scene.error));
+            const QJsonObject walk = scene.last["walk"].toObject();
+            QCOMPARE(walk["feet"].toArray().size(), one.feet.size());
+            const int last = walk["frames"][1].toInt();
+            QVERIFY(last > scene.backend.timing().last && words(scene, "said").contains(QString("\"last\": %1").arg(last)));
+            QVERIFY(scene.apply(QString("[{'op': 'scene', 'first': 1, 'last': %1}]").arg(last)));
+            for (const char *bad : {"slides", "jerks", "short", "hovers"})
+                QVERIFY2(!kinds(scene).contains(bad), said(scene));
+            // It sets off as it stands, and comes to stand the same way, turned.
+            const QQuaternion turn = QQuaternion::fromEulerAngles(scene.at(one.body, last).rotation) * QQuaternion::fromEulerAngles(rest.at(one.body, 1).rotation).inverted();
+            const QVector3D ahead = turn.rotatedVector({0, 0, 1});
+            QVERIFY(ahead.x() > 0.6f && ahead.z() > 0.3f);
+            for (const QString &foot : one.feet) {
+                QVERIFY((scene.at(foot, 1).position - rest.at(foot, 1).position).length() < 1e-4f);
+                const QVector3D off = turn.rotatedVector(rest.at(foot, 1).position - rest.at(one.body, 1).position), is = scene.at(foot, last).position - scene.at(one.body, last).position;
+                QVERIFY2(std::hypot(is.x() - off.x(), is.z() - off.z()) < 0.01, qPrintable(foot));
+            }
+            // At any time enough of them stand, and over the whole walk each has gone.
+            size_t fewest = 9;
+            for (int frame = 2; frame <= last; ++frame) {
+                size_t stand = 0;
+                for (const QString &foot : one.feet)
+                    stand += (scene.at(foot, frame).position - scene.at(foot, frame - 1).position).length() < 1e-4f;
+                fewest = std::min(fewest, stand);
+            }
+            QCOMPARE(fewest, size_t(one.feet.size() == 2 ? 1 : 2));
+            // Another begins where that ended, and what came before is kept.
+            const QVector<Track> had = scene.named(one.feet[0]).tracks;
+            const Pose stood = scene.at(one.feet[0], last);
+            QVERIFY2(scene.apply(QString("[{'op': 'walk', 'object': '%1', 'points': [[4, 5]], 'frame': %2}]").arg(one.body).arg(last)), qPrintable(scene.error));
+            QVERIFY((scene.at(one.feet[0], last).position - stood.position).length() < 0.02f && (scene.at(one.feet[0], last).rotation - stood.rotation).length() < 1);
+            QVERIFY(scene.named(one.feet[0]).tracks[0].keys.first().value == had[0].keys.first().value && scene.named(one.feet[0]).tracks[0].keys.size() > had[0].keys.size());
+        }
+
+        // As fast, and with steps as long, as asked for.
+        Scene scene;
+        QVERIFY(scene.apply(unkeyed(walker()) + ops("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 6]], 'speed': 0.9, 'stride': 0.8}]")));
+        QCOMPARE(scene.last["walk"].toObject()["stride"].toDouble(), 0.8);
+        QVERIFY(std::abs(scene.last["walk"].toObject()["speed"].toDouble() - 0.9) < 1e-3);
+        const QVector3D went = scene.at("Hips", 90).position - scene.at("Hips", 66).position;
+        QVERIFY2(std::abs(went.z() - 0.9f) < 0.02f, qPrintable(QString::number(went.z())));
+
+        // Twice round a ring, without spinning back where the circle closes.
+        QVERIFY(scene.apply("[{'op': 'curve', 'name': 'Ring', 'points': [[0, 0, 0], [3, 0, 3], [0, 0, 6], [-3, 0, 3]], 'closed': true, 'radius': 0.01}, {'op': 'walk', 'object': 'Hips', 'path': 'Ring'}]"));
+        const int round = scene.last["walk"].toObject()["frames"][1].toInt();
+        QVERIFY2(scene.apply(QString("[{'op': 'walk', 'object': 'Hips', 'path': 'Ring', 'frame': %1}, {'op': 'scene', 'last': %2}]").arg(round).arg(2 * round)), qPrintable(scene.error));
+        for (int frame = 2; frame < 2 * round - 1; ++frame)
+            QVERIFY2(std::abs(scene.at("Hips", frame).rotation.y() - scene.at("Hips", frame - 1).rotation.y()) < 20, qPrintable(QString::number(frame)));
+        QVERIFY(std::abs(std::abs(scene.at("Hips", 2 * round - 1).rotation.y() - scene.at("Hips", 1).rotation.y()) - 720) < 30);
+
+        // What it can't do, it says, and nothing is changed.
+        const auto refused = [&](const QString &op, const char *why) {
+            Scene other;
+            const bool made = other.apply(unkeyed(walker())) && other.apply(op);
+            if (made || !other.error.contains(why))
+                qWarning() << other.error;
+            return !made && other.error.contains(why);
+        };
+        QVERIFY(refused("[{'op': 'walk', 'object': 'Hips'}]", "points"));
+        QVERIFY(refused("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 2]], 'gait': 'hop'}]", "trot"));
+        QVERIFY(refused("[{'op': 'walk', 'object': 'Yard', 'points': [[0, 2]]}]", "reaches for"));
+        QVERIFY(refused("[{'op': 'set', 'object': 'Step.L', 'parent': 'Hips'}, {'op': 'walk', 'object': 'Hips', 'points': [[0, 2]]}]", "Step.L"));
+    }
+
+    // Steps as long as two treads are deep, so that one foot after the other takes the
+    // next, on stairs where the walk of every day would land on edges.
+    void aWalkMadeForStairs() {
+        QJsonArray figure;
+        for (const QJsonValue &op : walker())
+            if (op["op"].toString() != "pose")
+                figure << op;
+        Scene scene;
+        QVERIFY2(scene.apply(figure + flight(1.3, 0.45, 0.12, 6, 1.35) + ops("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 7.5]], 'stride': 0.9}]")), qPrintable(scene.error));
+        const int last = scene.last["walk"].toObject()["frames"][1].toInt();
+        QVERIFY(scene.apply(QString("[{'op': 'scene', 'first': 1, 'last': %1}]").arg(last)));
+        QVERIFY2(scene.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'stride': 25}]"), qPrintable(scene.error));
+        QVERIFY2(!scene.last["steps"][0].toObject().contains("unfitted") && !words(scene, "trouble").contains("edge"), qPrintable(words(scene, "trouble")));
+        for (const char *bad : {"slides", "jerks", "short"})
+            QVERIFY2(!kinds(scene).contains(bad), said(scene));
+        // Each tread is stepped on, by one foot after the other.
+        QSet<int> heights;
+        for (const char *foot : {"Step.L", "Step.R"})
+            for (int frame = 2; frame <= last; ++frame)
+                if (const QVector3D at = scene.at(foot, frame).position; (at - scene.at(foot, frame - 1).position).length() < 1e-4f)
+                    heights << qRound(at.y() / 0.12);
+        QCOMPARE(heights.size(), 7);
     }
 
     void stepsThatNeedNoFitting() {
@@ -502,10 +768,13 @@ private slots:
             places.push_back({float(3 * std::cos(f * M_PI / 200)), 0, float(3 * std::sin(f * M_PI / 200))});
         const StepWay way(places, 0);
         const double half = way.at(50);
-        QVERIFY(std::abs((places[50] + way.between(half, half - 1)).length() - 3) < 0.01f);
-        QVERIFY(std::abs(way.turn(half, half + 1) - qRadiansToDegrees(1.0 / 3)) < 2);
+        QVERIFY(std::abs((places[50] + way.between(half, half - 1).by(places[50])).length() - 3) < 0.01f);
+        // What is beside it stays as far beside it, and turns with it.
+        const QVector3D beside = places[50] * 1.1f, there = beside + way.between(half, half + 1).by(beside);
+        QVERIFY(std::abs(there.length() - 3.3f) < 0.02f);
+        QVERIFY(std::abs(qRadiansToDegrees(std::acos(QVector3D::dotProduct(there.normalized(), beside.normalized()))) - qRadiansToDegrees(1.0 / 3)) < 1);
         QVERIFY(std::abs(way.nearest(places[70] * 1.2f, 60, 2) - way.at(70)) < 0.02);
-        QVERIFY(way.between(way.length(), way.length() + 1).x() < -0.95f);
+        QVERIFY(way.between(way.length(), way.length() + 1).by(places[100]).x() < -0.95f);
     }
 
     void onceHoweverOftenItIsDone() {
@@ -1182,6 +1451,37 @@ private slots:
         for (int frame = 1; frame <= 13; ++frame)
             QVERIFY(std::abs(scene.at("Step.L", frame).position.y() - scene.at("Lift", frame).position.y() - 0.1f) < 4e-3f);
         QVERIFY2(!kinds(scene).contains("slides") && !kinds(scene).contains("into"), said(scene));
+    }
+
+    // Under a bridge it goes on below, and over it on top, as it began.
+    void underABridgeAndOverIt() {
+        const auto bridge = [](double from, double to) {
+            return ops(QString("[{'op': 'add', 'kind': 'plane', 'name': 'Land', 'scale': [20, 1, 20]}, {'op': 'add', 'kind': 'cube', 'name': 'Bridge', 'position': [0, 2.5, %1], 'scale': [3, 0.2, %2]}]")
+                           .arg((from + to) / 2).arg(to - from));
+        };
+        Scene under, over;
+        QVERIFY(under.apply(walkOn(4) + bridge(1.5, 3)) && under.apply("[" + feet + "'on': ['Land', 'Bridge']}]"));
+        QVERIFY(over.apply(walkOn(4) + bridge(-2, 8)) && over.apply("[" + feet + "'on': ['Land', 'Bridge']}]"));
+        for (const char *name : {"Step.L", "Step.R"})
+            for (int frame = 1; frame <= 97; ++frame) {
+                QVERIFY2(under.at(name, frame).position.y() < 0.15f, qPrintable(QString("%1 at %2").arg(name).arg(frame)));
+                QVERIFY(over.at(name, frame).position.y() > 2.59f);
+            }
+        QVERIFY2(kinds(under).isEmpty(), said(under));
+    }
+
+    void floorsOverEachOther() {
+        Scene scene;
+        QVERIFY(scene.apply("[{'op': 'add', 'kind': 'cube', 'name': 'Low', 'position': [0, 0, 0], 'scale': [4, 1, 4]}, {'op': 'add', 'kind': 'cube', 'name': 'High', 'position': [0, 3, 0], 'scale': [2, 1, 2]}]"));
+        const Ground ground(scene.backend.storedObjects(), {0, 1});
+        QCOMPARE(ground.at(0.1, 0.2).height, 3.5);
+        QCOMPARE(ground.at(0.1, 0.2, 2).height, 0.5);
+        // What begins in something is on top of it.
+        QCOMPARE(ground.at(0.1, 0.2, 3).height, 3.5);
+        QCOMPARE(ground.floors(0.1, 0.2, 1.9), (std::vector<double>{3.5, 0.5}));
+        QCOMPARE(ground.floors(0.1, 0.2, 2.1), std::vector<double>{3.5});
+        QCOMPARE(ground.floors(1.5, 0.2, 2), std::vector<double>{0.5});
+        QVERIFY(ground.floors(5, 0, 1).empty());
     }
 
     void aHoleIsToldOf() {
