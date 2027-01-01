@@ -484,6 +484,38 @@ private slots:
         QVERIFY(matches() < 2e-3);
     }
 
+    // A position on the border of blocks is looked for in those it is in, two or
+    // a few, and not in every one there is.
+    void aChangeIsLookedForWhereItIs() {
+        Backend backend;
+        const int id = addBall(backend, 250);
+        OrbitCamera camera;
+        camera.setViewWidth(800);
+        camera.setViewHeight(600);
+        camera.setTarget({});
+        camera.setDistance(4);
+        SculptTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        backend.setSculpting(true);
+        MeshGeometry shown;
+        shown.setInBlocks(true);
+        shown.setBrushes(&tool);
+        shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
+        QVERIFY(shown.blocks().size() > 20);
+        qint64 told = 0;
+        connect(&tool, &SculptTool::shifted, this, [&](const std::vector<int> &vertices) { told += qint64(vertices.size()); });
+        // Over the middle, where blocks meet.
+        QVERIFY(tool.press({380, 280}));
+        for (int i = 0; i < 12; ++i) {
+            tool.move({380.0 + 4 * i, 280.0 + 4 * i});
+            tool.bringUpToDate();
+        }
+        tool.release();
+        QVERIFY(told > 1000 && shown.blocksSearched() > 0);
+        QVERIFY2(shown.blocksSearched() < 2 * told, qPrintable(QString("%1 for %2 points").arg(shown.blocksSearched()).arg(told)));
+    }
+
     // A stroke is for the view it is drawn in. The pictures of the variants, which
     // are not open, hold no mesh to follow it with.
     void whatIsNotSeenDoesNotFollow() {
