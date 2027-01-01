@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 
 #include "agentcommands.h"
 #include "attributes.h"
@@ -161,7 +163,7 @@ private:
     }
 
     bool tooManyPainted(const QString &place) {
-        return fail(place, QString("one material can have %1 painted numbers in all its layers, a colour being three").arg(vary::mostPainted));
+        return fail(place, QString("one material can have %1 painted numbers in all its layers, a colour being three, and edge() and hollow() one for each width").arg(vary::mostPainted));
     }
 
     // Adds the steps of a number or a formula.
@@ -172,7 +174,7 @@ private:
             QString why;
             if (!value.isString())
                 return fail(place + '.' + key, "must be a number or a formula");
-            if (!Formula::read(value.toString(), &formula, &why))
+            if (!Formula::read(value.toString(), &formula, &why, varyMeasures()))
                 return fail(place + '.' + key, why);
         }
         QVector<int> inputs;
@@ -183,7 +185,17 @@ private:
                 continue;
             }
             QVector<MaterialVary::Painted> &painted = m_made->painted;
-            const MaterialVary::Painted one{name, 0, false};
+            MaterialVary::Painted one{name, 0, false};
+            // A bracket is only in a measure's: no attribute that a formula can read has one.
+            if (const qsizetype bracket = name.indexOf('('); bracket > 0) {
+                one.name = name.left(bracket);
+                const double width = name.mid(bracket + 1, name.size() - bracket - 2).toDouble();
+                if (width < EdgeField::leastWidth || width > EdgeField::mostWidth)
+                    return fail(place + '.' + key, QString("%1 is given a width of %2 scene units, and it must be from %3 to %4")
+                                                       .arg(one.name).arg(width).arg(double(EdgeField::leastWidth)).arg(double(EdgeField::mostWidth)));
+                one.width = float(width);
+                m_made->measures = true;
+            }
             if (!painted.contains(one))
                 painted << one;
             if (painted.size() > vary::mostPainted)
@@ -205,6 +217,11 @@ private:
 const QStringList &varyNames() {
     // In the order of vary::Input.
     static const QStringList names{"x", "y", "z", "height", "up", "object"};
+    return names;
+}
+
+const QStringList &varyMeasures() {
+    static const QStringList names{"edge", "hollow"};
     return names;
 }
 
@@ -272,7 +289,7 @@ VaryStance VaryStance::of(const SceneObject &object, const PolyMesh &mesh) {
 
 bool VaryCorners::needed(const PolyMesh &mesh, const MaterialVary::Made &made) { return !mesh.unbent.isEmpty() || !made.painted.isEmpty(); }
 
-VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made) {
+VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made, const VaryStance &stance) {
     VaryCorners corners;
     const qsizetype triangles = drawn.indices.size() / 3;
     const int width = corners.width = 6 + int(made.painted.size());
@@ -291,7 +308,7 @@ VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading sha
     };
     QVector<Source> sources;
     for (const MaterialVary::Painted &one : made.painted) {
-        const Attribute *attribute = attributeNamed(mesh, one.name);
+        const Attribute *attribute = one.measured() ? nullptr : attributeNamed(mesh, one.name);
         // One of another sort is told of (varyFaults) and counts as none.
         if (attribute && (attribute->on == AttributeOn::Edge || (attribute->type == AttributeType::Color) != one.color || (!one.color && attribute->width() != 1)))
             attribute = nullptr;
@@ -321,7 +338,92 @@ VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading sha
             out[3] = normal.x(), out[4] = normal.y(), out[5] = normal.z();
         }
     }
+    if (!made.measures)
+        return corners;
+
+    PolyMesh rest = mesh;
+    if (bent)
+        rest.vertices = std::exchange(rest.unbent, {});
+    const Mesh whole = triangulate(rest, shading);
+    auto all = std::make_shared<Rest>();
+    all->corners = of(rest, whole, shading, {}, stance).values;
+    all->faceOf = whole.faceOf;
+    for (qsizetype i = 0; i < made.painted.size(); ++i)
+        if (const MaterialVary::Painted &one = made.painted[i]; one.measured())
+            corners.m_measured << Measured{vary::firstPainted + int(i),
+                                           EdgeField::of(all->corners.constData(), whole.faceOf.size(), 6, stance.scale,
+                                                         one.name == varyMeasures().first() ? EdgeField::Edge : EdgeField::Hollow, one.width)};
+    std::vector<int> first(size_t(mesh.faces.size()) + 1, 0);
+    for (const int face : whole.faceOf)
+        ++first[size_t(face) + 1];
+    for (size_t f = 1; f < first.size(); ++f)
+        first[f] += first[f - 1];
+    corners.m_restOf.resize(triangles);
+    // A face's triangles come in the same order, unless a bend has it cut otherwise.
+    const auto same = [&](qsizetype t, int there) {
+        for (int k = 0; k < 3; ++k)
+            if (std::memcmp(corners.at(t, k), all->corners.constData() + (3 * there + k) * 6, 3 * sizeof(float)) != 0)
+                return false;
+        return true;
+    };
+    int along = 0;
+    for (qsizetype t = 0; t < triangles; ++t) {
+        const int f = drawn.faceOf[t], begin = first[size_t(f)], end = first[size_t(f) + 1];
+        along = t > 0 && drawn.faceOf[t - 1] == f ? along + 1 : 0;
+        corners.m_restOf[t] = begin + along < end && same(t, begin + along) ? begin + along : -1 - begin;
+    }
+    corners.m_rest = all;
     return corners;
+}
+
+void VaryCorners::measure(qsizetype triangle, float u, float v, vary::Inputs *inputs) const {
+    if (m_measured.isEmpty())
+        return;
+    int there = m_restOf[triangle];
+    Changing second{u, 1, 0}, third{v, 0, 1};
+    if (there < 0) {
+        // Where this place is in the triangles the face has at rest: the one it is
+        // farthest within.
+        const int begin = -1 - there;
+        const auto place = [](const float *p) { return QVector3D(p[0], p[1], p[2]); };
+        const QVector3D a = place(at(triangle, 0)), b = place(at(triangle, 1)) - a, c = place(at(triangle, 2)) - a, p = a + b * u + c * v;
+        float most = -std::numeric_limits<float>::infinity();
+        there = begin;
+        for (int t = begin; t < m_rest->faceOf.size() && m_rest->faceOf[t] == m_rest->faceOf[begin]; ++t) {
+            const float *corner = m_rest->corners.constData() + 18 * qsizetype(t);
+            const QVector3D from = place(corner), one = place(corner + 6) - from, two = place(corner + 12) - from;
+            const float oo = QVector3D::dotProduct(one, one), ot = QVector3D::dotProduct(one, two), tt = QVector3D::dotProduct(two, two), all = oo * tt - ot * ot;
+            if (!(all > 0))
+                continue;
+            const QVector3D toSecond = (one * tt - two * ot) / all, toThird = (two * oo - one * ot) / all;
+            const float s = QVector3D::dotProduct(toSecond, p - from), r = QVector3D::dotProduct(toThird, p - from);
+            if (const float within = std::min({s, r, 1 - s - r}); within > most) {
+                most = within, there = t;
+                second = {s, QVector3D::dotProduct(toSecond, b), QVector3D::dotProduct(toSecond, c)};
+                third = {r, QVector3D::dotProduct(toThird, b), QVector3D::dotProduct(toThird, c)};
+            }
+        }
+    }
+    for (const Measured &one : m_measured)
+        (*inputs)[size_t(one.input)] = one.field->at(there, second, third);
+}
+
+QVector<VaryCorners::Spot> VaryCorners::spots(int most) const {
+    QVector<Spot> all;
+    if (m_measured.isEmpty())
+        return all;
+    QHash<int, qsizetype> here;
+    for (qsizetype t = 0; t < m_restOf.size(); ++t)
+        here.insert(m_restOf[t], t);
+    for (const Measured &one : m_measured)
+        for (const EdgeField::Spot &spot : one.field->spots(size_t(most / m_measured.size())))
+            if (const auto found = here.constFind(int(spot.triangle)); found != here.constEnd())
+                all << Spot{*found, spot.second, spot.third};
+    return all;
+}
+
+bool VaryCorners::isCoarse() const {
+    return std::any_of(m_measured.cbegin(), m_measured.cend(), [](const Measured &one) { return one.field->isCoarse(); });
 }
 
 vary::Inputs varyInputs(const float *a, const float *b, const float *c, int painted, float u, float v, const VaryStance &stance) {
@@ -360,14 +462,15 @@ QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector
 
 namespace {
 // What is known of so many places, spread evenly over the triangles that wear a
-// material and by chance within each. False where nothing wears it.
-template <typename Each>
+// material and by chance within each. False where nothing wears it. `also` is given
+// what is at edges and in hollows besides, which so few places may all miss.
+template <typename Each, typename Also>
 bool overAll(const SceneObject &object, const PolyMesh &mesh, const Mesh &whole, const QVector<int> &ofFaces, const WornMaterial &one, int looks,
-             const Each &each) {
+             const Each &each, const Also &also) {
     const VaryStance stance = VaryStance::of(object, mesh);
     const Mesh drawn = ofFaces.isEmpty() ? whole : trianglesOfPart(whole, ofFaces, one.part);
     const qsizetype triangles = drawn.indices.size() / 3;
-    const VaryCorners corners = VaryCorners::of(mesh, drawn, drawnShading(object), one.material.vary.made());
+    const VaryCorners corners = VaryCorners::of(mesh, drawn, drawnShading(object), one.material.vary.made(), stance);
     QVector<float> areas(triangles);
     float all = 0;
     for (qsizetype t = 0; t < triangles; ++t) {
@@ -386,6 +489,7 @@ bool overAll(const SceneObject &object, const PolyMesh &mesh, const Mesh &whole,
             u = 1 - u, v = 1 - v;
         each(varyInputs(corners, t, u, v, stance));
     }
+    also(corners, stance);
     return true;
 }
 } // namespace
@@ -401,7 +505,7 @@ double variedGlow(const SceneObject &object, const WornMaterials &worn, const Wo
         look.emission = one.material.emission;
         vary::run(one.material.vary.made().steps, inputs, &look);
         sum += (0.2126 * look.color[0] + 0.7152 * look.color[1] + 0.0722 * look.color[2]) * look.emission;
-    });
+    }, [](const VaryCorners &, const VaryStance &) {});
     return sum / looks;
 }
 
@@ -422,7 +526,7 @@ QStringList varyFaults(const SceneObject &object, int looks) {
         const QString of = one.name.isEmpty() ? QString() : quoted(one.name) + ' ';
         QStringList told;
         for (const MaterialVary::Painted &painted : made.painted) {
-            if (told.contains(painted.name))
+            if (painted.measured() || told.contains(painted.name))
                 continue;
             told << painted.name;
             const Attribute *attribute = attributeNamed(mesh, painted.name);
@@ -433,6 +537,10 @@ QStringList varyFaults(const SceneObject &object, int looks) {
                         known << other.name;
                 if (painted.color)
                     faults << QString("%1vary has the colour painted as \"%2\", and no attribute of the mesh is called that, so it is black").arg(of, painted.name);
+                else if (varyMeasures().contains(painted.name))
+                    faults << QString("%1vary has \"%2\" in a formula without a width, which is a number painted on the mesh, and there is none, so it is 0. "
+                                      "Write how far it reaches, in scene units: %2(0.05)")
+                                  .arg(of, painted.name);
                 else
                     faults << QString("%1vary has \"%2\" in a formula, which is neither a name it knows (%3) nor painted on the mesh, so it is 0.%4")
                                   .arg(of, painted.name, known.join(", "), didYouMean(painted.name, known))
@@ -445,13 +553,24 @@ QStringList varyFaults(const SceneObject &object, int looks) {
         }
         QVector<float> most(made.layers, 0.0f), shares(made.layers);
         int missing = 0;
+        bool coarse = false;
+        const auto count = [&] {
+            for (int layer = 0; layer < made.layers; ++layer)
+                most[layer] = std::max(most[layer], shares[layer]);
+        };
         const bool any = overAll(object, mesh, whole, worn.ofFaces, one, looks, [&](const vary::Inputs &inputs) {
             vary::Look look;
             bool none = false;
             vary::run(made.steps, inputs, &look, shares.data(), &none);
             missing += none;
-            for (int layer = 0; layer < made.layers; ++layer)
-                most[layer] = std::max(most[layer], shares[layer]);
+            count();
+        }, [&](const VaryCorners &corners, const VaryStance &stance) {
+            coarse = corners.isCoarse();
+            for (const VaryCorners::Spot &spot : corners.spots(256)) {
+                vary::Look look;
+                vary::run(made.steps, varyInputs(corners, spot.triangle, spot.u, spot.v, stance), &look, shares.data());
+                count();
+            }
         });
         if (!any)
             continue;
@@ -461,6 +580,8 @@ QStringList varyFaults(const SceneObject &object, int looks) {
                               .arg(of).arg(layer)
                               .arg(quoted(one.material.vary.json()[layer].toObject().value("where").toVariant().toString()),
                                    most[layer] <= 0 ? QStringLiteral("0 everywhere") : QString("never more than %1").arg(QString::number(most[layer], 'g', 2)));
+        if (coarse)
+            faults << QString("%1vary has a width in edge() or hollow() that is very small for so large an object, so some of its edges are left out: give it a greater one").arg(of);
         if (missing > 0)
             faults << QString("%1vary divides by zero, or takes the root or the logarithm of a negative number, on %2% of the surface: that counts as 0 there")
                           .arg(of)

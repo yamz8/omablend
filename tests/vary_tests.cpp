@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -252,7 +253,7 @@ SlowPictures slowPictures(const SceneObject &object, const QVector<QVector<QVect
     const PolyMesh mesh = drawnMesh(object);
     const Shading shading = drawnShading(object);
     const Mesh triangles = triangulate(mesh, shading, coordinates);
-    const VaryCorners corners = VaryCorners::of(mesh, triangles, shading, object.material.vary.made());
+    const VaryCorners corners = VaryCorners::of(mesh, triangles, shading, object.material.vary.made(), VaryStance::of(object, mesh));
     const VaryStance stance = VaryStance::of(object, mesh);
     const bool bump = object.material.vary.made().bumps;
     made.color = QImage(size, size, QImage::Format_RGBA8888);
@@ -740,6 +741,13 @@ private slots:
         const QVector<QPair<QString, QString>> all{
             {"[{'color': 'red'}]", "vary[0].color: must be a colour"},
             {"[{'where': 'up'}]", "changes nothing"},
+            {"[{'where': 'edge(up)', 'color': '#ffffff'}]", "edge takes one plain number above 0"},
+            {"[{'where': 'hollow()', 'color': '#ffffff'}]", "vary[0].where"},
+            {"[{'where': 'edge(0)', 'color': '#ffffff'}]", "above 0"},
+            {"[{'where': 'edge(0.1, 2)', 'color': '#ffffff'}]", "one plain number"},
+            {"[{'where': 'edge(0.00001)', 'color': '#ffffff'}]", "must be from 0.0001"},
+            {"[{'where': 'corner(0.1)', 'color': '#ffffff'}]", "there are edge, hollow"},
+            {"[{'roughness': 'edge(1)+edge(2)+edge(3)+edge(4)+edge(5)+edge(6)+edge(7)+edge(8)+edge(9)'}]", "one for each width"},
             {"[{'wher': 'up', 'color': '#ffffff'}]", "\"where\""},
             {"[{'color': '#ffffff'}, {'where': 'up +', 'color': '#ffffff'}]", "vary[1].where"},
             {"[{'ramp': [[0, '#ffffff']]}]", "\"along\""},
@@ -1002,7 +1010,7 @@ private slots:
             const Mesh triangles = triangulate(mesh, shading, coordinates);
             QVERIFY(!triangles.texcoords.isEmpty());
             QVERIFY(!triangles.tangents.isEmpty());
-            const VaryCorners corners = VaryCorners::of(mesh, triangles, shading, object.material.vary.made());
+            const VaryCorners corners = VaryCorners::of(mesh, triangles, shading, object.material.vary.made(), VaryStance::of(object, mesh));
             const VaryStance stance = VaryStance::of(object, mesh);
             const int size = draw->colorImage.width();
             int looked = 0, moved = 0;
@@ -1471,6 +1479,7 @@ private slots:
                                 "  'vary': [{'where': 'x > 0', 'color': '#1030c0', 'roughness': 0.2}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'B', 'position': [1.2, 0.5, 0], 'vary': [{'along': 'height', 'ramp': [[0, '#c03010'], [1, '#20a040']]}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0.5, 0], 'color': '#808080', 'vary': [{'color': '#c0a010'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'E', 'position': [0, 0.5, -1.8], 'color': '#c03010', 'vary': [{'where': 'edge(0.3) > 0.5', 'color': '#1030c0'}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'D', 'position': [-3, 0.5, 0], 'texture': {'image': 'builtin:wood', 'size': 0.7, 'rotation': 90}},"
                                 " {'op': 'paint', 'object': 'D', 'faces': 'top', 'material': 'Lid', 'color': '#30a0c0', 'vary': [{'where': 'x > 0', 'color': '#c030a0'}]}," + eye + "]"), QString());
         QVERIFY(backend.saveAs(path));
@@ -1778,7 +1787,7 @@ private slots:
             QCOMPARE(coordinates.size(), drawn.faces.size());
             const Shading shading = drawnShading(object);
             const Mesh triangles = triangulate(drawn, shading, coordinates);
-            const VaryCorners corners = VaryCorners::of(drawn, triangles, shading, object.material.vary.made());
+            const VaryCorners corners = VaryCorners::of(drawn, triangles, shading, object.material.vary.made(), VaryStance::of(object, drawn));
             const VaryStance stance = VaryStance::of(object, drawn);
             const int size = draw->colorImage.width();
             int looked = 0;
@@ -1811,6 +1820,460 @@ private slots:
         const qint64 tries = varyRasterTries();
         qInfo("%lld tries for %lld texels", tries, texels);
         QVERIFY2(tries > 0 && tries < texels * 8, qPrintable(QString("%1 tries, %2 texels").arg(tries).arg(texels)));
+    }
+
+    // How near an edge, or how deep in a hollow, a place on the surface is: the
+    // first place where the line from `from` toward `way` meets the mesh.
+    static float measuredAt(const PolyMesh &mesh, const char *formula, const QVector3D &from, const QVector3D &way, const QVector3D &scale = {1, 1, 1},
+                            Shading shading = Shading::Auto) {
+        SceneObject object;
+        object.kind = importedKind;
+        object.mesh = mesh;
+        object.scale = scale;
+        object.material.shading = shading;
+        QString why;
+        if (!MaterialVary::read(QJsonArray{QJsonObject{{"roughness", formula}}}, &object.material.vary, &why))
+            qFatal("%s", qPrintable(why));
+        const PolyMesh drawn = drawnMesh(object);
+        const Mesh triangles = triangulate(drawn, drawnShading(object));
+        const VaryStance stance = VaryStance::of(object, drawn);
+        const VaryCorners corners = VaryCorners::of(drawn, triangles, drawnShading(object), object.material.vary.made(), stance);
+        float nearest = 1e9f;
+        vary::Inputs inputs{};
+        for (qsizetype t = 0; t < triangles.faceOf.size(); ++t) {
+            const auto point = [&](int k) { return triangles.positions[triangles.indices[3 * t + k]] * scale; };
+            const QVector3D a = point(0), ab = point(1) - a, ac = point(2) - a, p = QVector3D::crossProduct(way, ac);
+            const float all = QVector3D::dotProduct(ab, p);
+            if (std::abs(all) < 1e-12f)
+                continue;
+            const QVector3D s = from - a, q = QVector3D::crossProduct(s, ab);
+            const float u = QVector3D::dotProduct(s, p) / all, v = QVector3D::dotProduct(way, q) / all, far = QVector3D::dotProduct(ac, q) / all;
+            if (u < -1e-5f || v < -1e-5f || u + v > 1.00001f || far < 0 || far >= nearest)
+                continue;
+            nearest = far;
+            inputs = varyInputs(corners, t, u, v, stance);
+        }
+        if (nearest > 1e8f)
+            return -1;
+        // The formula alone, without the layer's share before it and what it goes to after.
+        const QVector<vary::Step> &steps = object.material.vary.made().steps;
+        return vary::number(steps.mid(1, steps.size() - 2), inputs).v;
+    }
+    // On top of something, at x and z.
+    static float onTop(const PolyMesh &mesh, const char *formula, float x, float z, const QVector3D &scale = {1, 1, 1}, Shading shading = Shading::Auto) {
+        return measuredAt(mesh, formula, {x, 50, z}, {0, -1, 0}, scale, shading);
+    }
+    // So many squares each way on every face of a cube a unit across, all welded.
+    static PolyMesh cutCube(int pieces) {
+        PolyMesh mesh;
+        std::map<std::array<int, 3>, int> known;
+        for (int axis = 0; axis < 3; ++axis)
+            for (int side : {0, pieces})
+                for (int i = 0; i < pieces; ++i)
+                    for (int j = 0; j < pieces; ++j) {
+                        QVector<int> face;
+                        for (const auto &[a, b] : {std::pair{0, 0}, {1, 0}, {1, 1}, {0, 1}}) {
+                            std::array<int, 3> at;
+                            at[size_t(axis)] = side, at[size_t(axis + 1) % 3] = i + a, at[size_t(axis + 2) % 3] = j + b;
+                            if (known.try_emplace(at, int(mesh.vertices.size())).second)
+                                mesh.vertices << QVector3D(at[0], at[1], at[2]) / float(pieces) - QVector3D(0.5f, 0.5f, 0.5f);
+                            face << known.at(at);
+                        }
+                        if (side == 0)
+                            std::reverse(face.begin(), face.end());
+                        mesh.faces << face;
+                    }
+        return mesh;
+    }
+    static void addTo(PolyMesh *mesh, const PolyMesh &other, const QVector3D &by) {
+        const int first = int(mesh->vertices.size());
+        for (const QVector3D &point : other.vertices)
+            mesh->vertices << point + by;
+        for (const Face face : other.faces) {
+            QVector<int> moved;
+            for (const int vertex : face)
+                moved << vertex + first;
+            mesh->faces << moved;
+        }
+    }
+
+    // Beside a square edge it falls evenly from 1 to 0 a width away, whatever the
+    // faces are cut into, and a flat seam is nothing.
+    void edgesGoByTheShapeAndNotItsFaces() {
+        const PolyMesh whole = makePrimitive("cube");
+        for (int pieces : {1, 2, 5, 40, 120}) {
+            const PolyMesh cut = cutCube(pieces);
+            float worst = 0;
+            for (int i = 0; i <= 20; ++i) {
+                const float away = 0.0005f + 0.0125f * i, x = 0.5f - away, z = 0.037f;
+                const float here = onTop(cut, "edge(0.2)", x, z), there = onTop(whole, "edge(0.2)", x, z);
+                worst = std::max(worst, std::abs(here - there));
+                QVERIFY2(std::abs(here - std::max(0.0f, 1 - away / 0.2f)) < 0.07f, qPrintable(QString("%1 pieces, %2 away: %3").arg(pieces).arg(away).arg(here)));
+                QCOMPARE(onTop(cut, "hollow(0.2)", x, z), 0.0f);
+            }
+            qInfo("%d pieces: at most %.3f from the whole cube", pieces, worst);
+            QVERIFY2(worst < 0.05f, qPrintable(QString("%1 pieces: %2").arg(pieces).arg(worst)));
+            // In the middle, and on a seam there: nothing at all.
+            QCOMPARE(onTop(cut, "edge(0.2)", 0, 0), 0.0f);
+            QCOMPARE(onTop(cut, "edge(0.2)", 0.2f, 0.1f), 0.0f);
+            // A point is worn farther in than an edge is.
+            QVERIFY(onTop(cut, "edge(0.2)", 0.42f, 0.42f) > onTop(cut, "edge(0.2)", 0.42f, 0) + 0.2f);
+        }
+    }
+
+    // The width is in scene units, whichever way the object is stretched.
+    void edgesAreInSceneUnits() {
+        const PolyMesh cube = makePrimitive("cube");
+        for (const QVector3D &scale : {QVector3D(4, 1, 0.5f), QVector3D(2, 2, 2), QVector3D(-4, 1, 2), QVector3D(0.5f, 8, 1)})
+            for (float away : {0.01f, 0.05f, 0.09f}) {
+                const float x = onTop(cube, "edge(0.1)", std::abs(scale.x()) / 2 - away, 0, scale), z = onTop(cube, "edge(0.1)", 0, scale.z() / 2 - away, scale);
+                QVERIFY2(std::abs(x - (1 - away / 0.1f)) < 0.07f && std::abs(z - (1 - away / 0.1f)) < 0.07f,
+                         qPrintable(QString("%1 wide, %2 away: %3 and %4").arg(scale.x()).arg(away).arg(x).arg(z)));
+            }
+    }
+
+    // A narrow bevel is an edge as a sharp one is, and one much wider than asked for
+    // is not. Nor is a ball, but for one as small as the width.
+    void bevelsAndRoundThings() {
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Narrow'}, {'op': 'bevel', 'object': 'Narrow', 'width': 0.01, 'segments': 2},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'Round'}, {'op': 'bevel', 'object': 'Round', 'width': 0.4, 'segments': 24}]"),
+                 QString());
+        const PolyMesh narrow = backend.objects().at(backend.objects().size() - 2).mesh, round = backend.objects().last().mesh;
+        const PolyMesh cube = makePrimitive("cube");
+        for (float away : {0.02f, 0.05f, 0.1f})
+            QVERIFY2(std::abs(onTop(narrow, "edge(0.15)", 0.5f - away, 0) - onTop(cube, "edge(0.15)", 0.5f - away, 0)) < 0.1f, qPrintable(QString("%1 away: %2").arg(away).arg(onTop(narrow, "edge(0.15)", 0.5f - away, 0))));
+        const QVector3D aslant(-1, -1, 0);
+        const float worn = measuredAt(narrow, "edge(0.15)", {2, 2, 0.03f}, aslant);
+        QVERIFY2(worn > 0.9f, qPrintable(QString::number(worn)));
+        QVERIFY2(measuredAt(round, "edge(0.05)", {2, 2, 0.03f}, aslant) < 0.02f, qPrintable(QString::number(measuredAt(round, "edge(0.05)", {2, 2, 0.03f}, aslant))));
+        // A ball of few faces is drawn round, and its facets are no edges. Where they
+        // are drawn flat they are.
+        const PolyMesh coarse = makePrimitive("sphere"), dense = subdivided(coarse, 2);
+        float most = 0, apart = 0, least = 1, facets = 0;
+        for (int i = 0; i < 60; ++i) {
+            const QVector3D way = QQuaternion::fromEulerAngles(17.3f * i, 41.7f * i, 0).rotatedVector({0, 0, 1});
+            most = std::max({most, measuredAt(coarse, "edge(0.05)", way * 3, -way), measuredAt(dense, "edge(0.05)", way * 3, -way)});
+            facets = std::max(facets, measuredAt(coarse, "edge(0.05)", way * 3, -way, {1, 1, 1}, Shading::Flat));
+            least = std::min({least, measuredAt(coarse, "edge(1.2)", way * 3, -way)});
+            // Drawn rounder than it is, some of the ways out of it lead into it.
+            QCOMPARE(measuredAt(coarse, "hollow(0.25)", way * 3, -way), 0.0f);
+            apart = std::max(apart, std::abs(measuredAt(coarse, "edge(0.4)", way * 3, -way) - measuredAt(dense, "edge(0.4)", way * 3, -way)));
+        }
+        qInfo("a ball: at most %.3f narrow, %.3f flat, at least %.3f as wide as itself, %.3f apart by its faces", most, facets, least, apart);
+        QVERIFY2(most < 0.02f, qPrintable(QString::number(most)));
+        QVERIFY2(least > 0.8f, qPrintable(QString::number(least)));
+        QVERIFY2(apart < 0.15f, qPrintable(QString::number(apart)));
+    }
+
+    // Inner corners, the gap between two things of one mesh, and what is none: the
+    // face of a thin plate, a border, two blocks that lie side by side.
+    void hollowsAndPlates() {
+        // A step: the floor of it is at y = 0, and its wall at x = 0.
+        PolyMesh step;
+        step.vertices = {{-1, 1, 1}, {-1, -1, 1}, {1, -1, 1}, {1, 0, 1}, {0, 0, 1}, {0, 1, 1}, {-1, 1, -1}, {-1, -1, -1}, {1, -1, -1}, {1, 0, -1}, {0, 0, -1}, {0, 1, -1}};
+        step.faces << QVector<int>{0, 1, 2, 3, 4, 5} << QVector<int>{11, 10, 9, 8, 7, 6};
+        for (int i = 0; i < 6; ++i)
+            step.faces << QVector<int>{(i + 1) % 6, i, i + 6, (i + 1) % 6 + 6};
+        for (float away : {0.001f, 0.05f, 0.1f, 0.15f, 0.25f}) {
+            const float deep = onTop(step, "hollow(0.2)", away, 0);
+            QVERIFY2(std::abs(deep - std::max(0.0f, 1 - away / 0.2f)) < 0.07f, qPrintable(QString("%1 away: %2").arg(away).arg(deep)));
+            QCOMPARE(onTop(step, "edge(0.2)", away, 0), 0.0f);
+        }
+        QVERIFY(onTop(step, "edge(0.2)", -0.01f, 0) > 0.9f);
+        QCOMPARE(onTop(step, "hollow(0.2)", -0.01f, 0), 0.0f);
+
+        const PolyMesh cube = makePrimitive("cube");
+        const QVector3D thin(1, 0.01f, 1);
+        QCOMPARE(onTop(cube, "edge(0.1)", 0, 0, thin), 0.0f);
+        QVERIFY(onTop(cube, "edge(0.1)", 0.499f, 0, thin) > 0.9f);
+        PolyMesh sheet;
+        sheet.vertices = {{-1, 0, 1}, {1, 0, 1}, {1, 0, -1}, {-1, 0, -1}};
+        sheet.faces << QVector<int>{0, 1, 2, 3};
+        QCOMPARE(onTop(sheet, "edge(0.2)", 0.99f, 0.3f), 0.0f);
+        QCOMPARE(onTop(sheet, "hollow(0.2)", 0.99f, 0.3f), 0.0f);
+
+        PolyMesh beside = cube;
+        addTo(&beside, cube, {1, 0, 0});
+        QVERIFY2(onTop(beside, "edge(0.2)", 0.48f, 0) < 0.03f, qPrintable(QString::number(onTop(beside, "edge(0.2)", 0.48f, 0))));
+        QVERIFY(onTop(beside, "edge(0.2)", -0.48f, 0) > 0.8f);
+        PolyMesh over = cube;
+        addTo(&over, cube, {0, 1.02f, 0});
+        QVERIFY(measuredAt(over, "hollow(0.2)", {0, 0.51f, 0}, {0, -1, 0}) > 0.9f);
+    }
+
+    // It goes by the object at rest, and is carried along as it bends; a bent frame
+    // has nothing worked out anew. Also where the bend has faces cut another way.
+    void edgesAreCarriedAlong() {
+        Text words;
+        words.string = QStringLiteral("SG");
+        const PolyMesh still = textMesh(words);
+        // Strong enough that the fronts of the letters are cut into other triangles.
+        PolyMesh bent = still;
+        bent.unbent = still.vertices;
+        for (QVector3D &point : bent.vertices)
+            point = QQuaternion::fromAxisAndAngle(0, 1, 0, 200 * point.y()).rotatedVector(point) + QVector3D(0.9f * point.y() * point.y(), 0.4f * std::sin(5 * point.x()), 0);
+        SceneObject object;
+        object.kind = importedKind;
+        QString why;
+        QVERIFY(MaterialVary::read(list("[{'roughness': 'edge(0.043)', 'bump': '0.01 * edge(0.043)'}]"), &object.material.vary, &why));
+        const MaterialVary::Made &made = object.material.vary.made();
+        const auto cornersOf = [&](const PolyMesh &mesh) { return VaryCorners::of(mesh, triangulate(mesh), Shading::Auto, made, VaryStance()); };
+        const VaryCorners rest = cornersOf(still);
+        const qint64 before = EdgeField::made();
+        const VaryCorners moved = cornersOf(bent);
+        QCOMPARE(EdgeField::made(), before);
+        const Mesh one = triangulate(still), two = triangulate(bent);
+        QCOMPARE(one.faceOf, two.faceOf);
+        int otherwise = 0, looked = 0, outside = 0;
+        for (qsizetype t = 0; t < two.faceOf.size(); ++t) {
+            const auto place = [](const VaryCorners &corners, qsizetype t, int k) { return QVector3D(corners.at(t, k)[0], corners.at(t, k)[1], corners.at(t, k)[2]); };
+            bool same = true;
+            for (int k = 0; k < 3; ++k)
+                same = same && place(rest, t, k) == place(moved, t, k);
+            otherwise += !same;
+            const vary::Changing got = varyInputs(moved, t, 0.3f, 0.25f, VaryStance())[vary::firstPainted];
+            // The same place at rest, met from outside.
+            const QVector3D a = place(moved, t, 0), at = a * 0.45f + place(moved, t, 1) * 0.3f + place(moved, t, 2) * 0.25f;
+            const QVector3D out = faceNormal(still, two.faceOf[t]);
+            if (QVector3D::crossProduct(place(moved, t, 1) - a, place(moved, t, 2) - a).length() < 1e-5f)
+                continue;
+            const float wanted = measuredAt(still, "edge(0.043)", at + out * 1e-3f, -out);
+            // A bend that has a letter cut otherwise may have a triangle reach over what is
+            // no letter at rest.
+            if (wanted < 0) {
+                ++outside;
+                continue;
+            }
+            // On the border of two triangles either may be met, and they are as near each
+            // other there as the field is to what it is measured from.
+            QVERIFY2(std::abs(got.v - wanted) < 0.035f, qPrintable(QString("%1 and not %2").arg(got.v).arg(wanted)));
+            const float h = 4e-3f;
+            const auto along = [&](float u, float v) { return varyInputs(moved, t, 0.3f + u, 0.25f + v, VaryStance())[vary::firstPainted].v; };
+            if (std::abs(along(h, 0) + along(-h, 0) - 2 * got.v) < 1e-5f && got.v < 0.99f) {
+                const float wantedSlope = (along(h, 0) - along(-h, 0)) / (2 * h);
+                QVERIFY2(std::abs(wantedSlope - got.s) < 0.02f, qPrintable(QString("a slope of %1 and not %2").arg(got.s).arg(wantedSlope)));
+                ++looked;
+            }
+        }
+        qInfo("%d triangles cut otherwise by the bend, %d of them over nothing, %d slopes", otherwise, outside, looked);
+        QVERIFY(otherwise - outside > 10 && looked > 50);
+    }
+
+    // What the quick render and the window show is what the traced one has: the same
+    // numbers, worked out once for both, for copies, for parts and for an export.
+    void edgesInPictures() {
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'color': '#2050a0', 'vary': [{'where': 'smooth(0.35, 0.65, edge(0.17) + 0.3 * noise(x*9, y*9, z*9))',"
+                                "  'color': '#e0d0c0', 'roughness': 0.3, 'metallic': '0.9 * edge(0.17)', 'emission': 'hollow(0.3)', 'bump': '-0.02 * edge(0.17)'}]},"
+                                " {'op': 'inset', 'object': 'Box', 'faces': 'top', 'amount': 0.2, 'depth': -0.3}]"),
+                 QString());
+        SceneObject object = backend.objects().last();
+        const qint64 before = EdgeField::made();
+        const VaryScene scene = varyPictures(QVector<SceneObject>{object}, QHash<int, int>{{object.id, 128}});
+        QCOMPARE(EdgeField::made(), before + 2); // One for each of the two widths.
+        const VaryDraw *draw = scene.find(object.id, 0);
+        QVERIFY(draw && draw->pictures);
+        const PolyMesh drawn = drawnMesh(object);
+        const Shading shading = drawnShading(object);
+        const Mesh triangles = triangulate(drawn, shading, coordinatesOf(draw->layout));
+        const VaryStance stance = VaryStance::of(object, drawn);
+        const VaryCorners corners = VaryCorners::of(drawn, triangles, shading, object.material.vary.made(), stance);
+        int looked = 0, worn = 0;
+        const int size = draw->colorImage.width();
+        for (int y = 0; y < size; y += 3)
+            for (int x = 0; x < size; x += 3) {
+                const TexelHit hit = texelHit(triangles, size, x, y);
+                if (hit.triangle < 0 || hit.margin <= 0.002f)
+                    continue;
+                bool tilt = false;
+                const QString wrong = disagreeAt(object, triangles, corners, stance, *draw, hit, x, y, &tilt);
+                QVERIFY2(wrong.isEmpty(), qPrintable(QString("texel %1,%2: %3").arg(x).arg(y).arg(wrong)));
+                ++looked, worn += qRed(draw->colorImage.pixel(x, y)) > 150;
+            }
+        qInfo("%d texels, %d worn", looked, worn);
+        QVERIFY(looked > 1000 && worn > looked / 20 && worn < looked * 3 / 4);
+
+        // A thousand copies, turned and moved: one picture, and nothing measured again.
+        QVector<SceneObject> copies;
+        for (int i = 0; i < 1000; ++i) {
+            copies << object;
+            copies.last().id = 1000 + i, copies.last().key = QString::number(i);
+            copies.last().position = QVector3D(float(i), 0, 0), copies.last().rotation = QVector3D(0, float(i), 0);
+        }
+        const qint64 looks = EdgeField::looks();
+        const VaryScene many = varyPictures(copies, QHash<int, int>());
+        QCOMPARE(many.pictures, 1);
+        QCOMPARE(EdgeField::made(), before + 2);
+        QCOMPARE(EdgeField::looks(), looks);
+
+        // Nor in the traced render, but for a copy of another size, whose edges are as
+        // wide in the scene: of two that differ by a hair they are one.
+        QVector<SceneObject> sizes{object, object, object};
+        sizes[1].id = 2, sizes[1].scale = {2, 2, 2};
+        sizes[2].id = 3, sizes[2].scale = {2.01f, 2.01f, 2.01f};
+        for (const SceneObject &one : std::as_const(sizes)) {
+            const PolyMesh mesh = drawnMesh(one);
+            VaryCorners::of(mesh, triangulate(mesh), shading, one.material.vary.made(), VaryStance::of(one, mesh));
+        }
+        QCOMPARE(EdgeField::made(), before + 4);
+        QVERIFY(varyPictures(sizes, QHash<int, int>()).pictures == 3);
+    }
+
+    // Two widths, and two painted numbers, make the same steps, and are not one picture.
+    void widthsAndNamesHavePicturesOfTheirOwn() {
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'vary': [{'roughness': 'edge(0.1)'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'B', 'vary': [{'roughness': 'edge(0.3)'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'C', 'vary': [{'roughness': 'hollow(0.3)'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'D', 'vary': [{'roughness': 'one'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'E', 'vary': [{'roughness': 'two'}]}]"),
+                 QString());
+        QCOMPARE(varyPictures(backend.objects(), QHash<int, int>()).pictures, 5);
+    }
+
+    // The traced render at its own hits, on one of two materials of an object that is
+    // stretched, and on a copy of another size: the edge ends where it is to.
+    void tracedEdges() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        const QString worn = "[{'color': '#c00000', 'emission': 1}, {'where': 'edge(0.3) > 0.5', 'color': '#00c000'}]";
+        QCOMPARE(tried(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': [2, 1, 1]},"
+                                        " {'op': 'paint', 'object': 'Box', 'material': 'Worn', 'faces': 'front', 'vary': %1},"
+                                        " {'op': 'add', 'kind': 'cube', 'name': 'Small', 'position': [0, -1.5, 0], 'vary': %1},"
+                                        " {'op': 'add', 'kind': 'cube', 'name': 'Large', 'position': [0, 1.5, 0], 'scale': [2, 2, 2], 'vary': %1},"
+                                        " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 8], 'lookAt': [0, 0, 0], 'height': 5, 'active': true}]").arg(worn)),
+                 QString());
+        PathTrace::Settings settings;
+        settings.size = QSize(250, 250);
+        settings.samples = 8;
+        settings.denoise = false;
+        const QVector<SceneObject> shown = backend.objects();
+        const QImage picture = PathTrace::render(shown, shown.last(), backend.environment(), settings).image;
+        QVERIFY(!picture.isNull());
+        // A line down the middle of each front, a pixel being a fiftieth of a unit.
+        const auto wornFrom = [&](float top, float bottom) {
+            int from = -1;
+            for (int y = int((2.5f - top) * 50) + 1; y < int((2.5f - bottom) * 50) - 1; ++y) {
+                const QColor c = picture.pixelColor(125, y);
+                if (from < 0 && c.red() > c.green())
+                    from = y - int((2.5f - top) * 50);
+            }
+            return from;
+        };
+        for (const auto &[top, bottom] : {std::pair{0.5f, -0.5f}, {-1.0f, -2.0f}, {2.5f, 0.5f}}) {
+            const int wide = wornFrom(top, bottom);
+            QVERIFY2(std::abs(wide - 7.5f) < 1.6f, qPrintable(QString("the top %1 is worn for %2 pixels").arg(top).arg(wide)));
+        }
+    }
+
+    // And the two renders beside each other, as they are drawn.
+    void quickEdgesBesideTraced() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        QTemporaryDir folder;
+        const QString path = folder.filePath("a.omablend");
+        Backend backend;
+        const QString worn = "'color': '#1030c0', 'vary': [{'where': 'smooth(0.4, 0.5, edge(0.2) + 0.25 * noise(x*7, y*7, z*7))', 'color': '#e0a010'}, {'where': 'hollow(0.25) > 0.4', 'color': '#c01010'}]";
+        QCOMPARE(tried(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'A', 'position': [-1.4, 0.5, 0], 'rotation': [0, 25, 0], %1},"
+                                        " {'op': 'inset', 'object': 'A', 'faces': 'all', 'each': true, 'amount': 0.2, 'depth': -0.15},"
+                                        " {'op': 'add', 'kind': 'cylinder', 'name': 'B', 'position': [0, 0.5, 0], %1},"
+                                        " {'op': 'text', 'string': 'E', 'name': 'C', 'size': 1.4, 'depth': 0.4, 'position': [1.4, 0.3, 0], %1},"
+                                        " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 2, 5], 'lookAt': [0, 0.5, 0], 'fov': 40},"
+                                        " {'op': 'add', 'kind': 'sun', 'name': 'S', 'rotation': [-50, 30, 0], 'strength': 1}]").arg(worn)),
+                 QString());
+        QVERIFY(backend.saveAs(path));
+        const auto drawn = [&](const QStringList &more, const QString &name) {
+            QProcess run;
+            run.start(OMABLEND, QStringList{"render", path, folder.filePath(name), "--size", "320x180"} + more);
+            run.waitForFinished(120000);
+            return QImage(folder.filePath(name)).convertToFormat(QImage::Format_RGB32);
+        };
+        const QImage quick = drawn({}, "quick.png");
+        if (quick.isNull())
+            SKIP_WITHOUT_GPU("There is no GPU renderer here.");
+        const QImage traced = drawn({"--traced", "--samples", "64"}, "traced.png");
+        QCOMPARE(traced.size(), quick.size());
+        int looked = 0, other = 0, yellow = 0, red = 0;
+        for (int y = 0; y < quick.height(); ++y)
+            for (int x = 0; x < quick.width(); ++x) {
+                const QColor a = quick.pixelColor(x, y), b = traced.pixelColor(x, y);
+                if (a.saturation() < 60 && b.saturation() < 60)
+                    continue;
+                ++looked;
+                const auto hue = [](const QColor &c) { return QVector3D(c.redF(), c.greenF(), c.blueF()).normalized(); };
+                other += (hue(a) - hue(b)).length() > 0.35f;
+                yellow += a.green() > a.blue() * 1.5, red += a.red() > 2 * a.green() && a.red() > 2 * a.blue();
+            }
+        qInfo("%d of %d coloured places differ; %d are worn and %d hollow", other, looked, yellow, red);
+        QVERIFY(looked > 5000 && yellow > 800 && red > 200);
+        QVERIFY2(other < looked * 0.06, qPrintable(QString("%1 of %2").arg(other).arg(looked)));
+    }
+
+    // An attribute called edge is read as it always was: only brackets make it
+    // the measure. Without one, `describe` says what was meant.
+    void anAttributeCalledEdge() {
+        SceneObject object;
+        object.kind = importedKind;
+        object.mesh = makePrimitive("cube");
+        QString why;
+        QVERIFY(MaterialVary::read(list("[{'roughness': 'edge'}]"), &object.material.vary, &why));
+        QStringList faults = varyFaults(object);
+        QCOMPARE(faults.size(), 1);
+        QVERIFY2(faults.first().contains("edge(0.05)"), qPrintable(faults.first()));
+        Attribute painted;
+        painted.name = "edge", painted.on = AttributeOn::Point, painted.type = AttributeType::Number;
+        painted.values.fill(0.7f, object.mesh.vertices.size());
+        object.mesh.attributes << painted;
+        QCOMPARE(varyFaults(object), QStringList());
+        QVERIFY(std::abs(onTop(object.mesh, "edge", 0.1f, 0.2f) - 0.7f) < 1e-5f);
+        QVERIFY(std::abs(onTop(object.mesh, "edge * 10 + edge(0.1)", 0.1f, 0.2f) - 7) < 1e-4f);
+        QVERIFY(std::abs(onTop(object.mesh, "edge * 10 + edge(0.1)", 0.499f, 0) - 8) < 0.05f);
+    }
+
+    // An edge so narrow that few places meet it is no layer that is hardly seen, and
+    // a hollow where there is none is.
+    void warnsOfEdgesRightly() {
+        SceneObject object;
+        object.kind = importedKind;
+        object.mesh = makePrimitive("cube");
+        QString why;
+        QVERIFY(MaterialVary::read(list("[{'where': 'smooth(0.5, 0.7, edge(0.0015))', 'color': '#ffffff'}]"), &object.material.vary, &why));
+        QCOMPARE(varyFaults(object, 128), QStringList());
+        QVERIFY(MaterialVary::read(list("[{'where': 'hollow(0.1)', 'color': '#ffffff'}]"), &object.material.vary, &why));
+        const QStringList faults = varyFaults(object);
+        QCOMPARE(faults.size(), 1);
+        QVERIFY2(faults.first().contains("0 everywhere"), qPrintable(faults.first()));
+        QVERIFY(MaterialVary::read(list("[{'where': 'edge(0.0001)', 'color': '#ffffff'}]"), &object.material.vary, &why));
+        object.scale = {500, 500, 500};
+        const QStringList coarse = varyFaults(object, 128);
+        QVERIFY2(coarse.join(' ').contains("very small for so large an object"), qPrintable(coarse.join(' ')));
+    }
+
+    // A dense mesh is looked at from so many places as it has, and no more: a bound
+    // on the work, as a clock would be one on the machine.
+    void edgesOfADenseMesh() {
+        const PolyMesh terrain = noisyTerrain(200);
+        const qint64 before = EdgeField::looks();
+        onTop(terrain, "hollow(0.3)", 0.01f, 0.02f);
+        const qint64 looks = EdgeField::looks() - before;
+        qInfo("%lld looks for %lld points", qlonglong(looks), qlonglong(terrain.vertices.size()));
+        QVERIFY(looks > 0 && looks < terrain.vertices.size() * 2);
+        // One that is denser than it need be, from a part of them.
+        const PolyMesh denser = noisyTerrain(400);
+        const qint64 more = EdgeField::looks();
+        onTop(denser, "hollow(1)", 0.01f, 0.02f);
+        qInfo("%lld looks for %lld points", qlonglong(EdgeField::looks() - more), qlonglong(denser.vertices.size()));
+        QVERIFY(EdgeField::looks() - more < denser.vertices.size() / 3);
+        for (float x : {-2.3f, -1.1f, 0.4f, 1.7f, 2.9f})
+            QVERIFY(std::abs(onTop(denser, "hollow(1)", x, 0.6f) - onTop(terrain, "hollow(1)", x, 0.6f)) < 0.07f);
+        // And a flat one far larger than the width only along its edges.
+        const qint64 then = EdgeField::looks();
+        onTop(makePrimitive("cube"), "edge(0.05)", 0, 0, {30, 1, 30});
+        const qint64 wide = EdgeField::looks() - then;
+        qInfo("%lld looks for a slab 30 wide", qlonglong(wide));
+        QVERIFY(wide < 1000000);
     }
 
     QImage pictureOf(const VaryPictureStore &store, int id, const char *map = "image") const {

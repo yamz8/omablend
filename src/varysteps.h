@@ -26,7 +26,7 @@ enum Input {
     Height,   // 0 at its lowest point to 1 at its highest, along its own Y.
     Up,       // How far the surface faces up: 1 up, 0 a wall, -1 down.
     Object,   // A whole number of the object's own.
-    firstPainted = 8, // Numbers painted on the mesh.
+    firstPainted = 8, // Numbers painted on the mesh, or measured on it.
     inputCount = 16
 };
 constexpr int mostPainted = inputCount - firstPainted;

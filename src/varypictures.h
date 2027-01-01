@@ -26,8 +26,7 @@ class QThread;
 // an image texture. The traced render does not use these: it runs the formulas
 // itself, exactly.
 //
-// An export has them made too (see varyexport.h). Edges and hollows are not
-// done here yet.
+// An export has them made too (see varyexport.h).
 
 // How large one picture may be, and how much of them a scene may hold.
 struct VaryBudget {

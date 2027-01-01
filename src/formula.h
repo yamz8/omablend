@@ -26,7 +26,11 @@ public:
     Formula() = default;
     explicit Formula(double number);
     // Reads it, or returns false with why: a plain sentence naming the place.
-    static bool read(const QString &text, Formula *formula, QString *why);
+    // `measures` are functions of one plain number that only who asks for them has,
+    // such as edge(0.05) in a material that varies (vary.h): each such call is a name
+    // in names(), as measureName() writes it.
+    static bool read(const QString &text, Formula *formula, QString *why, const QStringList &measures = {});
+    static QString measureName(const QString &measure, double number);
 
     // The names it uses, each once, in the order they come.
     const QStringList &names() const { return m_names; }

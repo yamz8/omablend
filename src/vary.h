@@ -9,6 +9,7 @@
 
 #include <memory>
 
+#include "edgefield.h"
 #include "meshes.h"
 #include "varysteps.h"
 
@@ -32,7 +33,9 @@ struct WornMaterials;
 // bump, by how many scene units the surface stands out there.
 //
 // The formulas know x, y and z, in scene units on the object at rest, height, up,
-// object, and every number painted on the mesh by its name. They are made into
+// object, and every number painted on the mesh by its name, and may ask how near an
+// edge a place is, or how deep in a hollow, with edge(width) and hollow(width)
+// (edgefield.h). They are made into
 // short steps once, when they are read (varysteps.h). The traced render runs
 // those steps at each place. The quick render and the window do not: the
 // processor works them out into pictures, which the card only looks up
@@ -45,12 +48,17 @@ public:
     static constexpr float mostCost = 80;
 
     // A number painted on the mesh, or the part of a painted colour, that an
-    // input of the steps holds.
+    // input of the steps holds; or one measured on it, "edge" or "hollow", with its
+    // width, and then nothing painted is meant.
     struct Painted {
         QString name;
         int part = 0;
         bool color = false;
-        bool operator==(const Painted &other) const { return name == other.name && part == other.part && color == other.color; }
+        float width = 0;
+        bool measured() const { return width > 0; }
+        bool operator==(const Painted &other) const {
+            return name == other.name && part == other.part && color == other.color && width == other.width;
+        }
     };
     struct Made {
         QVector<vary::Step> steps;
@@ -61,6 +69,7 @@ public:
         bool glows = false;
         float mostGlow = 0; // The most emission a layer brings, 1000 for a formula.
         bool random = false; // Whether a formula has random() or noise().
+        bool measures = false; // Whether one has edge() or hollow().
     };
 
     bool isSet() const { return m_made != nullptr; }
@@ -94,6 +103,8 @@ QStringList varyFaults(const SceneObject &object, int looks = 2048);
 double variedGlow(const SceneObject &object, const WornMaterials &worn, const WornMaterial &one);
 // The names formulas in it know but for what is painted.
 const QStringList &varyNames();
+// The functions only they have: edge and hollow.
+const QStringList &varyMeasures();
 
 // How an object stands without its animation, which is what its material varies
 // by: it is carried along by whatever moves the object.
@@ -116,16 +127,45 @@ struct VaryStance {
 
 // What is known of each corner of a surface's triangles that isn't in the
 // triangles themselves: where it is with nothing bending the mesh, how it faces
-// there, and what is painted.
+// there, and what is painted. And what is measured on it, which three corners don't say.
 struct VaryCorners {
     int width = 6;
     QVector<float> values; // width numbers for each corner of each triangle.
     const float *at(qsizetype triangle, int corner) const { return values.constData() + (3 * triangle + corner) * width; }
 
     // `drawn` is made of mesh, whole or a part of it, in the mesh's own space.
-    static VaryCorners of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made);
+    static VaryCorners of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made, const VaryStance &stance);
     // Whether the triangles alone don't say it.
     static bool needed(const PolyMesh &mesh, const MaterialVary::Made &made);
+
+    // Puts what is measured at a place among its inputs.
+    void measure(qsizetype triangle, float u, float v, vary::Inputs *inputs) const;
+    // Places, as a triangle and how far along its sides, that are sure to be at the
+    // edges and in the hollows there are.
+    struct Spot {
+        qsizetype triangle;
+        float u, v;
+    };
+    QVector<Spot> spots(int most) const;
+    // Whether a width is too small for so large an object, see EdgeField::isCoarse().
+    bool isCoarse() const;
+
+private:
+    struct Measured {
+        int input;
+        std::shared_ptr<const EdgeField> field;
+    };
+    QVector<Measured> m_measured;
+    // All of the mesh at rest, which is what is measured: also of an object that has
+    // more materials, and the same however it bends. Which of its triangles each of
+    // these is, or -1 minus the first of its face's where a bend has the face cut into
+    // others.
+    struct Rest {
+        QVector<float> corners;
+        QVector<int> faceOf;
+    };
+    std::shared_ptr<const Rest> m_rest;
+    QVector<int> m_restOf;
 };
 // The three corners' inputs, and what they are between: at `u` along the first
 // side and `v` along the second, with the changes along those two sides.
@@ -133,7 +173,9 @@ struct VaryCorners {
 // painted.
 vary::Inputs varyInputs(const float *a, const float *b, const float *c, int painted, float u, float v, const VaryStance &stance);
 inline vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u, float v, const VaryStance &stance) {
-    return varyInputs(corners.at(triangle, 0), corners.at(triangle, 1), corners.at(triangle, 2), corners.width - 6, u, v, stance);
+    vary::Inputs inputs = varyInputs(corners.at(triangle, 0), corners.at(triangle, 1), corners.at(triangle, 2), corners.width - 6, u, v, stance);
+    corners.measure(triangle, u, v, &inputs);
+    return inputs;
 }
 // The same normal with bumps put on it: `across` and `along` are the two ways the
 // height was found to change in.

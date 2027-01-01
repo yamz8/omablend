@@ -1751,16 +1751,18 @@ private:
         body->transmission = std::clamp(object.material.transmission, 0.0f, 1.0f);
         if (held && !VaryCorners::needed(object.mesh, *body->vary))
             return;
-        std::shared_ptr<const VaryCorners> &corners = m_corners[{like, body->vary.get()}];
+        // Of two that are alike but for their size, edges reach as far on either.
+        const QVector3D scale = body->vary->measures ? object.stance.scale : QVector3D(1, 1, 1);
+        std::shared_ptr<const VaryCorners> &corners = m_corners[{like, body->vary.get(), {scale.x(), scale.y(), scale.z()}}];
         if (!corners) {
             Mesh triangles = triangulate(object.mesh, object.shading);
             if (object.part >= 0)
                 triangles = trianglesOfPart(triangles, partOfFaces(object.mesh, object.partCount), object.part);
-            corners = std::make_shared<const VaryCorners>(VaryCorners::of(object.mesh, triangles, object.shading, *body->vary));
+            corners = std::make_shared<const VaryCorners>(VaryCorners::of(object.mesh, triangles, object.shading, *body->vary, object.stance));
         }
         body->corners = corners;
     }
-    std::map<std::pair<size_t, const void *>, std::shared_ptr<const VaryCorners>> m_corners;
+    std::map<std::tuple<size_t, const void *, std::array<float, 3>>, std::shared_ptr<const VaryCorners>> m_corners;
 
     // Gives a form that is held once a tree of its own.
     bool plant(const std::shared_ptr<Form> &form, size_t like) {
