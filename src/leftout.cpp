@@ -34,8 +34,8 @@ QStringList emptyAtRest(const QVector<SceneObject> &objects) {
     return empty;
 }
 
-QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
-    QStringList cut;
+QVector<int> rowsCutWhileMoving(const QVector<SceneObject> &objects) {
+    QVector<int> cut;
     const QVector<bool> animated = animatedRows(objects), reading = readingRows(objects);
     const bool any = animated.contains(true);
     QHash<QString, int> rows;
@@ -51,7 +51,7 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
             });
         });
         if (remade) {
-            cut << objects[row].name;
+            cut << row;
             continue;
         }
         // The bones a skin follows are no cut.
@@ -59,11 +59,18 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
             continue;
         for (const QString &tool : cutBy(objects[row]))
             if (animated[row] || animated[rows.value(tool, row)]) {
-                cut << objects[row].name;
+                cut << row;
                 break;
             }
     }
     return cut;
+}
+
+QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
+    QStringList names;
+    for (int row : rowsCutWhileMoving(objects))
+        names << objects[row].name;
+    return names;
 }
 
 bool changesOverTime(const SceneObject &object, Channel channel, bool animated) {

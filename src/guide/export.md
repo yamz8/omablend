@@ -101,6 +101,12 @@ in one collection alone:
   those points from the file, so leave it where it was imported from. A mesh
   whose faces aren't the same at every frame, as with a cut that moves through
   it, keeps those it has at rest, and `leftOut` names it.
+  Letters that come one by one, and any recipe that only moves, turns and sizes
+  whole pieces, are objects of their own in USD and `.glb` ("Title 1", "Title 2"),
+  under the one they are of and with their own keys. Equal letters share a mesh.
+  More than 8,000 pieces in a scene stay at rest, and `leftOut` says so.
+  What varies over them by formulas is as it is once they are whole, also while
+  they still move.
   Blender's import reads those of objects and cameras but not of lights,
   materials or visibility, keeps its own frame rate, and makes a USD sun
   four times too bright: divide its strength by 4 there. The environment

@@ -270,6 +270,10 @@ add_executable(wornrecipe_tests tests/wornrecipe_tests.cpp)
 target_link_libraries(wornrecipe_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME wornrecipe_tests COMMAND wornrecipe_tests)
 set_tests_properties(wornrecipe_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_executable(partmotion_tests tests/partmotion_tests.cpp)
+target_link_libraries(partmotion_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME partmotion_tests COMMAND partmotion_tests)
+set_tests_properties(partmotion_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Booleans that stay editable: objects cut by, or joined with, others.
 add_executable(cuts_tests tests/cuts_tests.cpp)

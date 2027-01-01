@@ -14,6 +14,7 @@ QString namedShort(const QStringList &names);
 // recipe makes of numbers that change: a file holds one shape for each, the
 // one it has at rest.
 QStringList cutWhileMoving(const QVector<SceneObject> &objects);
+QVector<int> rowsCutWhileMoving(const QVector<SceneObject> &objects);
 // Those of which nothing is to be seen at rest, by name.
 QStringList emptyAtRest(const QVector<SceneObject> &objects);
 

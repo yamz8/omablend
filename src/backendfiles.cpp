@@ -18,6 +18,7 @@
 #include "meshes.h"
 #include "objexport.h"
 #include "objimport.h"
+#include "partmotion.h"
 #include "leftout.h"
 #include "sceneimage.h"
 #include "shownscene.h"
@@ -80,7 +81,8 @@ bool Backend::exportGltf(const QString &path, GltfCounts *counts) {
     QString detail;
     QStringList leftOut;
     const QTemporaryDir pictures;
-    if (!writeSceneGlb(withVaryAsPictures(m_objects, pictures, false), m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut, counts)) {
+    const MovingPieces pieces(m_objects, m_timing);
+    if (!writeSceneGlb(pieces.apart(withVaryAsPictures(pieces.whole(), pictures, false)), m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut, counts)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -115,7 +117,8 @@ bool Backend::exportUsd(const QString &path) {
     QString detail;
     QStringList leftOut;
     const QTemporaryDir pictures;
-    if (!writeUsd(withVaryAsPictures(m_objects, pictures, true), {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
+    const MovingPieces pieces(m_objects, m_timing);
+    if (!writeUsd(pieces.apart(withVaryAsPictures(pieces.whole(), pictures, true)), {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
