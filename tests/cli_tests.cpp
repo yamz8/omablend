@@ -1093,6 +1093,28 @@ private slots:
         QVERIFY(picture.pixelColor(265, 228).green() < 0.9 * picture.pixelColor(150, 228).green());
     }
 
+    // A dark background is the very colour it was given, with and without the
+    // filmic view, and with glass before it.
+    void aDarkBackgroundIsAsChosen() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        for (const QString view : {"standard", "filmic"})
+            for (const QString look : {"", ", 'transmission': 1"})
+                for (const QString color : {"#101010", "#050a20", "#401004", "#404040", "#a0a0a0"}) {
+                    write(path("dark.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+                        "{'kind': 'cube', 'name': 'Box', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff'%1}, "
+                        "{'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff'}], 'render': {'background': '%2', 'view': '%3'}}").arg(look, color, view).replace('\'', '"').toUtf8());
+                    const auto result = run({"render", "dark.omablend", "dark.png", "--size", "64x64"}, gpu);
+                    if (result.code != 0 && result.err.contains("GPU"))
+                        SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so backgrounds aren't checked: " + result.err.trimmed()));
+                    QVERIFY2(result.code == 0, qPrintable(result.err));
+                    const QColor got = QImage(path("dark.png")).pixelColor(3, 3), wanted(color);
+                    QVERIFY2(std::abs(got.red() - wanted.red()) <= 1 && std::abs(got.green() - wanted.green()) <= 1 && std::abs(got.blue() - wanted.blue()) <= 1,
+                             qPrintable(QString("%1 for %2 %3%4").arg(got.name(), color, view, look)));
+                }
+    }
+
     void anAnimationIsNeverRenderedOverTheScene() {
         // Not as a video named as the scene, nor as a sequence one of whose
         // frames is: refused before anything is drawn, so with no GPU.

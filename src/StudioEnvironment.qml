@@ -46,7 +46,29 @@ Helpers.ExtendedSceneEnvironment {
                                          && (kind === "image" || roomLight !== 1)
     readonly property bool developed: preview && (picture.plain === false || exposureOffset !== 0)
     readonly property bool laidUnder: developed && !transparent && !backdrop && !glass
-    clearColor: developed && glass ? glassBackground : background
+    // Quick 3D reads this colour by a curve that is only near sRGB's own, and
+    // too low in the dark: #101010 came out as #0c0c0c. So each channel that it
+    // would get wrong is given as the one it takes for the right light.
+    clearColor: cleared(developed && glass ? glassBackground : background)
+    function cleared(c) {
+        const read = x => x * (x * (x * 0.305306011 + 0.682171111) + 0.012522878)
+        const level = light => Math.round(255 * (light <= 0.0031308 ? light * 12.92 : 1.055 * Math.pow(light, 1 / 2.4) - 0.055))
+        const right = x => {
+            if (level(read(x)) === Math.round(255 * x))
+                return x
+            const light = x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+            let low = 0, high = 1
+            for (let i = 0; i < 24; ++i) {
+                const middle = (low + high) / 2
+                if (read(middle) < light)
+                    low = middle
+                else
+                    high = middle
+            }
+            return high
+        }
+        return Qt.rgba(right(c.r), right(c.g), right(c.b), c.a)
+    }
 
     readonly property string kind: setting.kind ?? "studio"
     readonly property real strength: setting.strength ?? 1
