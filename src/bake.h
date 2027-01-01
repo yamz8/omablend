@@ -76,6 +76,9 @@ struct Job {
     // How far from the object the others are looked for, in scene units; 0 to
     // have it found.
     double reach = 0;
+    // The bytes that what is gathered may take at once. Where it would be more,
+    // light and look are each worked out by themselves, with the same result.
+    qint64 room = 600'000'000;
 };
 
 struct Picture {
@@ -96,6 +99,7 @@ struct Baked {
     double reachOut = 0, reachIn = 0; // How far rays went out from the surface, and into it.
     double texelsAUnit = 0;
     bool denoised = false;
+    qint64 held = 0; // The most bytes of texels there were at once, but for what the cleaner takes.
 };
 // How far to look for what is baked from others: out from the simple objects,
 // and into them.
