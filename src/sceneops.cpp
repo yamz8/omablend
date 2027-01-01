@@ -1245,6 +1245,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyKey(run, ids, op, outcome, error);
     if (name == "unkey")
         return applyUnkey(run, ids, op, outcome, error);
+    if (name == "walk")
+        return applyWalk(run, ids, op, outcome, error);
     if (name == "ground")
         return applyGround(run, ids, op, outcome, error);
     if (name == "simulate")

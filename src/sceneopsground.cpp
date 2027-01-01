@@ -1211,7 +1211,7 @@ private:
                     if (badOf(&walk, fit(&walk, percent / 100.0)) < bad)
                         enough = percent;
                 *trouble << QString("%1 would have to change its steps by more than %2 percent to be on a tread from %3%4")
-                                .arg(name).arg(most).arg(framesSaid(bound), enough > 0 ? QString(": \"stride\": %1 does more").arg(enough) : QString(", and 50 wouldn't do either: make them otherwise"));
+                                .arg(name).arg(most).arg(framesSaid(bound), enough > 0 ? QString(": \"stride\": %1 does more").arg(enough) : QString(", and 50 wouldn't do either: have walk make the steps, with \"stride\" twice as long as a tread is deep"));
             }
             if (std::any_of(walk.by.cbegin(), walk.by.cend(), [&](double by) { return std::abs(by) > 0.25 * walk.size; }))
                 tellCompanions(walk, name, trouble);
