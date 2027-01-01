@@ -1,0 +1,62 @@
+{
+ "task": "weathered-post",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "post",
+   "type": "measure",
+   "fn": "post",
+   "weight": 2,
+   "says": "The post is one closed block of the right size and place."
+  },
+  {
+   "id": "plain",
+   "type": "measure",
+   "fn": "plain",
+   "weight": 2,
+   "says": "The plain colour where nothing else belongs."
+  },
+  {
+   "id": "moss",
+   "type": "measure",
+   "fn": "moss",
+   "weight": 3,
+   "says": "Moss that changes evenly into the plain colour."
+  },
+  {
+   "id": "stains",
+   "type": "measure",
+   "fn": "stains",
+   "weight": 3,
+   "says": "Stains over 20 to 40 percent of their belt and nowhere else."
+  },
+  {
+   "id": "irregular",
+   "type": "measure",
+   "fn": "irregular",
+   "weight": 3,
+   "says": "Separate irregular stains, others on every side."
+  },
+  {
+   "id": "band",
+   "type": "measure",
+   "fn": "band",
+   "weight": 3,
+   "says": "The painted band, with sharp borders."
+  },
+  {
+   "id": "worn",
+   "type": "measure",
+   "fn": "worn",
+   "weight": 4,
+   "says": "Every upright edge is worn, as wide as asked."
+  },
+  {
+   "id": "ragged",
+   "type": "measure",
+   "fn": "ragged",
+   "weight": 3,
+   "says": "The wear is ragged and stays by the edges."
+  }
+ ]
+}

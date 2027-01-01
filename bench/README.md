@@ -3,7 +3,7 @@
 A benchmark of how well an AI agent builds and changes 3D scenes, with two
 questions: does a new feature make agents faster and more accurate with
 Omablend, and is an agent better off with Omablend than with Blender?
-Twenty-eight tasks in three tiers, each a plain request with what is judged
+Thirty-one tasks in three tiers, each a plain request with what is judged
 stated in it; one scorer that reads a finished `.omablend` or `.blend` through
 the same neutral form; and a protocol for runs and what they cost
 ([run.md](run.md)). The second question was first put on 25 December 2026, one
@@ -116,8 +116,11 @@ them knows anything of either program.
 | `carved-bird` | a carved bird rebuilt from five pictures and one measure | the form is only in the pictures: a turned head, one open wing, a bent leg; judged by shared space, outlines from pictured and other sides, and the surface |
 | `step-climber` | a four-legged animal in one skin that walks up three steps | feet that stand still, legs that keep their length, a skin that isn't pinched and motion without jumps, at each of 192 frames; each depends on the others |
 | `from-a-photo` | a room's camera, sun and the nine things on its table, from one photograph | the camera must be found first, places and sizes follow from it, and the hidden sides must be judged |
+| `tablecloth` | a square cloth at rest over a round table | no one shape is right: the cloth has to keep its size, lie on the top, hang in folds with its corners lowest, and go into nothing |
+| `weathered-post` | moss, stains, a painted band and worn edges on one block | nothing but colour: each thing has its share, bounds and borders; read off the four sides through Blender, whatever made them and whatever the light |
+| `furry-ball` | fur on the upper half of a ball, combed one way | judged strand by strand: rooted on the surface and only where asked, evenly, its length, its way, and not into the ball |
 
-The last three are meant to be harder: they need looking, or a long chain in
+`carved-bird`, `step-climber` and `from-a-photo` are meant to be harder: they need looking, or a long chain in
 which each step rests on the one before. `from-a-photo` is there because
 setting a scene to match a photograph is everyday work in 3D (a product put in
 a real room, a set rebuilt) and no other task asks for reading perspective. The

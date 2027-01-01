@@ -1,0 +1,69 @@
+{
+ "task": "tablecloth",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "table",
+   "type": "measure",
+   "fn": "table",
+   "weight": 2,
+   "says": "The table's three parts."
+  },
+  {
+   "id": "kept_size",
+   "type": "measure",
+   "fn": "kept_size",
+   "weight": 3,
+   "says": "The cloth is a sheet of 1.6 by 1.6 that hasn't stretched."
+  },
+  {
+   "id": "lies_on_top",
+   "type": "measure",
+   "fn": "lies_on_top",
+   "weight": 2,
+   "says": "It lies flat on the top."
+  },
+  {
+   "id": "hangs",
+   "type": "measure",
+   "fn": "hangs",
+   "weight": 4,
+   "says": "It hangs by the table, the corners lowest."
+  },
+  {
+   "id": "folds",
+   "type": "measure",
+   "fn": "folds",
+   "weight": 3,
+   "says": "It hangs in folds."
+  },
+  {
+   "id": "clear",
+   "type": "measure",
+   "fn": "clear",
+   "weight": 4,
+   "says": "Nothing of it is in the table or the floor."
+  },
+  {
+   "id": "through_itself",
+   "type": "measure",
+   "fn": "through_itself",
+   "weight": 2,
+   "says": "It doesn't go through itself."
+  },
+  {
+   "id": "colours",
+   "type": "measure",
+   "fn": "colours",
+   "weight": 1,
+   "says": "The colours."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}
