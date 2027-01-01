@@ -1479,7 +1479,7 @@ private slots:
                                 "  'vary': [{'where': 'x > 0', 'color': '#1030c0', 'roughness': 0.2}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'B', 'position': [1.2, 0.5, 0], 'vary': [{'along': 'height', 'ramp': [[0, '#c03010'], [1, '#20a040']]}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0.5, 0], 'color': '#808080', 'vary': [{'color': '#c0a010'}]},"
-                                " {'op': 'add', 'kind': 'cube', 'name': 'E', 'position': [0, 0.5, -1.8], 'color': '#c03010', 'vary': [{'where': 'edge(0.3) > 0.5', 'color': '#1030c0'}]},"
+                                " {'op': 'add', 'kind': 'cube', 'name': 'E', 'position': [0, 0.5, -1.8], 'color': '#c03010', 'vary': [{'where': 'edge(0.3) > 0.5', 'color': '#7010d0'}]},"
                                 " {'op': 'add', 'kind': 'cube', 'name': 'D', 'position': [-3, 0.5, 0], 'texture': {'image': 'builtin:wood', 'size': 0.7, 'rotation': 90}},"
                                 " {'op': 'paint', 'object': 'D', 'faces': 'top', 'material': 'Lid', 'color': '#30a0c0', 'vary': [{'where': 'x > 0', 'color': '#c030a0'}]}," + eye + "]"), QString());
         QVERIFY(backend.saveAs(path));
@@ -1502,7 +1502,7 @@ private slots:
             SKIP_WITHOUT_GPU("There is no GPU renderer here.");
         const QImage after = drawn(back, "after.png");
         QCOMPARE(after.size(), before.size());
-        int looked = 0, others = 0;
+        int looked = 0, others = 0, worn = 0;
         for (int y = 0; y < before.height(); ++y)
             for (int x = 0; x < before.width(); ++x) {
                 const QColor a = before.pixelColor(x, y), b = after.pixelColor(x, y);
@@ -1510,11 +1510,14 @@ private slots:
                     continue;
                 ++looked;
                 const int apart = std::abs(a.hue() - b.hue());
+                // Nothing but the worn edges of E is violet.
+                worn += std::abs(b.hue() - 270) < 15 && b.saturation() > 100;
                 others += b.saturation() < 40 || std::min(apart, 360 - apart) > 20;
             }
         if (const QString out = qEnvironmentVariable("OMABLEND_TEST_OUT"); !out.isEmpty())
             before.save(out + "/file-before.png"), after.save(out + "/file-" + name + ".png");
         QVERIFY2(looked > 2000 && others < looked * 0.04, qPrintable(QString("%1 of %2 are of another colour").arg(others).arg(looked)));
+        QVERIFY2(worn > 100, qPrintable(QString("%1 places are worn").arg(worn)));
     }
 
     // Linked copies have one material, and still each its own picture where the
@@ -2190,7 +2193,7 @@ private slots:
         const QString worn = "'color': '#1030c0', 'vary': [{'where': 'smooth(0.4, 0.5, edge(0.2) + 0.25 * noise(x*7, y*7, z*7))', 'color': '#e0a010'}, {'where': 'hollow(0.25) > 0.4', 'color': '#c01010'}]";
         QCOMPARE(tried(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'A', 'position': [-1.4, 0.5, 0], 'rotation': [0, 25, 0], %1},"
                                         " {'op': 'inset', 'object': 'A', 'faces': 'all', 'each': true, 'amount': 0.2, 'depth': -0.15},"
-                                        " {'op': 'add', 'kind': 'cylinder', 'name': 'B', 'position': [0, 0.5, 0], %1},"
+                                        " {'op': 'add', 'kind': 'cylinder', 'name': 'B', 'position': [0, 0.5, 0], 'scale': [1.3, 0.6, 1.3], %1},"
                                         " {'op': 'text', 'string': 'E', 'name': 'C', 'size': 1.4, 'depth': 0.4, 'position': [1.4, 0.3, 0], %1},"
                                         " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 2, 5], 'lookAt': [0, 0.5, 0], 'fov': 40},"
                                         " {'op': 'add', 'kind': 'sun', 'name': 'S', 'rotation': [-50, 30, 0], 'strength': 1}]").arg(worn)),
