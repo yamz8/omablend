@@ -184,6 +184,8 @@ std::optional<QVector<Track>> withoutGround(const SceneObject &object, bool asIt
     return tracks;
 }
 
+double degreesOf(const QQuaternion &turn) { return 2 * qRadiansToDegrees(std::acos(std::clamp(double(std::abs(turn.scalar())), 0.0, 1.0))); }
+
 SceneObject placedAs(const SceneObject &object, const Pose &pose) {
     SceneObject placed;
     placed.kind = object.kind;
@@ -1735,28 +1737,103 @@ private:
         return {begins && b > a + 1 ? speed(a + 1, 1) : 0, ends && b > a + 1 ? speed(b, -1) : 0};
     }
 
-    // How far what the legs carry is raised: as far as the feet are between them, evenly,
-    // and never so far that a leg has to be longer than it is.
-    std::vector<double> bodyRaise(int body, double *lowered) {
+    // How a body on more than two feet leans, frame by frame, with the ground its feet have
+    // under them: a beast goes up a hill or a stair along it, where one on two legs stays
+    // upright. None where there are no more than two, or something else turns it than keys.
+    std::vector<QQuaternion> bodyLeans(int body, const std::vector<V> &middles) const {
+        const QVector<int> feet = m_feet[body];
+        const size_t frames = m_poses.size();
+        const SceneObject &object = m_scene[m_run.rowOf(body)];
+        std::vector<const Leg *> legs;
+        for (const Leg &leg : m_legs)
+            if (feet.contains(m_walkers[leg.walker].id))
+                legs.push_back(&leg);
+        if (feet.size() < 3 || legs.size() < 3 || object.rig.drivesChannel(Channel::Rotation) || object.rig.aim.isSet())
+            return {};
+        // Under each leg the ground goes evenly from where its foot stands to where it stands
+        // next, and then is evened over a whole round of the feet, in which each has stood.
+        std::vector<std::vector<double>> under;
+        QVector<int> cycles;
+        for (const Leg *leg : legs) {
+            const Walker &walker = m_walkers[leg->walker];
+            std::vector<double> &height = under.emplace_back(walker.raise);
+            if (walker.stands.empty())
+                continue;
+            for (size_t i = 0; i + 1 < walker.stands.size(); ++i) {
+                const int from = walker.stands[i].to, to = walker.stands[i + 1].from;
+                cycles << to - walker.stands[i].from;
+                for (int f = from + 1; f < to; ++f)
+                    height[size_t(f)] = walker.raise[size_t(from)] + (walker.raise[size_t(to)] - walker.raise[size_t(from)]) * (f - from) / (to - from);
+            }
+            std::fill(height.begin(), height.begin() + walker.stands.front().from, walker.raise[size_t(walker.stands.front().from)]);
+            std::fill(height.begin() + walker.stands.back().to, height.end(), walker.raise[size_t(walker.stands.back().to)]);
+        }
+        std::sort(cycles.begin(), cycles.end());
+        const int wide = std::max(cycles.isEmpty() ? 0 : cycles[cycles.size() / 2] / 2, m_run.backend.timing().fps / 6);
+        for (std::vector<double> &height : under)
+            height = evened(height, wide);
+        std::vector<QQuaternion> leans(frames);
+        for (size_t f = 0; f < frames; ++f) {
+            // The plane that goes nearest to what is under them all.
+            double y = 0, xx = 0, xz = 0, zz = 0, xy = 0, zy = 0;
+            for (const std::vector<double> &height : under)
+                y += height[f] / double(legs.size());
+            for (size_t i = 0; i < legs.size(); ++i) {
+                const V from = m_poses[f][legs[i]->start].position - middles[f];
+                const double dx = double(from.x()), dz = double(from.z()), dy = under[i][f] - y;
+                xx += dx * dx, xz += dx * dz, zz += dz * dz, xy += dx * dy, zy += dz * dy;
+            }
+            const double wider = xx + zz, det = xx * zz - xz * xz;
+            // Legs in one row say nothing of how it lies across that.
+            if (wider < 1e-12 || det < 1e-4 * wider * wider)
+                continue;
+            leans[f] = GroundSlope{(xy * zz - zy * xz) / det, (zy * xx - xy * xz) / det}.turn(m_op.value("most").toDouble(35));
+        }
+        return leans;
+    }
+
+    // Each the mean of those about it, as many to each side.
+    static std::vector<double> evened(const std::vector<double> &values, int reach) {
+        const int frames = int(values.size());
+        std::vector<double> even(values.size());
+        for (int f = 0; f < frames; ++f) {
+            double sum = 0;
+            for (int g = f - reach; g <= f + reach; ++g)
+                sum += values[size_t(std::clamp(g, 0, frames - 1))];
+            even[size_t(f)] = sum / (2 * reach + 1);
+        }
+        return even;
+    }
+
+    // How what the legs carry is moved.
+    struct Carried {
+        std::vector<double> raise;
+        std::vector<V> middles;          // Between its legs, about which it leans.
+        std::vector<QQuaternion> leans; // Or none at all.
+        double lowered = 0;
+    };
+
+    // It is raised as far as the feet are between them, evenly, and never so far that a
+    // leg has to be longer than it is.
+    Carried carry(int body) {
         const QVector<int> feet = m_feet[body];
         const std::vector<V> stepped = m_stepped.value(body);
         const int frames = int(m_poses.size());
-        std::vector<double> raise(size_t(frames), 0), low(size_t(frames), 0);
+        Carried all;
+        std::vector<double> &raise = all.raise, low(size_t(frames), 0);
+        raise.assign(size_t(frames), 0);
+        all.middles.assign(size_t(frames), V());
+        const auto legs = std::count_if(m_legs.cbegin(), m_legs.cend(), [&](const Leg &leg) { return feet.contains(m_walkers[leg.walker].id); });
+        for (const Leg &leg : m_legs)
+            if (feet.contains(m_walkers[leg.walker].id))
+                for (size_t f = 0; f < size_t(frames); ++f)
+                    all.middles[f] += m_poses[f][leg.start].position / float(legs);
+        all.leans = bodyLeans(body, all.middles);
         for (size_t f = 0; f < size_t(frames); ++f)
             for (const Walker &walker : m_walkers)
                 if (feet.contains(walker.id))
                     raise[f] += walker.raise[f] / double(feet.size());
         const int wide = std::max(2, m_run.backend.timing().fps / 6);
-        const auto evened = [&](const std::vector<double> &values, int reach) {
-            std::vector<double> even(values.size());
-            for (int f = 0; f < frames; ++f) {
-                double sum = 0;
-                for (int g = f - reach; g <= f + reach; ++g)
-                    sum += values[size_t(std::clamp(g, 0, frames - 1))];
-                even[size_t(f)] = sum / (2 * reach + 1);
-            }
-            return even;
-        };
         raise = evened(raise, wide);
         for (const Leg &leg : m_legs) {
             QVector<int> tooFar;
@@ -1764,15 +1841,16 @@ private:
             if (!feet.contains(walker.id))
                 continue;
             for (size_t f = 0; f < size_t(frames); ++f) {
-                const V start = m_poses[f][leg.start].position + (stepped.empty() ? V() : stepped[f]), was = walker.flat[f].map(leg.place);
+                const V by = stepped.empty() ? V() : stepped[f], had = m_poses[f][leg.start].position, upright = had + by, was = walker.flat[f].map(leg.place);
+                const V start = all.leans.empty() ? upright : all.middles[f] + all.leans[f].rotatedVector(had - all.middles[f]) + by;
                 const V end = walker.places[f] + walker.tilt[f].rotatedVector(was - walker.places[f]) + walker.shift[f] + V(0, float(walker.raise[f]), 0);
                 // How high its upper end may be for the leg not to be quite straight.
-                const auto highest = [&](const V &foot) {
+                const auto highest = [&](const V &foot, const V &start) {
                     const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.995 * leg.length;
                     return aside < length ? double(foot.y()) + std::sqrt(length * length - aside * aside) - double(start.y()) : -std::numeric_limits<double>::infinity();
                 };
                 // Where it was too short on level ground too, it is so by no more.
-                const double before = std::min(0.0, highest(matrixOf(m_scene[walker.row], walker.poses[f]).map(leg.place) + (stepped.empty() ? V() : stepped[f]))), room = highest(end);
+                const double before = std::min(0.0, highest(matrixOf(m_scene[walker.row], walker.poses[f]).map(leg.place) + by, upright)), room = highest(end, start);
                 if (!std::isfinite(room) || !std::isfinite(before)) {
                     if (std::isfinite(before))
                         tooFar << m_first + int(f);
@@ -1793,15 +1871,15 @@ private:
         held = evened(held, around);
         for (size_t f = 0; f < size_t(frames); ++f) {
             raise[f] -= held[f];
-            *lowered = std::max(*lowered, held[f]);
+            all.lowered = std::max(all.lowered, held[f]);
         }
-        return raise;
+        return all;
     }
 
     struct Goal {
         int id = 0, row = -1;
         std::vector<Pose> poses; // As it is to be shown.
-        double tight = 0, lowered = 0;
+        double tight = 0, lowered = 0, leans = 0;
         const Walker *walker = nullptr;
         bool turns = false;
     };
@@ -1862,10 +1940,17 @@ private:
             for (int id : std::as_const(m_body)) {
                 Goal goal;
                 goal.id = id, goal.row = m_run.rowOf(id), goal.tight = length > 0 ? 0.006 * length : 0.003;
-                const std::vector<double> raise = bodyRaise(id, &goal.lowered);
-                for (size_t f = 0; f < raise.size(); ++f) {
+                const Carried all = carry(id);
+                goal.lowered = all.lowered;
+                for (size_t f = 0; f < all.raise.size(); ++f) {
                     Pose pose = m_poses[f][goal.row];
-                    pose.position.setY(float(double(pose.position.y()) + raise[f]));
+                    if (!all.leans.empty() && !all.leans[f].isIdentity()) {
+                        goal.turns = true;
+                        goal.leans = std::max(goal.leans, degreesOf(all.leans[f]));
+                        pose.position = all.middles[f] + all.leans[f].rotatedVector(pose.position - all.middles[f]);
+                        pose.rotation = nearestSameTurn((all.leans[f] * QQuaternion::fromEulerAngles(pose.rotation)).normalized().toEulerAngles(), goal.poses.empty() ? pose.rotation : goal.poses.back().rotation);
+                    }
+                    pose.position.setY(float(double(pose.position.y()) + all.raise[f]));
                     if (m_stepped.contains(id))
                         pose.position += m_stepped[id][f];
                     goal.poses.push_back(pose);
@@ -1948,7 +2033,7 @@ private:
                 key.value = turns[size_t(key.frame - m_first)];
             if (turned.keys.isEmpty()) {
                 all.clear();
-                for (const Walker::Stand &stand : walker->stands)
+                for (const Walker::Stand &stand : walker ? walker->stands : std::vector<Walker::Stand>())
                     for (int f : {stand.from, stand.to})
                         setKey(&all, Channel::Rotation, m_first + f, turns[size_t(f)], Ease::Through);
                 if (all.isEmpty())
@@ -1986,7 +2071,7 @@ private:
         if (walker) {
             double leans = 0;
             for (const QQuaternion &tilt : walker->tilt)
-                leans = std::max(leans, 2 * qRadiansToDegrees(std::acos(std::clamp(double(std::abs(tilt.scalar())), 0.0, 1.0))));
+                leans = std::max(leans, degreesOf(tilt));
             const auto [least, most] = std::minmax_element(walker->raise.begin(), walker->raise.end());
             said.insert("stands", int(walker->stands.size()));
             said.insert("raised", QJsonArray{std::round(*least * 1e4) / 1e4, std::round(*most * 1e4) / 1e4});
@@ -1997,6 +2082,8 @@ private:
                 said.insert("onEdge", framesJson(walker->onEdge));
         } else {
             said.insert("lowered", std::round(goal.lowered * 1e4) / 1e4);
+            if (goal.leans > 0)
+                said.insert("tilted", std::round(goal.leans * 10) / 10);
         }
         return said;
     }

@@ -227,6 +227,24 @@ QJsonArray walkAlong(const Way &way, int cycles) {
     return list + paced({{"Step.L", 0.18, 0.25, 0}, {"Step.R", -0.18, 0.25, 0.5}}, "Hips", {0, 0.74f, 0}, true, 1, 24, cycles, way);
 }
 
+// A beast on four legs that trots straight on.
+QJsonArray beast(int cycles) {
+    QJsonArray list = ops("[{'op': 'skeleton', 'bones': [{'name': 'Back', 'head': [0, 0.5, -0.35], 'tail': [0, 0.5, 0.35]}]},"
+                          "{'op': 'add', 'kind': 'cube', 'name': 'Trunk', 'position': [0, 0.61, 0], 'scale': [0.16, 0.16, 0.8], 'parent': 'Back'}]");
+    QVector<Paw> paws;
+    for (const QString &leg : {QString("FL"), QString("FR"), QString("HL"), QString("HR")}) {
+        const double x = leg.endsWith('L') ? 0.1 : -0.1, z = leg.startsWith('F') ? 0.28 : -0.28, bend = leg.startsWith('F') ? -0.07 : 0.07;
+        list = list + ops(QString("[{'op': 'skeleton', 'parent': 'Back', 'bones': [{'name': 'Upper.%1', 'head': [%2, 0.48, %3], 'tail': [%2, 0.27, %4]},"
+                                  "{'name': 'Lower.%1', 'parent': 'Upper.%1', 'tail': [%2, 0.05, %3]}, {'name': 'Paw.%1', 'parent': 'Lower.%1', 'tail': [%2, 0.02, %5]}]},"
+                                  "{'op': 'skeleton', 'bones': [{'name': 'Aim.%1', 'head': [%2, 0, %5], 'tail': [%2, 0, %6]}]},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Pad.%1', 'position': [%2, 0.025, %7], 'scale': [0.06, 0.05, 0.1], 'parent': 'Paw.%1'},"
+                                  "{'op': 'reach', 'object': 'Paw.%1', 'target': 'Aim.%1', 'turn': true}]")
+                              .arg(leg).arg(x).arg(z).arg(z + bend).arg(z + 0.07).arg(z + 0.15).arg(z + 0.02));
+        paws << Paw{"Aim." + leg, x, z + 0.07, leg == "FL" || leg == "HR" ? 0.0 : 0.5};
+    }
+    return list + paced(paws, "Back", {0, 0.47f, -0.35f}, false, 0.6, 16, cycles, [](double along) { return Spot{0, along, 0}; });
+}
+
 const QString undo = "[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]";
 const QString feet = "{'op': 'ground', 'objects': ['Step.L', 'Step.R'], ";
 } // namespace
@@ -357,6 +375,32 @@ private slots:
             const QQuaternion rest = QQuaternion::fromEulerAngles(scene.named("Step.L").rotation), now = QQuaternion::fromEulerAngles(scene.at("Step.L", frame).rotation);
             QVERIFY2(QVector3D::dotProduct((now * rest.inverted()).rotatedVector({0, 1, 0}), up) > 0.999f, qPrintable(QString::number(frame)));
         }
+    }
+
+    // A beast goes up a hill along it. Level, its forelegs were folded up until they
+    // turned over, and its hind legs had to be longer than they are.
+    void aBeastLeansWithTheGround() {
+        const QString paws = "[{'op': 'ground', 'objects': ['Aim.FL', 'Aim.FR', 'Aim.HL', 'Aim.HR'], 'on': ['Hill']";
+        const auto lean = [](const Scene &scene, int frame) {
+            const QQuaternion rest = QQuaternion::fromEulerAngles(scene.named("Back").rotation), now = QQuaternion::fromEulerAngles(scene.at("Back", frame).rotation);
+            return qRadiansToDegrees(std::asin(double((now * rest.inverted()).rotatedVector({0, 0, 1}).y())));
+        };
+        Scene flat, scene, level;
+        QVERIFY2(flat.apply(beast(6)), qPrintable(flat.error));
+        QVERIFY2(scene.apply(beast(6) + field("Hill", [](double, double z) { return 0.45 * std::max(0.0, z); })), qPrintable(scene.error));
+        QVERIFY2(scene.apply(paws + ", 'tilt': true}]"), qPrintable(scene.error));
+        QVERIFY2(std::abs(lean(scene, 70) - qRadiansToDegrees(std::atan(0.45))) < 1.5, qPrintable(QString::number(lean(scene, 70))));
+        QVERIFY(std::abs(scene.last["grounded"].toArray().last()["tilted"].toDouble() - qRadiansToDegrees(std::atan(0.45))) < 1.5);
+        QVERIFY2(!kinds(scene).contains("jumps") && !kinds(scene).contains("jerks") && !kinds(scene).contains("slides"), said(scene));
+        // No more than it may, and not at all on the level.
+        QVERIFY(scene.apply(paws + ", 'most': 10}]"));
+        QVERIFY2(std::abs(lean(scene, 70) - 10) < 0.5, qPrintable(QString::number(lean(scene, 70))));
+        QVERIFY(level.apply(beast(6) + field("Hill", [](double, double) { return 0.5; })) && level.apply(paws + "}]"));
+        QVERIFY(trackFor(level.named("Back").tracks, Channel::Rotation)->keys == trackFor(flat.named("Back").tracks, Channel::Rotation)->keys);
+        // And undone it is as it was.
+        QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['Aim.FL'], 'undo': true}]"));
+        for (const char *name : {"Back", "Aim.FL", "Aim.HR"})
+            QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
     }
 
     void theGuidesExample() {
