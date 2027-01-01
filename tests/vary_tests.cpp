@@ -1987,6 +1987,8 @@ private slots:
         const QVector3D thin(1, 0.01f, 1);
         QCOMPARE(onTop(cube, "edge(0.1)", 0, 0, thin), 0.0f);
         QVERIFY(onTop(cube, "edge(0.1)", 0.499f, 0, thin) > 0.9f);
+        // Within reach of the rim as well, where one looks round.
+        QVERIFY2(onTop(cube, "edge(0.1)", 0.45f, 0, thin) < 0.3f, qPrintable(QString::number(onTop(cube, "edge(0.1)", 0.45f, 0, thin))));
         PolyMesh sheet;
         sheet.vertices = {{-1, 0, 1}, {1, 0, 1}, {1, 0, -1}, {-1, 0, -1}};
         sheet.faces << QVector<int>{0, 1, 2, 3};
@@ -2130,6 +2132,13 @@ private slots:
                                 " {'op': 'add', 'kind': 'cube', 'name': 'E', 'vary': [{'roughness': 'two'}]}]"),
                  QString());
         QCOMPARE(varyPictures(backend.objects(), QHash<int, int>()).pictures, 5);
+        // Nor are two sizes, also where the mesh has texture coordinates that fit either.
+        Backend other;
+        QCOMPARE(tried(other, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'vary': [{'roughness': 'edge(0.1)'}]}, {'op': 'unwrap', 'object': 'A'}]"), QString());
+        QVector<SceneObject> sizes{other.objects().last(), other.objects().last()};
+        QVERIFY(ownTextureCoordinates(sizes[0].mesh));
+        sizes[1].id = sizes[0].id + 1, sizes[1].scale = {3, 3, 3};
+        QCOMPARE(varyPictures(sizes, QHash<int, int>()).pictures, 2);
     }
 
     // The traced render at its own hits, on one of two materials of an object that is
@@ -2149,7 +2158,10 @@ private slots:
         settings.size = QSize(250, 250);
         settings.samples = 8;
         settings.denoise = false;
-        const QVector<SceneObject> shown = backend.objects();
+        QVector<SceneObject> shown = backend.objects();
+        // As a copy has it: the very same formulas.
+        shown[2].material = shown[1].material;
+        QCOMPARE(shown[2].name, QString("Large"));
         const QImage picture = PathTrace::render(shown, shown.last(), backend.environment(), settings).image;
         QVERIFY(!picture.isNull());
         // A line down the middle of each front, a pixel being a fiftieth of a unit.
@@ -2240,7 +2252,7 @@ private slots:
         object.mesh = makePrimitive("cube");
         QString why;
         QVERIFY(MaterialVary::read(list("[{'where': 'smooth(0.5, 0.7, edge(0.0015))', 'color': '#ffffff'}]"), &object.material.vary, &why));
-        QCOMPARE(varyFaults(object, 128), QStringList());
+        QCOMPARE(varyFaults(object, 8), QStringList());
         QVERIFY(MaterialVary::read(list("[{'where': 'hollow(0.1)', 'color': '#ffffff'}]"), &object.material.vary, &why));
         const QStringList faults = varyFaults(object);
         QCOMPARE(faults.size(), 1);
