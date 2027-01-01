@@ -162,7 +162,8 @@ Popup {
 
                     Loader {
                         anchors.fill: parent
-                        active: view.canRender && (cell.index === 0 || cell.entry !== null && cell.entry.ready)
+                        // While it is closed these would follow every change to the scene, unseen.
+                        active: view.visible && view.canRender && (cell.index === 0 || cell.entry !== null && cell.entry.ready)
                         sourceComponent: Component {
                             LookScene {
                                 objects: cell.index === 0 ? backend : cell.entry?.scene ?? null

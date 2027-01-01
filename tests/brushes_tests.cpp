@@ -478,6 +478,22 @@ private slots:
         QVERIFY(matches() < 2e-3);
     }
 
+    // A stroke is for the view it is drawn in. The pictures of the variants, which
+    // are not open, hold no mesh to follow it with.
+    void whatIsNotSeenDoesNotFollow() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        auto *variants = w.window->findChild<QObject *>("variantsView");
+        QVERIFY(variants);
+        auto *inside = variants->property("contentItem").value<QQuickItem *>();
+        QVERIFY(inside);
+        QQuickItem *cell = ::item(inside, "variantCell0");
+        QVERIFY(cell);
+        QCOMPARE(cell->findChildren<MeshGeometry *>().size(), 0);
+        QVERIFY(w.clean());
+    }
+
     // What sculpting an object with more to it does, and that the panel says so.
     void objectsWithMoreToThem() {
         Bench w;
