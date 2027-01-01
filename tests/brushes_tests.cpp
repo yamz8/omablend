@@ -22,6 +22,7 @@
 #include "sculptshown.h"
 #include "sculpttool.h"
 #include "slower.h"
+#include "varypictures.h"
 #include "viewportgeometry.h"
 
 namespace {
@@ -507,6 +508,21 @@ private slots:
             boxed |= box->mesh().value<PolyMesh>() == w.mesh();
         QVERIFY(boxed);
         QVERIFY(w.clean());
+    }
+
+    // How large an object is in the picture is asked for the pictures of what
+    // varies alone: where nothing does, no point is looked at.
+    void whatDoesNotVaryIsNotMeasured() {
+        Bench w;
+        QVERIFY(w.open());
+        w.backend.noteVaryView(1000, 700, {0, 0, 4}, {}, 50, 0);
+        const qint64 before = footprintWork();
+        w.drag(across);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(footprintWork() - before, 0);
+        // What does is, by its points.
+        QCOMPARE(run(w.backend, "[{'op': 'set', 'object': 0, 'vary': [{'where': 'up', 'color': '#ff8800'}]}]"), QString());
+        QTRY_VERIFY(footprintWork() - before >= w.mesh().vertices.size());
     }
 
     // What sculpting an object with more to it does, and that the panel says so.

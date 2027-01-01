@@ -51,6 +51,8 @@ struct VaryView {
 
 // The longer side of the object in that view, in pixels.
 int varyFootprint(const SceneObject &object, const VaryView &view);
+// How many points have been looked through for that, ever. A test counts these.
+qint64 footprintWork();
 // The view a camera would render at that picture size.
 VaryView varyView(const SceneObject &camera, const QSize &picture);
 
