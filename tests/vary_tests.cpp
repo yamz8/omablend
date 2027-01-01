@@ -1508,6 +1508,32 @@ private slots:
         QVERIFY2(looked > 2000 && others < looked * 0.04, qPrintable(QString("%1 of %2 are of another colour").arg(others).arg(looked)));
     }
 
+    // Linked copies have one material, and still each its own picture where the
+    // formulas tell them apart.
+    void filesTellLinkedCopiesApart_data() {
+        QTest::addColumn<QString>("name");
+        for (const char *name : {"a.glb", "a.usda", "a.usdc"})
+            QTest::newRow(name) << name;
+    }
+    void filesTellLinkedCopiesApart() {
+        QFETCH(QString, name);
+        QTemporaryDir folder;
+        const QString file = folder.filePath(name);
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'vary': [{'along': 'random(object)', 'ramp': [[0, '#ff0000'], [1, '#0000ff']]}, {'where': 'x > 0', 'color': '#101010'}]},"
+                                " {'op': 'duplicate', 'object': 'A', 'name': 'B', 'linked': true}, {'op': 'duplicate', 'object': 'A', 'name': 'C', 'linked': true}]"), QString());
+        QCOMPARE(backend.objects()[0].materialId, backend.objects()[2].materialId);
+        QVERIFY(name.endsWith(".glb") ? backend.exportGltf(file) : backend.exportUsd(file));
+        Backend other;
+        QVERIFY(other.importModel(file));
+        QSet<QString> pictures;
+        for (const SceneObject &object : other.objects())
+            if (!object.mesh.isEmpty())
+                pictures.insert(object.material.texture.image);
+        QVERIFY(!pictures.contains(QString()));
+        QCOMPARE(pictures.size(), 3);
+    }
+
     // look's own views lay the pictures where the render does: a plane of two colours
     // seen from above has half of each.
     void lookShowsWhatVaries() {

@@ -67,6 +67,8 @@ after another, by one number that goes from 0 to 1:
 For another way of moving write a recipe with `parts`: a wave is
 `"move": [0, "0.1 * sin(phase - index * 40)", 0]` with `phase` driven by `frame`.
 
+In `.glb` and USD each letter is an object with its own keys (`omablend guide export`).
+
 In the file each recipe is written once, in `"recipes"`, by name:
 
 ```json
