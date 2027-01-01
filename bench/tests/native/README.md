@@ -7,3 +7,5 @@ runs them, as Blender's takes most of a minute; `test_cloth.py` judges the finis
 
 `weathered_post.json` and `weathered_post_blender.py` are the post by each program's own formulas: 99.7 and 100.
 `test_post.py` has the wrong ones.
+
+`furry_ball.json` and `furry_ball_blender.py` both score 100; `test_fur.py` has the wrong ones.

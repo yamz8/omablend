@@ -1,0 +1,69 @@
+{
+ "task": "furry-ball",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "ball",
+   "type": "measure",
+   "fn": "ball",
+   "weight": 1,
+   "says": "The ball's size and place."
+  },
+  {
+   "id": "enough",
+   "type": "measure",
+   "fn": "enough",
+   "weight": 1,
+   "says": "5,000 to 50,000 strands of real hair."
+  },
+  {
+   "id": "rooted",
+   "type": "measure",
+   "fn": "rooted",
+   "weight": 2,
+   "says": "Every strand is rooted on the surface."
+  },
+  {
+   "id": "upper_half",
+   "type": "measure",
+   "fn": "upper_half",
+   "weight": 3,
+   "says": "None grows on the lower half."
+  },
+  {
+   "id": "even",
+   "type": "measure",
+   "fn": "even",
+   "weight": 3,
+   "says": "Equally thick all over the upper half."
+  },
+  {
+   "id": "lengths",
+   "type": "measure",
+   "fn": "lengths",
+   "weight": 3,
+   "says": "0.15 long on average, none longer than 0.22."
+  },
+  {
+   "id": "combed",
+   "type": "measure",
+   "fn": "combed",
+   "weight": 4,
+   "says": "Combed towards +X, lying more than standing."
+  },
+  {
+   "id": "clear",
+   "type": "measure",
+   "fn": "clear",
+   "weight": 3,
+   "says": "None goes into the ball."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "No other pieces."
+  }
+ ]
+}
