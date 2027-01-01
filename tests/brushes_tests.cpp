@@ -420,14 +420,18 @@ private slots:
         QTest::addColumn<int>("rows");
         QTest::addColumn<QString>("shading");
         QTest::addColumn<bool>("stretched");
-        QTest::newRow("small, smooth") << 60 << "smooth" << false;
-        QTest::newRow("small, flat, stretched") << 60 << "flat" << true;
-        QTest::newRow("in blocks") << 150 << "auto" << false;
+        QTest::addColumn<bool>("blocks");
+        QTest::newRow("small, smooth") << 60 << "smooth" << false << false;
+        QTest::newRow("small, flat, stretched") << 60 << "flat" << true << false;
+        QTest::newRow("in blocks") << 150 << "auto" << false << true;
+        // Its strokes change enough to be worked out on several threads.
+        QTest::newRow("large, flat") << 250 << "flat" << false << false;
     }
     void whatIsShownIsTheMesh() {
         QFETCH(int, rows);
         QFETCH(QString, shading);
         QFETCH(bool, stretched);
+        QFETCH(bool, blocks);
         Backend backend;
         const int id = addBall(backend, rows);
         if (stretched)
@@ -442,7 +446,7 @@ private slots:
         tool.setScene(&backend);
         backend.setSculpting(true);
         const auto dress = [&](MeshGeometry &geometry) {
-            geometry.setInBlocks(true);
+            geometry.setInBlocks(blocks);
             geometry.setShading(shading);
             geometry.setObjectScale(stored(backend, id).scale);
             geometry.setBrushes(&tool);
@@ -450,7 +454,7 @@ private slots:
         };
         MeshGeometry shown;
         dress(shown);
-        QCOMPARE(shown.blocks().isEmpty(), rows < 100);
+        QCOMPARE(shown.blocks().isEmpty(), !blocks);
         const auto matches = [&] {
             MeshGeometry whole;
             dress(whole);

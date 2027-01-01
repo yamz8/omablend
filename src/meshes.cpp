@@ -609,7 +609,7 @@ void LiveSurface::build(const PolyMesh &mesh, Shading shading, const QVector<QVe
 
 // The directions of U and V at one of a vertex's positions, from the
 // triangles that use it.
-void LiveSurface::setTangent(int vertex, int position, const VertexFaces &around) {
+void LiveSurface::setTangent(int vertex, int position, const VertexFaces &around, QVector3D *tangent, QVector3D *binormal) const {
     QVector3D du, dv;
     for (const VertexFaces::Corner &corner : around.at(vertex)) {
         if (m_positionOf[size_t(m_starts[size_t(corner.face)] + corner.corner)] != position)
@@ -622,7 +622,7 @@ void LiveSurface::setTangent(int vertex, int position, const VertexFaces &around
                 du += alongU, dv += alongV;
         }
     }
-    squareToNormal(m_drawn.normals.at(position), du, dv, &m_drawn.tangents[position], &m_drawn.binormals[position]);
+    squareToNormal(m_drawn.normals.at(position), du, dv, tangent, binormal);
 }
 
 bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs) {
@@ -660,67 +660,94 @@ void LiveSurface::advance(const std::vector<int> &moved) {
     m_changedTriangles.clear();
     const PolyMesh &mesh = m_mesh;
     const QVector<QVector2D> &uvs = m_uvs;
-    const auto once = [](std::vector<int> *numbers) {
-        std::sort(numbers->begin(), numbers->end());
-        numbers->erase(std::unique(numbers->begin(), numbers->end()), numbers->end());
+    // Numbers each once and in order, so that the surface comes out the same
+    // whatever order the vertices are told in.
+    const auto add = [](int number, std::vector<char> *seen, std::vector<int> *to) {
+        if (!std::exchange((*seen)[size_t(number)], char(1)))
+            to->push_back(number);
     };
+    const auto settle = [](std::vector<char> *seen, std::vector<int> *numbers) {
+        std::sort(numbers->begin(), numbers->end());
+        for (int number : *numbers)
+            (*seen)[size_t(number)] = 0;
+    };
+    m_faceSeen.resize(size_t(mesh.faces.size()));
+    m_vertexSeen.resize(size_t(mesh.vertices.size()));
 
     // The faces at what moved have another shape, and so may be cut into
     // other triangles, though always as many.
     const std::shared_ptr<const VertexFaces> around = vertexFaces(mesh);
-    std::vector<int> faces;
-    for (int v : moved)
+    std::vector<int> faces, touched;
+    for (int v : moved) {
+        add(v, &m_vertexSeen, &touched);
         for (const VertexFaces::Corner &corner : around->at(v))
-            faces.push_back(corner.face);
-    once(&faces);
-    std::vector<int> touched = moved;
-    for (int f : faces) {
-        m_ways[size_t(f)] = faceNormal(mesh, f);
-        int triangle = m_firstTriangle[size_t(f)];
-        for (const auto &cut : cutFace(mesh, f, m_ways[size_t(f)]))
-            m_cuts[size_t(triangle++)] = cut;
-        for (int vertex : mesh.faces[f])
-            touched.push_back(vertex);
+            add(corner.face, &m_faceSeen, &faces);
     }
-    once(&touched);
+    for (int f : faces)
+        for (int vertex : mesh.faces[f])
+            add(vertex, &m_vertexSeen, &touched);
+    settle(&m_faceSeen, &faces);
+    settle(&m_vertexSeen, &touched);
+    inRuns(qsizetype(faces.size()), 500, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype i = begin; i < end; ++i) {
+            const int f = faces[size_t(i)];
+            m_ways[size_t(f)] = faceNormal(mesh, f);
+            int triangle = m_firstTriangle[size_t(f)];
+            for (const auto &cut : cutFace(mesh, f, m_ways[size_t(f)]))
+                m_cuts[size_t(triangle++)] = cut;
+        }
+    });
 
     // Every corner at those faces' vertices, on whichever face, has another
-    // normal. The positions a vertex has are given out again, with more made
-    // when its corners now part in more ways.
-    QVarLengthArray<FanCorner, 32> corners;
-    QVarLengthArray<QVector3D, 32> normals, some;
-    QVarLengthArray<int, 32> given;
-    const bool textured = !uvs.isEmpty();
-    std::vector<std::pair<int, int>> turned; // Vertices' positions whose tangents to set.
-    for (int v : touched) {
-        const VertexFaces::Corners here = around->at(v);
-        corners.clear();
-        for (const VertexFaces::Corner &corner : here)
-            corners << cornerOf(mesh, corner.face, corner.corner);
-        normals.resize(corners.size());
-        if (corners.isEmpty())
-            continue;
-        if (m_fans.empty()) {
-            fanNormals(corners.data(), int(corners.size()), m_ways, m_shading, normals.data());
-        } else {
+    // normal. They are worked out side by side, and given out one after another.
+    std::vector<int> firstNormal(touched.size() + 1, 0);
+    for (size_t i = 0; i < touched.size(); ++i)
+        firstNormal[i + 1] = firstNormal[i] + int(around->at(touched[i]).size());
+    std::vector<QVector3D> normals(static_cast<size_t>(firstNormal.back()));
+    inRuns(qsizetype(touched.size()), 300, [&](qsizetype begin, qsizetype end, int) {
+        QVarLengthArray<FanCorner, 32> corners;
+        QVarLengthArray<QVector3D, 32> some;
+        for (qsizetype t = begin; t < end; ++t) {
+            const VertexFaces::Corners here = around->at(touched[size_t(t)]);
+            QVector3D *own = normals.data() + firstNormal[size_t(t)];
+            corners.clear();
+            for (const VertexFaces::Corner &corner : here)
+                corners << cornerOf(mesh, corner.face, corner.corner);
+            if (corners.isEmpty())
+                continue;
+            if (m_fans.empty()) {
+                fanNormals(corners.data(), int(corners.size()), m_ways, m_shading, own);
+                continue;
+            }
             // Each fan by itself, its corners still in the order of the faces.
             QVarLengthArray<std::pair<int, int>, 32> byFan;
             for (qsizetype i = 0; i < corners.size(); ++i)
                 byFan.append({m_fans[size_t(m_starts[size_t(here.first[i].face)] + here.first[i].corner)], int(i)});
             std::sort(byFan.begin(), byFan.end());
-            for (qsizetype first = 0, end = 0; first < byFan.size(); first = end) {
+            for (qsizetype first = 0, last = 0; first < byFan.size(); first = last) {
                 QVarLengthArray<FanCorner, 32> fan;
-                for (end = first; end < byFan.size() && byFan[end].first == byFan[first].first; ++end)
-                    fan << corners[byFan[end].second];
+                for (last = first; last < byFan.size() && byFan[last].first == byFan[first].first; ++last)
+                    fan << corners[byFan[last].second];
                 some.resize(fan.size());
                 fanNormals(fan.data(), int(fan.size()), m_ways, m_shading, some.data());
-                for (qsizetype i = first; i < end; ++i)
-                    normals[byFan[i].second] = some[i - first];
+                for (qsizetype i = first; i < last; ++i)
+                    own[byFan[i].second] = some[i - first];
             }
         }
+    });
+
+    // The positions a vertex has are given out again, with more made when its
+    // corners now part in more ways.
+    QVarLengthArray<int, 32> given;
+    const bool textured = !uvs.isEmpty();
+    std::vector<std::pair<int, int>> turned; // Vertices' positions whose tangents to set.
+    const size_t shaped = faces.size();
+    for (size_t t = 0; t < touched.size(); ++t) {
+        const int v = touched[t];
+        const VertexFaces::Corners here = around->at(v);
         given.clear();
         int free = m_firstOf[size_t(v)], last = -1;
-        qsizetype met = 0;
+        size_t met = size_t(firstNormal[t]);
         for (const VertexFaces::Corner &corner : here) {
             const QVector3D normal = normals[met++];
             const int number = m_starts[size_t(corner.face)] + corner.corner;
@@ -767,7 +794,10 @@ void LiveSurface::advance(const std::vector<int> &moved) {
             }
         }
     }
-    once(&faces);
+    if (faces.size() > shaped) {
+        std::sort(faces.begin(), faces.end());
+        faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    }
     for (int f : faces) {
         for (int triangle = m_firstTriangle[size_t(f)]; triangle < m_firstTriangle[size_t(f) + 1]; ++triangle) {
             bool other = false;
@@ -784,6 +814,13 @@ void LiveSurface::advance(const std::vector<int> &moved) {
         }
     }
     // Last, when every triangle has its corners.
-    for (const auto &[vertex, position] : turned)
-        setTangent(vertex, position, *around);
+    if (turned.empty())
+        return;
+    QVector3D *tangents = m_drawn.tangents.data(), *binormals = m_drawn.binormals.data();
+    inRuns(qsizetype(turned.size()), 500, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype i = begin; i < end; ++i) {
+            const auto &[vertex, position] = turned[size_t(i)];
+            setTangent(vertex, position, *around, tangents + position, binormals + position);
+        }
+    });
 }
