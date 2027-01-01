@@ -23,12 +23,14 @@
 #include "bones.h"
 #include "cuts.h"
 #include "depthoffield.h"
+#include "hair.h"
 #include "importparts.h"
 #include "leftout.h"
 #include "lightlevel.h"
 #include "likemeshes.h"
 #include "materialparts.h"
 #include "meshedit.h"
+#include "parallel.h"
 #include "picking.h"
 #include "scenefiletext.h"
 #include "shownscene.h"
@@ -346,6 +348,11 @@ private:
     void coordinates(const Shape &shape);
     void attribute(const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
     void creases(const PolyMesh &mesh, const Attribute &attribute);
+    bool sways(int row, int which) const;
+    void shareHair();
+    QByteArray hairMaterialName(int row, int which) const { return "Hair_" + m_nodes[row].name + '_' + QByteArray::number(which + 1); }
+    void hairMaterials();
+    void hair(int row);
 
     const QVector<SceneObject> &m_objects;
     const UsdStage &m_stage;
@@ -377,6 +384,8 @@ private:
     QHash<QString, int> m_boneRows; // By the lasting id of each.
     float m_lampRadius = 0;
     QStringList m_edgeAttributes, m_unfit;
+    float m_hairShare = 1; // How many of the strands there is room for, of all.
+    QStringList m_thinned, m_stiff;
 };
 
 namespace {
@@ -689,6 +698,7 @@ bool Writer::write() {
     measure();
     joinBones();
     place();
+    shareHair();
     QVector<UsdMeta> meta{metaToken("defaultPrim", QStringLiteral("Scene")), metaString("doc", QStringLiteral("Omablend"))};
     if (isAnimated(m_objects)) {
         // A time is a frame, by its own number.
@@ -716,6 +726,7 @@ bool Writer::write() {
         m_sink.open(UsdOpening::Def, "Scope", "Materials", {});
         for (const Material &one : std::as_const(m_materials))
             material(one);
+        hairMaterials();
         m_sink.close();
     }
     // Rows still to write, last first, and between them the ends of those
@@ -1498,7 +1509,7 @@ void Writer::startObject(int row) {
         order << QStringLiteral("xformOp:scale");
     tokens(false, true, "xformOpOrder", order);
     if (node.shape >= 0)
-        surface(row);
+        surface(row), hair(row);
     else if (isWritten(object) && object.isLight())
         light(row);
     else if (isWritten(object) && object.isCamera())
@@ -1804,6 +1815,155 @@ void Writer::subsets(const Shape &shape, const Node *node) {
     }
 }
 
+// Whether the strands of this hair go another way from frame to frame, beside
+// going along with the object: where its skin bends, and where it hangs from
+// something that turns.
+bool Writer::sways(int row, int which) const {
+    const Node &node = m_nodes[row];
+    if (node.remade || !isAnimated(m_objects))
+        return false;
+    const QVector<Pose> &shown = m_shown[row];
+    return node.bends || node.skinned || node.shaped
+        || (m_objects[row].hairs[which].droop > 0
+            && std::any_of(shown.cbegin(), shown.cend(), [&](const Pose &pose) { return pose.rotation != m_objects[row].rotation; }));
+}
+
+// Strands that sway are in the file once for every frame, which a long
+// animation of a thick coat would fill a disk with.
+void Writer::shareHair() {
+    double points = 0;
+    for (int row = 0; row < m_objects.size(); ++row)
+        for (int i = 0; m_nodes[row].shape >= 0 && i < m_objects[row].hairs.size(); ++i)
+            if (const auto strands = hairStrands(m_objects[row], i))
+                points += double(strands->count) * strands->each * (sways(row, i) ? m_stage.timing.last - m_stage.timing.first + 1 : 1);
+    if (points > double(m_stage.hairPoints))
+        m_hairShare = float(double(m_stage.hairPoints) / points);
+}
+
+// What its strands are made of. Their colours are theirs, each point's own, and
+// what can't read those has the mean of root and tip.
+void Writer::hairMaterials() {
+    for (int row = 0; row < m_objects.size(); ++row)
+        for (int i = 0; m_nodes[row].shape >= 0 && i < m_objects[row].hairs.size(); ++i) {
+            const Hair &hair = m_objects[row].hairs[i];
+            const QByteArray name = hairMaterialName(row, i);
+            m_sink.open(UsdOpening::Def, "Material", name, {metaString("displayName", hair.name)});
+            m_sink.connection(UsdType::Token, "outputs:surface", "/Scene/Materials/" + name + "/Surface.outputs:surface");
+            m_sink.open(UsdOpening::Def, "Shader", "Surface", {});
+            field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPreviewSurface")));
+            m_sink.connection(UsdType::Color3f, "inputs:diffuseColor", "/Scene/Materials/" + name + "/Color.outputs:result");
+            field(false, false, UsdType::Float, false, "inputs:roughness", usdFloat(hair.roughness));
+            field(false, false, UsdType::Token, false, "outputs:surface", {});
+            m_sink.close();
+            m_sink.open(UsdOpening::Def, "Shader", "Color", {});
+            field(false, true, UsdType::Token, false, "info:id", usdToken(QStringLiteral("UsdPrimvarReader_float3")));
+            field(false, false, UsdType::String, false, "inputs:varname", usdString(QStringLiteral("displayColor")));
+            field(false, false, UsdType::Float3, false, "inputs:fallback", usdVec3((linear(hair.color) + linear(hair.tip())) / 2));
+            field(false, false, UsdType::Float3, false, "outputs:result", {});
+            m_sink.close();
+            m_sink.close();
+        }
+}
+
+// What grows on the object in this row, each hair as curves beside its mesh:
+// straight from point to point, as they are drawn here.
+void Writer::hair(int row) {
+    const SceneObject &object = m_objects[row];
+    const Node &node = m_nodes[row];
+    const bool leads = !node.children.isEmpty();
+    QSet<QString> taken = m_taken; // No child of the object is called so.
+    for (int which = 0; which < object.hairs.size(); ++which) {
+        const Hair &hair = object.hairs[which];
+        const auto rest = hairStrands(object, which);
+        if (!rest || rest->each < 2)
+            continue;
+        if (node.remade && !m_stiff.contains(object.name))
+            m_stiff << object.name;
+        // The first of them are as evenly spread as all.
+        const int each = rest->each, count = std::clamp(int(float(rest->count) * m_hairShare), 1, rest->count);
+        const float wider = std::min(3.0f, float(rest->count) / float(count));
+        if (count < rest->count && !m_thinned.contains(object.name))
+            m_thinned << object.name;
+        const qsizetype size = qsizetype(count) * each;
+
+        m_sink.open(UsdOpening::Def, "BasisCurves", freeOf(plainName(hair.name, QStringLiteral("Hair")), &taken),
+                    {metaSchemas({QStringLiteral("MaterialBindingAPI")}), metaString("displayName", hair.name)});
+        m_sink.relationship("material:binding", {"/Scene/Materials/" + hairMaterialName(row, which)}, false);
+        visibility(row);
+        // Its lengths are the scene's own at rest, so that much of the object's
+        // scale is taken back.
+        const QVector3D scale = object.hairScale.isNull() ? object.scale : object.hairScale;
+        const auto over = [&](const QVector3D &now) {
+            const auto share = [](float a, float b) { return b == 0 ? 1.0f : a / b; };
+            return QVector3D(share(now.x(), scale.x()), share(now.y(), scale.y()), share(now.z(), scale.z()));
+        };
+        if (leads)
+            varying(false, false, UsdType::Float3, "xformOp:scale", row, [&](const Pose &pose) { return over(pose.scale); });
+        else
+            field(false, false, UsdType::Float3, false, "xformOp:scale", usdVec3(over({1, 1, 1})));
+        tokens(false, true, "xformOpOrder", {QStringLiteral("xformOp:scale")});
+        field(false, true, UsdType::Token, false, "type", usdToken(QStringLiteral("linear")));
+        field(false, true, UsdType::Token, false, "wrap", usdToken(QStringLiteral("nonperiodic")));
+        field(false, false, UsdType::Int, true, "curveVertexCounts", usdInts(QVector<int>(count, each)));
+
+        const auto extentAt = [&](const Points &points) {
+            Points box = extentOf(points);
+            const float round = rest->thickness * wider / 2;
+            box[0] -= QVector3D(round, round, round), box[1] += QVector3D(round, round, round);
+            return box;
+        };
+        // One that follows bones doesn't move by its prim, so that is in its
+        // points; for any other the two places are the same.
+        const QMatrix4x4 stood = hairPlace(object).inverted();
+        const auto pointsOf = [&](const HairStrands &strands, const QMatrix4x4 *to) {
+            Points points(size);
+            QVector3D *out = points.data();
+            inRuns(size, 20000, [&](qsizetype begin, qsizetype end, int) {
+                for (qsizetype k = begin; k < end; ++k) {
+                    const float *from = strands.points.data() + size_t(k) * 4;
+                    const QVector3D point(from[0], from[1], from[2]);
+                    out[k] = to ? to->map(point) : point;
+                }
+            });
+            return points;
+        };
+        const Points still = pointsOf(*rest, nullptr);
+        const qsizetype frames = sways(row, which) ? m_stage.timing.last - m_stage.timing.first + 1 : 0;
+        QVector<Points> extents(frames);
+        sampled(false, false, UsdType::Point3f, true, "points", still, frames, Recall([&](qsizetype i) {
+                    const SceneObject shown = shownScene(m_objects, m_stage.timing.first + int(i))[row];
+                    const auto strands = hairStrands(shown, which);
+                    const QMatrix4x4 to = stood * hairPlace(shown);
+                    const Points points = strands && strands->count == rest->count && strands->each == each ? pointsOf(*strands, node.skinned ? &to : nullptr) : still;
+                    extents[i] = extentAt(points);
+                    return points;
+                }));
+        sampled(false, false, UsdType::Float3, true, "extent", extentAt(still), frames, [&](qsizetype i) { return extents[i]; });
+
+        QVector<float> widths(size);
+        for (qsizetype k = 0; k < size; ++k)
+            widths[k] = 2 * wider * rest->points[size_t(k) * 4 + 3];
+        field(false, false, UsdType::Float, true, "widths", usdFloats(widths), {metaToken("interpolation", QStringLiteral("vertex"))});
+        // One for a strand does where it is the same all along.
+        const HairColors colors = hair.colors();
+        const bool along = colors.root != colors.tip || colors.otherRoot != colors.otherTip;
+        const QVector3D ends[2][2] = {{linear(colors.root), linear(colors.tip)}, {linear(colors.otherRoot), linear(colors.otherTip)}};
+        Points shades;
+        shades.reserve(along ? size : count);
+        for (int i = 0; i < count; ++i) {
+            const float shade = rest->shade(i), light = colors.low + colors.range * shade;
+            const QVector3D *way = ends[HairColors::isOther(shade, colors.otherShare) ? 1 : 0];
+            for (int k = 0; k < (along ? each : 1); ++k) {
+                const QVector3D color = (way[0] + (way[1] - way[0]) * (float(k) / float(each - 1))) * light;
+                shades << QVector3D(std::min(color.x(), 1.0f), std::min(color.y(), 1.0f), std::min(color.z(), 1.0f));
+            }
+        }
+        field(false, false, UsdType::Color3f, true, "primvars:displayColor", usdVec3s(shades),
+              {metaToken("interpolation", along ? QStringLiteral("vertex") : QStringLiteral("uniform"))});
+        m_sink.close();
+    }
+}
+
 // The normals the window draws with. What they are said for can't change with
 // time, so it is what does for every frame of a mesh that bends.
 void Writer::normals(const Shape &shape, int row) {
@@ -1939,13 +2099,11 @@ void Writer::creases(const PolyMesh &mesh, const Attribute &attribute) {
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps, glass, hairy, giving, varied;
+    QStringList sheens, subsurfaces, lamps, glass, giving, varied;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
-        if (isWritten(object) && !object.hairs.isEmpty())
-            hairy << object.name;
         if (object.wanted && !object.tool && !object.particles.isEmpty())
             giving << object.name;
         const auto wears = [&](float MaterialLayers::*layer) {
@@ -1967,7 +2125,9 @@ QStringList Writer::leftOut() const {
             said << sentence.arg(namedShort(names));
     };
     said << saidOfSkins();
-    say(hairy, QStringLiteral("What grows on these, hair or grass, is left out: %1."));
+    say(m_thinned, QStringLiteral("Hair and grass take at most %1 million points in a file, all frames counted, so these have only %2% of their strands, each wider: %3.")
+                       .arg(QString::number(double(m_stage.hairPoints) / 1e6), QString::number(double(m_hairShare) * 100, 'g', 2)));
+    say(m_stiff, QStringLiteral("What grows on these stays as it is at rest, as their meshes do: %1."));
     say(giving, QStringLiteral("The particles these give off are left out: %1."));
     QStringList remade;
     // How these are cut goes along as they bend, or is told here.

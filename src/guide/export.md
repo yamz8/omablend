@@ -91,6 +91,8 @@ in one collection alone:
   and it is the same too. A program that only knows the linear way is off, by as
   much as `leftOut` says, some 16 mm on a kicking figure. Set the skin's `method`
   to `linear` first, and look, if it is to be the same everywhere.
+  Hair, fur and grass are `BasisCurves` with their colours, for each frame where
+  they bend (see `omablend guide hair`).
   Cloth has its points and normals written out for each frame instead, and so
   has a mesh that bones and shapes can't tell: one with modifiers after its
   skin that come out visibly different, or that make other faces with a shape

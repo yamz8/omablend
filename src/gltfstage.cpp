@@ -192,7 +192,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     say(blurred, QStringLiteral("glTF's cameras have no depth of field; focus and blur are kept for Omablend alone: %1."));
     say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
     say(giving, QStringLiteral("glTF has no particles, so what these give off is left out: %1."));
-    say(hairy, QStringLiteral("glTF has no hair, so what grows on these is left out: %1."));
+    say(hairy, QStringLiteral("glTF has no hair, so what grows on these is left out (USD takes it along): %1."));
     say(varied, QStringLiteral("What varies by formulas on these is left out, and they have the plain material (omablend bake puts it in pictures): %1."));
     say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
     say(unshaped, QStringLiteral("Shapes are left out where the modifiers make other points with one than without, as a cut does: %1."));

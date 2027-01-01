@@ -114,6 +114,17 @@
 // goes through it, keeps those it has at rest, since all that is said of them
 // would have to change along.
 //
+// What grows on an object (see hair.h) is BasisCurves beside its mesh, straight
+// from point to point, one prim for each hair:
+//
+//   /Scene/Fox_k3f9x2ab/Coat
+//
+// It goes with the Xform as the mesh does, and its own scale takes back the
+// object's, as strands are as long and wide as the scene has them. Where the
+// skin bends, or hair hangs from what turns, its points are there for each
+// frame: no skeleton bends curves. The colour of each strand, from root to tip,
+// is its displayColor, which its material reads.
+//
 // What has no time samples is as it is at rest. What the file can't hold is
 // said, the way lamps fade included.
 
@@ -125,6 +136,10 @@ struct UsdStage {
     // One of 50,000 points takes 144 MB for 240 frames; what there is no room
     // for is worked out three times instead of once.
     qint64 held = 256 * 1024 * 1024;
+    // The most points of hair in the file, each counted once for every frame it
+    // is there for: 360 MB of a .usdc, three times that as text. What has more
+    // gets as many fewer strands, each up to three times as wide.
+    qint64 hairPoints = 30'000'000;
 };
 
 // Finds a place for an image, by its path or a builtin's name, and returns

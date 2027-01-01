@@ -27,6 +27,7 @@
 #include "backend.h"
 #include "cuts.h"
 #include "depthoffield.h"
+#include "hair.h"
 #include "lightlevel.h"
 #include "meshedit.h"
 #include "sceneimage.h"
@@ -1993,6 +1994,109 @@ private slots:
         QVERIFY(sendUsda([&](QByteArrayView piece) { return first += piece, true; }, objects));
         QVERIFY(sendUsda([&](QByteArrayView piece) { return second += piece, true; }, objects));
         QCOMPARE(first, second);
+    }
+
+    // What grows on an object is in the file as curves that stand where its
+    // strands do at every frame: on one that is scaled, has a child, and turns
+    // with its hair hanging; on one that bones bend; and on one that stays.
+    void hairGoesAlongAsCurves() {
+        Backend backend;
+        QByteArray ops = "[{'op': 'add', 'kind': 'sphere', 'name': 'Body', 'scale': [1.6, 1, 0.8], 'rotation': [10, 20, 30]},"
+                         "{'op': 'add', 'kind': 'cube', 'name': 'Cap', 'position': [0, 2, 0], 'scale': [0.2, 0.2, 0.2]}, {'op': 'parent', 'object': 'Cap', 'parent': 'Body'},"
+                         "{'op': 'hair', 'object': 'Body', 'name': 'Coat', 'strands': 300, 'length': 0.4, 'droop': 0.8, 'color': '#402010', 'tipColor': '#ff8000',"
+                         " 'otherColor': '#ffffff', 'otherShare': 0.3},"
+                         "{'op': 'key', 'object': 'Body', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [10, 20, 30]}, {'frame': 6, 'value': [80, 20, 30]}]},"
+                         "{'op': 'key', 'object': 'Body', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 6, 'value': [1, 0, 0]}]},"
+                         "{'op': 'add', 'kind': 'cylinder', 'name': 'Limb', 'scale': [0.4, 2, 0.4], 'position': [4, 1, 0]}, {'op': 'remesh', 'object': 'Limb', 'size': 0.1},"
+                         "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [4, 0, 0], 'tail': [4, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [4, 2, 0]}]},"
+                         "{'op': 'skin', 'object': 'Limb', 'root': 'Upper'}, {'op': 'hair', 'object': 'Limb', 'strands': 200, 'length': 0.1},"
+                         "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 6, 'bones': {'Lower': [0, 0, 70]}},"
+                         "{'op': 'add', 'kind': 'sphere', 'name': 'Still', 'position': [-4, 0, 0], 'scale': [2, 2, 2]}, {'op': 'hair', 'object': 'Still', 'strands': 100, 'color': '#ffffff', 'shades': 0}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        const QVector<SceneObject> objects = backend.storedObjects();
+        m_stage.timing = {1, 6, 24};
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut, QStringList());
+        QCOMPARE(stage->all("BasisCurves").size(), 3);
+
+        for (int row = 0; row < objects.size(); ++row) {
+            if (objects[row].hairs.isEmpty())
+                continue;
+            const Prim *curves = nullptr, *xform = primOf(*stage, objects[row]);
+            for (const auto &child : xform->children)
+                if (child->type == "BasisCurves")
+                    curves = child.get();
+            QVERIFY(curves);
+            const auto strands = hairStrands(objects[row], 0);
+            QCOMPARE(numbers(curves->fields.value("curveVertexCounts").value), QVector<double>(strands->count, strands->each));
+            const Prim *material = stage->at(target(curves->fields.value("material:binding").value));
+            QVERIFY(material && material->child("Color"));
+            // Its widths are the scene's, whatever the object's scale.
+            QVERIFY(std::abs(std::abs(worldOf(curves).determinant()) - 1) < 1e-4);
+            const QVector<double> widths = numbers(curves->fields.value("widths").value);
+            QCOMPARE(widths.size(), strands->count * strands->each);
+            for (qsizetype i = 0; i < widths.size(); ++i)
+                QVERIFY(std::abs(widths[i] - 2 * double(strands->points[size_t(i) * 4 + 3])) < 1e-6);
+            const auto lists = listsOf(*curves, "points"), boxes = listsOf(*curves, "extent");
+            QCOMPARE(lists.isEmpty(), objects[row].name == "Still");
+            const QVector<double> rest = numbers(curves->fields.value("points").value), box = numbers(curves->fields.value("extent").value);
+            for (int frame = 1; frame <= 6; ++frame) {
+                const SceneObject shown = shownScene(objects, frame)[row];
+                const auto there = hairStrands(shown, 0);
+                const QMatrix4x4 place = hairPlace(shown), world = worldOf(curves, frame);
+                const QVector<double> points = listAt(lists, rest, frame), around = listAt(boxes, box, frame);
+                QCOMPARE(points.size(), there->count * there->each * 3);
+                float off = 0;
+                for (int i = 0; i < there->count * there->each; ++i) {
+                    const float *own = there->points.data() + i * 4;
+                    const QVector3D point(float(points[i * 3]), float(points[i * 3 + 1]), float(points[i * 3 + 2]));
+                    off = std::max(off, (world.map(point) - place.map(QVector3D(own[0], own[1], own[2]))).length());
+                    for (int a = 0; a < 3; ++a)
+                        QVERIFY(point[a] >= float(around[a]) && point[a] <= float(around[3 + a]));
+                }
+                QVERIFY2(off < 1e-4f, qPrintable(QString("%1 is %2 off at %3").arg(shown.name).arg(off).arg(frame)));
+            }
+        }
+
+        // From root to tip in the two pairs of colours, or one for each strand.
+        const auto curvesOf = [&](const Stage &in, const QString &name) { return in.at(primOf(in, *std::find_if(objects.cbegin(), objects.cend(), [&](const SceneObject &one) { return one.name == name; }))->path + (name == "Body" ? "/Coat" : "/Hair")); };
+        const Field coat = curvesOf(*stage, "Body")->fields.value("primvars:displayColor"), still = curvesOf(*stage, "Still")->fields.value("primvars:displayColor");
+        QCOMPARE(coat.metadata, QStringList{"interpolation = \"vertex\""});
+        QCOMPARE(still.metadata, QStringList{"interpolation = \"uniform\""});
+        QCOMPARE(numbers(still.value), QVector<double>(300, 1.0));
+        const QVector<double> shades = numbers(coat.value);
+        const int each = int(shades.size() / 900);
+        int pale = 0;
+        for (int i = 0; i < 300; ++i) {
+            const double *root = shades.constData() + i * each * 3, *tip = root + (each - 1) * 3;
+            const bool other = root[0] == root[2];
+            pale += other;
+            QVERIFY(other ? tip[0] == tip[2] : tip[0] > 10 * root[0] && tip[2] == 0);
+        }
+        QVERIFY2(pale > 60 && pale < 120, qPrintable(QString::number(pale)));
+
+        // With less room there are fewer of them, each wider, and that is said.
+        const qint64 most = std::exchange(m_stage.hairPoints, 6000);
+        const auto less = written(objects, &leftOut);
+        m_stage.hairPoints = most;
+        QVERIFY(less);
+        qsizetype points = 0;
+        for (const Prim *curves : less->all("BasisCurves"))
+            points += numbers(curves->fields.value("points").value).size() / 3 * std::max(qsizetype(1), listsOf(*curves, "points").size());
+        QVERIFY2(points > 5000 && points <= 6000, qPrintable(QString::number(points)));
+        QCOMPARE(leftOut.size(), 1);
+        QVERIFY2(leftOut[0].startsWith("Hair and grass take at most 0.006 million points in a file") && leftOut[0].contains("\"Body\", \"Still\" and \"Limb\""), qPrintable(leftOut[0]));
+        QVERIFY(numbers(curvesOf(*less, "Still")->fields.value("widths").value)[0] > 1.5 * numbers(curvesOf(*stage, "Still")->fields.value("widths").value)[0]);
+
+        // Our own import passes over the curves and takes the rest.
+        const ObjImport back = readUsd(m_lastPath);
+        QVERIFY(back.ok());
+        QVERIFY(std::any_of(back.objects.cbegin(), back.objects.cend(), [](const SceneObject &one) { return one.name == "Still" && one.hasMesh(); }));
     }
 
     void usdcheckerLooksAtEveryFile() {

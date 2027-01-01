@@ -71,4 +71,16 @@ through them: pale hair glows against the light there, and only there.
 `omablend look` shows it too. `describe` says what grows; its sizes, contacts
 and gaps are of the surface, without hair.
 
-Hair doesn't blow in the wind or swing by itself, and exports leave it out.
+**Taking it elsewhere.** `.usda`, `.usdc` and `.usdz` have it as `BasisCurves`
+beside the object's mesh, as wide as here, with each strand's colours in
+`displayColor`; where the skin bends, or hair hangs from what turns, with its points for
+every frame. All hair in a file has at most 30 million points, all frames counted
+(360 MB as `.usdc`, three times that as text): what has more gets fewer and wider strands,
+and `leftOut` says how many. A strand has 4 points, 7 if it lies, hangs or is in tufts, and
+more with curls, so fewer strands or frames keep a file small. Blender takes the curves in but not
+their material: give them one whose Base Color comes from an Attribute node named
+`displayColor`. `.glb`, `.obj` and `.stl` have no hair and leave it out: as strips it
+would be a hundred times the size of most models, thin out at the edges and not
+bend with bones. Omablend's own import of USD passes over it.
+
+Hair doesn't blow in the wind or swing by itself.
