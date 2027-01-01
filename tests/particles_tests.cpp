@@ -688,6 +688,24 @@ private slots:
         QVERIFY2(glows > dull + 0.5 * 2 * 0.2158, qPrintable(QString("%1 and %2").arg(glows).arg(dull)));
     }
 
+    // Thin smoke, as at the edge of any, is an even veil and not specks where a
+    // few paths happened to meet it.
+    void thinSmokeIsEven() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        QVERIFY(apply(backend, "[" + eye + ", {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false, 'count': 1, 'speed': 0, 'gravity': 0,"
+                               "'sizeSpread': 0, 'look': 'puff', 'size': 1.6, 'color': '#ffffff', 'opacity': 0.04}]"));
+        const Traced smoke = traced(backend, 1, evenLight(), 16);
+        const double mean = smoke.over(28, 20, 36, 28);
+        double squares = 0;
+        for (int y = 20; y < 28; ++y)
+            for (int x = 28; x < 36; ++x)
+                squares += std::pow(smoke.at(x, y) - mean, 2) / 64;
+        QVERIFY2(mean > 0.03 * evenGreen() && mean < 0.045 * evenGreen(), qPrintable(QString("%1 of %2").arg(mean).arg(evenGreen())));
+        QVERIFY2(std::sqrt(squares) < 0.3 * mean, qPrintable(QString("%1 about %2").arg(std::sqrt(squares)).arg(mean)));
+    }
+
     // One that flies by while the shutter is open is as long as its way, and as
     // much fainter.
     void theShutterBlursThemAlongTheirWay() {
