@@ -1511,14 +1511,13 @@ private:
         return {};
     }
 
-    // A ball or a wheel turns over as it goes, and has no way up to be tilted from.
+    // A ball or a wheel turns over as it goes, and has no way up to be tilted from. What
+    // goes round a bend keeps the side up that was up, however far it turns.
     bool walkerRolls(const Walker &walker) const {
         double turned = 0;
-        const V first = walker.flat.front().mapVector(V(0, 1, 0)).normalized();
-        for (size_t f = 1; f < walker.flat.size(); ++f) {
-            const V b = walker.flat[f].mapVector(V(0, 1, 0)).normalized();
-            turned = std::max(turned, qRadiansToDegrees(std::acos(std::clamp(double(V::dotProduct(first, b)), -1.0, 1.0))));
-        }
+        const V up(0, 1, 0), side = QQuaternion::fromEulerAngles(walker.poses.front().rotation).inverted().rotatedVector(up);
+        for (const Pose &pose : walker.poses)
+            turned = std::max(turned, qRadiansToDegrees(std::acos(std::clamp(double(QQuaternion::fromEulerAngles(pose.rotation).rotatedVector(side).y()), -1.0, 1.0))));
         return turned > 100;
     }
 
