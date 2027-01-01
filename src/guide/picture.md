@@ -22,7 +22,8 @@ and every frame of a video. `edit`'s `scene` operation sets them:
 picture, draws it with them and says which, changing nothing in the scene;
 keep them with the `scene` operation. In a video the first frame's serve for
 all. `--exposure 1.5` tries a number. The background colour stays exactly as
-chosen whatever these are, and `--passes` keeps the light as it was.
+chosen whatever these are (but for one above `#dadada` in a quick `filmic` render
+with glass in it, which comes out as that), and `--passes` keeps the light as it was.
 
 ## The environment: studio, sky or image
 

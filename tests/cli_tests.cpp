@@ -1093,6 +1093,58 @@ private slots:
         QVERIFY(picture.pixelColor(265, 228).green() < 0.9 * picture.pixelColor(150, 228).green());
     }
 
+    // A dark background is the very colour it was given, with and without the
+    // filmic view, and with glass before it.
+    void aDarkBackgroundIsAsChosen() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        for (const QString view : {"standard", "filmic"})
+            for (const QString look : {"", ", 'transmission': 1"})
+                for (const QString color : {"#101010", "#050a20", "#401004", "#404040", "#a0a0a0"}) {
+                    write(path("dark.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+                        "{'kind': 'cube', 'name': 'Box', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff'%1}, "
+                        "{'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff'}], 'render': {'background': '%2', 'view': '%3'}}").arg(look, color, view).replace('\'', '"').toUtf8());
+                    const auto result = run({"render", "dark.omablend", "dark.png", "--size", "64x64"}, gpu);
+                    if (result.code != 0 && result.err.contains("GPU"))
+                        SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so backgrounds aren't checked: " + result.err.trimmed()));
+                    QVERIFY2(result.code == 0, qPrintable(result.err));
+                    const QColor got = QImage(path("dark.png")).pixelColor(3, 3), wanted(color);
+                    QVERIFY2(std::abs(got.red() - wanted.red()) <= 1 && std::abs(got.green() - wanted.green()) <= 1 && std::abs(got.blue() - wanted.blue()) <= 1,
+                             qPrintable(QString("%1 for %2 %3%4").arg(got.name(), color, view, look)));
+                }
+    }
+
+    // A wall that the sun falls on aslant isn't partly in its own shadow: it is
+    // as light as with no shadows at all, and even.
+    void aWallAslantToTheSunIsInNoShadow() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        double light[2] = {0, 0};
+        int spread[2] = {0, 0};
+        for (const int shadows : {0, 1}) {
+            write(path("aslant.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+                        "{'kind': 'cube', 'name': 'Wall', 'position': [0, 1, 0], 'rotation': [0, 0, 0], 'scale': [4, 2, 0.2], 'color': '#8899bb'}, "
+                        "{'kind': 'camera', 'name': 'Camera', 'position': [0, 1, 3], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 30}}, "
+                        "{'kind': 'sun', 'name': 'Sun', 'position': [0, 4, 0], 'rotation': [-52, 20, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 1, 'shadows': %1}}]}").arg(shadows ? "true" : "false").replace('\'', '"').toUtf8());
+            const auto result = run({"render", "aslant.omablend", "aslant.png", "--size", "320x180"}, gpu);
+            if (result.code != 0 && result.err.contains("GPU"))
+                SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so shadows aren't checked: " + result.err.trimmed()));
+            QVERIFY2(result.code == 0, qPrintable(result.err));
+            const QImage picture(path("aslant.png"));
+            int least = 255, most = 0;
+            for (int y = 40; y < 140; ++y)
+                for (int x = 60; x < 260; ++x) {
+                    const int green = picture.pixelColor(x, y).green();
+                    light[shadows] += green / 20000.0, least = std::min(least, green), most = std::max(most, green);
+                }
+            spread[shadows] = most - least;
+        }
+        QVERIFY2(std::abs(light[1] - light[0]) < 1 && spread[1] <= spread[0] + 2,
+                 qPrintable(QString("%1 and %2 wide, without shadows %3 and %4").arg(light[1]).arg(spread[1]).arg(light[0]).arg(spread[0])));
+    }
+
     void anAnimationIsNeverRenderedOverTheScene() {
         // Not as a video named as the scene, nor as a sequence one of whose
         // frames is: refused before anything is drawn, so with no GPU.

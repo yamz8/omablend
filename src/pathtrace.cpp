@@ -2559,9 +2559,25 @@ private:
             sum += one.whole;
         return std::exp(-sum);
     }
+    // How much of what comes along a ray the smoke before so far keeps, and its
+    // colour there: each puff's by how much of it the ray goes through.
+    float smokeBefore(V3 origin, V3 way, float time, float distance, V3 *color) const {
+        thread_local std::vector<Stretch> stretches;
+        puffsAlong(origin, way, time, distance, &stretches);
+        float sum = 0;
+        V3 all;
+        for (const Stretch &one : stretches) {
+            const V3 own{std::min(one.one->rgb[0], 1.0f), std::min(one.one->rgb[1], 1.0f), std::min(one.one->rgb[2], 1.0f)};
+            all += own * one.whole, sum += one.whole;
+        }
+        *color = sum > 0 ? all * (1 / sum) : V3{};
+        return -std::expm1(-sum);
+    }
     // Where in smoke a ray going so far is first sent another way, by chance,
-    // or an adrift hit that isn't.
-    bool drift(V3 origin, V3 way, float time, float distance, float chance, Hit *hit) const {
+    // or an adrift hit that isn't. With a weight, every ray that goes through any
+    // smoke is, and the weight is the share that would have been by chance: where
+    // smoke is thin those are few, and its edge would be specks.
+    bool drift(V3 origin, V3 way, float time, float distance, float chance, Hit *hit, float *weight = nullptr) const {
         thread_local std::vector<Stretch> stretches;
         puffsAlong(origin, way, time, distance, &stretches);
         float sum = 0, low = infinite, high = 0;
@@ -2569,7 +2585,11 @@ private:
             sum += one.whole;
             low = std::min(low, std::max(0.0f, one.from - one.half)), high = std::max(high, std::min(distance, one.from + one.half));
         }
-        const float wanted = -std::log(1 - std::min(chance, 0x1.fffffep-1f));
+        float wanted = -std::log(1 - std::min(chance, 0x1.fffffep-1f));
+        if (weight && sum > 0) {
+            *weight = -std::expm1(-sum);
+            wanted = std::min(-std::log1p(-std::min(chance * *weight, 0x1.fffffep-1f)), std::nextafter(sum, 0.0f));
+        }
         if (stretches.empty() || wanted >= sum)
             return false;
         const auto before = [&](float t) {
@@ -2962,7 +2982,7 @@ private:
         const V3 seen = hit.transmission > 0.5f ? V3{1, 1, 1} : hit.color + hit.glow;
         return {std::min(seen.x, 1.0f), std::min(seen.y, 1.0f), std::min(seen.z, 1.0f)};
     }
-    // What the denoiser is told of where soft surfaces lie before others: each
+    // What the denoiser is told of where soft surfaces or smoke lie before others: each
     // by the share of it that is there. Were it told of the one a path happened
     // to meet, that would be as grainy as the light, and it would take the grain
     // for something in the picture and keep it. So is how solid the picture is.
@@ -2972,6 +2992,12 @@ private:
         for (int layer = 0; layer < 16 && left > 0.01f; ++layer) {
             const Hit past = hit;
             hit = meet(origin, way, time, layer > 0 ? &past : nullptr, -1, infinite, 0, 0);
+            if (m_air) {
+                V3 color;
+                const float share = left * smokeBefore(origin, way, time, hit.body < 0 ? infinite : hit.distance, &color);
+                pixel->albedo += color * share, pixel->normal += way * -share;
+                left -= share;
+            }
             if (hit.body < 0) {
                 pixel->alpha += m_backdropShown ? 1 : 1 - left;
                 return;
@@ -2993,8 +3019,7 @@ private:
     // All of a path is at one time: light is quicker than any shutter.
     // One with a start begins at that surface, whatever lies before it.
     void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel, const Start *start = nullptr) const {
-        // Smoke is met by chance too, so there it is told of what was met.
-        const bool told = m_softParts && !m_air && !start;
+        const bool told = (m_softParts || m_air) && !start;
         if (told)
             tellOfSoft(origin, way, time, pixel);
         V3 sum, carried{1, 1, 1};
@@ -3017,8 +3042,11 @@ private:
             const bool white = start && start->white && step == 0;
             if (white)
                 hit.glow = {}, hit.transmission = 0;
+            // Of smoke with nothing behind it all is known but the light in it, so
+            // every path the eye sends there finds some of that.
+            float weight = 1;
             if (m_air && !(start && step == 0))
-                drift(origin, way, time, hit.body < 0 ? infinite : hit.distance, sampler.next().x, &hit);
+                drift(origin, way, time, hit.body < 0 ? infinite : hit.distance, sampler.next().x, &hit, step == 0 && hit.body < 0 ? &weight : nullptr);
             // The eye's own sight of a light is kept within what a pixel can
             // show, so the edge of a lamp stays smooth; light found by a rare
             // path is kept from leaving a bright speck. What goes by while the
@@ -3030,6 +3058,13 @@ private:
                 if (std::isfinite(most))
                     sum += most > limit ? part * (limit / most) : part;
             };
+            if (weight < 1) {
+                if (m_backdropShown) {
+                    add(from(m_around->sharp(m_around->table.own(way))) * (m_around->strength * (1 - weight)), true);
+                    pixel->glow += 1;
+                }
+                carried = carried * weight;
+            }
             // The eye doesn't see an area light itself, not through a window
             // either; what shines or bends shows it.
             if (m_panels && (!seeing || bent))
@@ -3037,9 +3072,7 @@ private:
             if (hit.adrift) {
                 // Smoke sends light on again and again before it is out.
                 if (step == 0) {
-                    pixel->alpha += 1;
-                    pixel->normal += hit.normal, pixel->own += hit.color;
-                    pixel->albedo += {std::min(hit.color.x, 1.0f), std::min(hit.color.y, 1.0f), std::min(hit.color.z, 1.0f)};
+                    pixel->own += hit.color * weight;
                     pixel->glow += largest(hit.glow) > 0 ? 1 : 0;
                 }
                 add(hit.glow, seeing);
@@ -3055,6 +3088,14 @@ private:
                 seeing = false;
                 travelled = 0;
                 origin = hit.point;
+                if (step == 0 && weight < 0.5f) {
+                    // What it counts for so little is mostly the light it found
+                    // here, so few need go on to find the rest.
+                    const float stay = 2 * weight;
+                    if (sampler.next().x >= stay)
+                        break;
+                    carried = carried * (1 / stay);
+                }
                 if (scattered > 2) {
                     const float stay = std::min(0.95f, largest(carried));
                     if (sampler.next().x >= stay)

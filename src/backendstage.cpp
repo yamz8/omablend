@@ -50,6 +50,14 @@ bool Backend::showsGlass() const {
                        [](const SceneObject &object) { return object.hasMesh() && object.material.transmission > 0; });
 }
 
+bool Backend::showsHoles() const {
+    return std::any_of(m_objects.cbegin(), m_objects.cend(), [](const SceneObject &object) {
+        return object.hasMesh()
+            && (object.material.texture.isClear()
+                || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.texture.isClear(); }));
+    });
+}
+
 // Called once rows have come or gone. The active camera may be another by it,
 // which is said of its row, and whoever is still to hear of the rows would
 // take that for a row they don't know.

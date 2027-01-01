@@ -35,6 +35,7 @@ Q3D.DirectionalLight {
     shadowFactor: 60 + 40 * shutIn
     shadowBias: 0.03 * edge
     shadowMapFar: 60 * unit + eyeBack
-    pcfFactor: 0.03 * edge
+    // Less than the bias, as a sun's in SceneLights is, and why.
+    pcfFactor: 0.012 * edge
     softShadowQuality: Q3D.Light.PCF16
 }

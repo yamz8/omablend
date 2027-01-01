@@ -127,6 +127,7 @@ Q3D.View3D {
     // What makes the glow, from the objects' emission alone.
     EmissionGlow {
         id: emissionGlow
+        holes: view.objects ? view.objects.showsHoles : false
         // Down to where its smallest picture has two pixels.
         times: !view.inPart ? 1 : Math.max(1, Math.min(1 / view.region.width, 1 / view.region.height, Math.min(view.width, view.height) / 16))
     }

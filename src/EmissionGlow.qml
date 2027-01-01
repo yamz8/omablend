@@ -30,6 +30,8 @@ Q3D.Node {
     // How many times as finely as the finished picture this is drawn, for a
     // part of it: the halo is as wide there as it is in the whole.
     property real times: 1
+    // Something in the scene has holes that what is behind it is seen through.
+    property bool holes: false
 
     // The blurred emission at one size, in half floats.
     component GlowBuffer: Q3D.Buffer {
@@ -77,6 +79,7 @@ Q3D.Node {
         property real midWeight: glow.midWeight
         property real farWeight: glow.farWeight
         property real times: glow.times
+        property real holes: glow.holes ? 1 : 0
 
         GlowBuffer { id: half; name: "half"; sizeMultiplier: 0.5 / glow.times }
         GlowBuffer { id: nearAcross; name: "nearAcross"; sizeMultiplier: 0.5 / glow.times }

@@ -96,7 +96,8 @@ default:
   own colour; 1 is its colour at full strength.
 - `"transmission"`: 0 (default) to 1, how much light goes through: 1 is clear
   glass, tinted by the object's colour (white for clear). Give it a low
-  roughness, and render it with `--traced`, which bends light properly.
+  roughness, and render it with `--traced`, which bends light properly: the
+  quick render leaves out glass, soft surfaces and smoke that are behind glass.
 - `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
   (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),
