@@ -77,6 +77,10 @@ struct Hair {
     float shades = 1, otherShare = 0.3f;
     QColor otherColor, otherTip;
     int seed = 1;
+    // The air it stands in, in the scene's axes and units a second, and how much
+    // of that comes and goes, from 0 to 1, as cloth has it (see physics.h).
+    QVector3D wind;
+    float gust = 0.5f;
     // Where it grows: how thickly, by a painted attribute from 0 to 1, how
     // long, by another, and on which of the object's materials; empty for
     // everywhere alike.
@@ -90,7 +94,7 @@ struct Hair {
             && lift == other.lift && droop == other.droop && curl == other.curl && wave == other.wave && clump == other.clump
             && turns == other.turns && clumpSize == other.clumpSize && random == other.random && color == other.color
             && tipColor == other.tipColor && roughness == other.roughness && shades == other.shades && otherShare == other.otherShare
-            && otherColor == other.otherColor && otherTip == other.otherTip && seed == other.seed && where == other.where
+            && otherColor == other.otherColor && otherTip == other.otherTip && seed == other.seed && wind == other.wind && gust == other.gust && where == other.where
             && lengthBy == other.lengthBy && part == other.part;
     }
     bool operator!=(const Hair &other) const { return !(*this == other); }
@@ -99,6 +103,8 @@ struct Hair {
     HairColors colors() const;
     // Whether the two grow the same strands, whatever their colours.
     bool sameShape(const Hair &other) const;
+    // Whether it goes another way from frame to frame though nothing else does.
+    bool sways() const { return !wind.isNull() && gust > 0; }
 };
 
 constexpr int maxHairs = 8;               // On one object.
@@ -106,6 +112,7 @@ constexpr int maxStrands = 200000;        // Of one of them.
 constexpr int maxShownStrands = 40000;    // Of one of them, in the window and the quick render.
 constexpr float maxHairLength = 1000;
 constexpr float maxHairShades = 3;
+constexpr float maxHairWind = 100;
 
 // As the file and the operation have it: only what isn't as it starts.
 QJsonObject hairToJson(const Hair &hair);
@@ -135,6 +142,15 @@ Q_DECLARE_METATYPE(std::shared_ptr<const HairStrands>)
 // has none or nothing grows. Kept, so asking again costs next to nothing, and
 // what is alike shares one list.
 std::shared_ptr<const HairStrands> hairStrands(const SceneObject &object, int which);
+
+// Whether wind has some of it sway, of one object and of any. Where that is at a
+// frame is worked out from the frame alone, so it is the same whichever frames
+// were shown before, and goes on without end: shownScene() notes the time.
+bool hairSways(const SceneObject &object);
+bool hairSways(const QVector<SceneObject> &objects);
+// Has the objects with such hair know how many frames the scene has in a second,
+// as the wind is so fast by the second. Whether that was news to any.
+bool setHairRate(QVector<SceneObject> *objects, int fps);
 
 // Where the strands go in the scene. Their lengths are the scene's own, so only
 // what the scale has changed by since rest is left of it here.

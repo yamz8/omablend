@@ -207,7 +207,7 @@ void Backend::showMoment(const QVector<SceneObject> &shown, double ahead) {
 }
 
 QObject *Backend::renderScene() {
-    if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects))) {
+    if (!(m_render.shutter > 0) || !(isAnimated(m_objects) || hasParticles(m_objects) || hairSways(m_objects))) {
         // QML takes ownership of objects returned by an invokable unless
         // told otherwise. The window's scene lives on the stack in main().
         QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
@@ -260,6 +260,10 @@ void Backend::restoreTiming(const Timing &timing) {
     if (timing == m_timing)
         return;
     m_timing = timing;
+    if (setHairRate(&m_objects, timing.fps)) {
+        m_shownValid = false;
+        syncShown();
+    }
     if (m_playing)
         anchorPlayback();
     emit timingChanged();

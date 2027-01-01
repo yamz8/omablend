@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -24,6 +25,8 @@
 #include "pathtrace.h"
 #include "scenediff.h"
 #include "sceneops.h"
+#include "shownscene.h"
+#include "shuttermoments.h"
 
 namespace {
 QJsonArray ops(const QString &text) {
@@ -581,10 +584,129 @@ private slots:
         QVERIFY2(most[1] - most[0] < 160, qPrintable(QString("%1 MB, then %2").arg(most[0]).arg(most[1])));
     }
 
+    // In the wind it bends from the root, by as long as it is, a little further
+    // at each frame, the same at a frame whichever were shown before.
+    void windHasItSway() {
+        const auto lengthOf = [](const HairStrands &hair, int i) {
+            float sum = 0;
+            for (int k = 1; k < hair.each; ++k)
+                sum += (pointOf(hair, i, k) - pointOf(hair, i, k - 1)).length();
+            return sum;
+        };
+        for (const QString &how : {QString(", 'length': 0.1"), QString(", 'length': 0.08, 'comb': [0, -0.3, -1], 'clump': 0.4"), QString(", 'length': 0.5, 'droop': 0.8, 'clump': 0.4"),
+                                   QString(", 'length': 0.5, 'droop': 0.8, 'curl': 0.5")}) {
+            const QString grow = "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 2000" + how + "%1}]";
+            Backend still, windy, later;
+            QVERIFY(apply(still, grow.arg("")));
+            QVERIFY(apply(windy, grow.arg(", 'wind': [5, 0, 1]")));
+            QVERIFY(apply(later, grow.arg(", 'wind': [5, 0, 1]")));
+            const auto calm = hairStrands(named(still, "Ball"), 0);
+            std::shared_ptr<const HairStrands> before;
+            double most = 0, sum = 0, lean = 0, off = 0;
+            int count = 0, leaps = 0;
+            // And far on, where a time held in too few digits would stutter.
+            for (const int from : {1, 90000})
+                for (int frame = from; frame < from + 40; ++frame) {
+                    windy.setCurrentFrame(frame);
+                    const auto now = hairStrands(named(windy, "Ball"), 0);
+                    QVERIFY(now);
+                    QCOMPARE(now->count, calm->count);
+                    for (int i = 0; i < now->count; ++i) {
+                        QCOMPARE(pointOf(*now, i, 0), pointOf(*calm, i, 0));
+                        off = std::max(off, double(std::abs(lengthOf(*now, i) / lengthOf(*calm, i) - 1)));
+                        const QVector3D tip = pointOf(*now, i, now->each - 1);
+                        lean += double(QVector3D::dotProduct(tip - pointOf(*calm, i, calm->each - 1), QVector3D(5, 0, 1).normalized()));
+                        if (frame > from) {
+                            const double way = double((tip - pointOf(*before, i, now->each - 1)).length() / now->length);
+                            most = std::max(most, way), sum += way, ++count, leaps += way > 0.2;
+                        }
+                    }
+                    before = now;
+                }
+            lean /= count * double(calm->length);
+            qInfo("%s: leans %.3f, %.4f a frame, %.3f at most, %d of %d over 0.2, lengths off by %.4f", qPrintable(how), lean, sum / count, most, leaps, count, off);
+            QVERIFY(lean > 0.1);
+            QVERIFY(sum / count > 0.002);
+            // Hanging hair goes round the body it is blown against, where one strand of
+            // thousands may find another way.
+            QVERIFY2(how.contains("droop") ? leaps < count / 2000 : most < 0.2, qPrintable(QString("%1, %2").arg(most).arg(leaps)));
+            QVERIFY2(off < 0.01, qPrintable(QString::number(off)));
+            later.setCurrentFrame(90039);
+            SceneObject alone = named(later, "Ball");
+            alone.mesh.vertices.detach();
+            const auto straight = hairStrands(alone, 0);
+            QCOMPARE(std::memcmp(straight->points.data(), before->points.data(), before->points.size() * sizeof(float)), 0);
+        }
+    }
+
+    // Those near each other go alike, those far off otherwise; steady air holds
+    // it still; a second is a second at any rate; and none of it is worked out
+    // for hair that stands in none.
+    void windGoesOverAFieldInWaves() {
+        const QString field = "[{'op': 'scene', 'fps': %1}, {'op': 'add', 'kind': 'plane', 'name': 'Ball', 'scale': [12, 1, 12]}, {'op': 'hair', 'object': 'Ball', 'strands': 1500, 'length': 0.2%2}]";
+        Backend calm, windy, quick, steady;
+        QVERIFY(apply(calm, field.arg(24).arg("")));
+        QVERIFY(apply(windy, field.arg(24).arg(", 'wind': [3, 0, 0], 'random': 0")));
+        QVERIFY(apply(quick, field.arg(24).arg(", 'wind': [3, 0, 0], 'random': 0")));
+        QVERIFY(apply(quick, "[{'op': 'scene', 'fps': 48}]"));
+        QVERIFY(apply(steady, field.arg(24).arg(", 'wind': [3, 0, 0], 'gust': 0")));
+        for (Backend *one : {&calm, &windy, &steady})
+            one->setCurrentFrame(36);
+        quick.setCurrentFrame(72);
+        QCOMPARE(calm.objects().constData(), calm.storedObjects().constData());
+        const auto hair = hairStrands(named(windy, "Ball"), 0), twice = hairStrands(named(quick, "Ball"), 0);
+        QCOMPARE(std::memcmp(hair->points.data(), twice->points.data(), hair->points.size() * sizeof(float)), 0);
+        const auto held = hairStrands(named(steady, "Ball"), 0);
+        steady.setCurrentFrame(50);
+        QCOMPARE(hairStrands(named(steady, "Ball"), 0), held);
+
+        double near = 0, far = 0;
+        int nears = 0, fars = 0;
+        for (int i = 0; i < hair->count; ++i)
+            for (int k = i + 1; k < hair->count; ++k) {
+                const float apart = (pointOf(*hair, i, 0) - pointOf(*hair, k, 0)).length();
+                const double other = double((pointOf(*hair, i, hair->each - 1) - pointOf(*hair, i, 0) - pointOf(*hair, k, hair->each - 1) + pointOf(*hair, k, 0)).length());
+                if (apart < 0.3f)
+                    near += other, ++nears;
+                else if (apart > 2 && apart < 6)
+                    far += other, ++fars;
+            }
+        near /= nears, far /= fars;
+        qInfo("near %.4f, far %.4f", near, far);
+        QVERIFY(near > 0 && near < 0.6 * far);
+
+        Hair read;
+        QString why;
+        const Hair &told = windy.storedObjects().last().hairs[0];
+        QVERIFY(hairFromJson(hairToJson(told), &read, &why));
+        QCOMPARE(read, told);
+        QVERIFY(!hairFromJson({{"wind", 3}}, &read, &why) && why.startsWith("wind must be"));
+        QVERIFY(!hairFromJson({{"wind", QJsonArray{1, 2, 300}}}, &read, &why));
+        QVERIFY(hairFromJson({{"wind", QJsonValue()}}, &read, &why) && read.wind.isNull());
+    }
+
+    // Nothing but the wind moves here: the views hear of every frame, and an open
+    // shutter sees the strands go, on the traced render's side and the other's.
+    void swayingAloneIsSeenAndBlurred() {
+        for (const bool blows : {false, true}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + ball + "," + eye + ", {'op': 'hair', 'object': 'Ball', 'strands': 500, 'length': 0.5, 'wind': " + (blows ? "[8, 0, 0]" : "[0, 0, 0]") + "}]"));
+            QSignalSpy told(&backend, &Backend::dataChanged);
+            backend.setCurrentFrame(20);
+            QCOMPARE(told.size(), blows ? 1 : 0);
+            const QVector<SceneObject> stored = backend.storedObjects();
+            ShutterMoments moments(stored, shownScene(stored, 20), 20, 0.5);
+            QCOMPARE(moments.mayBend(0), blows);
+            const double pixels = moments.farthest(backend.timing(), 1, {800, 800}, {0, 0, 1, 1});
+            QVERIFY2(blows ? pixels > 1 && pixels < 100 : pixels == 0, qPrintable(QString::number(pixels)));
+        }
+    }
+
     // Not a promise of speed, which depends on what else runs, but told.
     void howLongItTakes() {
         for (const auto &[strands, how] : QVector<QPair<int, QString>>{{20000, ""}, {20000, ", 'comb': [0, -1, 0], 'droop': 0.8, 'length': 0.5, 'clump': 0.5"},
-                                                                       {20000, ", 'curl': 0.6, 'turns': 4, 'clump': 0.6, 'droop': 0.7, 'length': 0.5"}, {200000, ", 'comb': [0, -1, 0], 'clump': 0.3"}}) {
+                                                                       {20000, ", 'curl': 0.6, 'turns': 4, 'clump': 0.6, 'droop': 0.7, 'length': 0.5"}, {200000, ", 'comb': [0, -1, 0], 'clump': 0.3"}, {200000, ", 'comb': [0, -1, 0], 'clump': 0.3, 'wind': [4, 0, 0]"},
+                                                                       {20000, ", 'comb': [0, -1, 0], 'droop': 0.8, 'length': 0.5, 'clump': 0.5, 'wind': [4, 0, 0]"}}) {
             Backend backend;
             QVERIFY(apply(backend, "[" + ball + "]"));
             SceneObject object = named(backend, "Ball");

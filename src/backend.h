@@ -156,6 +156,10 @@ struct SceneObject {
     // where that is `scale`.
     QVector<Hair> hairs;
     QVector3D hairScale;
+    // The time it is shown at in seconds, where wind has its hair sway, and how
+    // many frames there are in one (see setHairRate()). No content either.
+    double hairTime = 0;
+    int hairRate = 24;
     // How it stands at rest where an animation shows it otherwise, by which its
     // material varies (see vary.h). No content either.
     bool rested = false;

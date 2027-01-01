@@ -73,14 +73,27 @@ and gaps are of the surface, without hair.
 
 **Taking it elsewhere.** `.usda`, `.usdc` and `.usdz` have it as `BasisCurves`
 beside the object's mesh, as wide as here, with each strand's colours in
-`displayColor`; where the skin bends, or hair hangs from what turns, with its points for
+`displayColor`; where the skin bends, hair hangs from what turns or wind blows, with its points for
 every frame. All hair in a file has at most 30 million points, all frames counted
 (360 MB as `.usdc`, three times that as text): what has more gets fewer and wider strands,
-and `leftOut` says how many. A strand has 4 points, 7 if it lies, hangs or is in tufts, and
+and `leftOut` says how many. A strand has 4 points, 7 if it lies, hangs, blows or is in tufts, and
 more with curls, so fewer strands or frames keep a file small. Blender takes the curves in but not
 their material: give them one whose Base Color comes from an Attribute node named
 `displayColor`. `.glb`, `.obj` and `.stl` have no hair and leave it out: as strips it
 would be a hundred times the size of most models, thin out at the edges and not
 bend with bones. Omablend's own import of USD passes over it.
 
-Hair doesn't blow in the wind or swing by itself.
+**Wind.** `wind` is which way the air goes and how fast, [x, y, z] in units a
+second as for cloth, and `gust` (0 to 1, 0.5 unless given) how much of it comes and goes:
+
+```json
+[{"op": "hair", "object": "Ground", "name": "Grass", "wind": [3, 0, 1]}]
+```
+
+1 stirs it, 4 bends it half over, 12 lays it nearly flat. It goes over a lawn in waves, and every strand
+stays rooted and as long as it is. It needs no keys and no simulating: it is worked
+out from the frame, and runs on for as long as the scene does without repeating, so a
+film that loops shows a step where it starts again. `gust` 0 bends it and holds it still. Every
+frame has its strands made anew, as on a body that bends. An object can have only the wind it is
+given, so give everything in one scene the same, `cloth` too. Hair doesn't lag or swing when its
+object moves, and wind isn't kept off by what stands before it.

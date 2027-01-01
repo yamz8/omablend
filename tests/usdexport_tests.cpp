@@ -2099,6 +2099,27 @@ private slots:
         QVERIFY(std::any_of(back.objects.cbegin(), back.objects.cend(), [](const SceneObject &one) { return one.name == "Still" && one.hasMesh(); }));
     }
 
+    // Where only wind moves it, the file has times all the same.
+    void hairSwaysThereToo() {
+        Backend backend;
+        QByteArray ops = "[{'op': 'add', 'kind': 'plane', 'name': 'Lawn'}, {'op': 'hair', 'object': 'Lawn', 'strands': 50, 'wind': [4, 0, 0]}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        m_stage.timing = {2, 6, 24};
+        const auto stage = written(backend.storedObjects());
+        QVERIFY(stage);
+        QVERIFY(stage->metadata.contains("startTimeCode = 2") && stage->metadata.contains("endTimeCode = 6"));
+        QCOMPARE(stage->all("BasisCurves").size(), 1);
+        const auto lists = listsOf(*stage->all("BasisCurves")[0], "points");
+        QCOMPARE(lists.size(), 5);
+        const auto there = hairStrands(shownScene(backend.storedObjects(), 4)[0], 0);
+        for (int i = 0; i < there->count * there->each; ++i)
+            for (int a = 0; a < 3; ++a)
+                QVERIFY(std::abs(lists[4][i * 3 + a] - double(there->points[size_t(i * 4 + a)])) < 1e-5);
+    }
+
     void usdcheckerLooksAtEveryFile() {
         if (QStandardPaths::findExecutable("usdchecker").isEmpty())
             QSKIP("usdchecker isn't installed");

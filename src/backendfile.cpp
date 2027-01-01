@@ -114,6 +114,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     beginResetModel();
     m_objects = objects;
     giveIds(&m_objects, NewIds::FromPlace);
+    setHairRate(&m_objects, timing.fps);
     m_collections = collections;
     m_rules = rules;
     withhold(&m_objects, m_collections);

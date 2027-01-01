@@ -159,7 +159,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `modifiers`: mirror, array, subdivision, boolean, bevel, solidify; attributes
 - `materials`: textures, and several materials on one object
 - `vary`: surfaces that change by formulas. The traced render runs them; the quick one and the window look up pictures, and `describe` says when a scene's pictures don't fit
-- `hair`: fur, hair, grass, brushes: what grows on a surface, in colours of its own; USD takes it along, `.glb` and `.obj` don't
+- `hair`: fur, hair, grass, brushes: what grows on a surface, in colours of its own; `wind` has it sway; USD takes it along, `.glb` and `.obj` don't
 - `particles`: sparks, rain, snow, dust, embers, confetti, leaves, smoke, swarms
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows

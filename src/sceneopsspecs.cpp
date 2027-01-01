@@ -544,6 +544,8 @@ const QVector<OpSpec> &specs() {
                        {"color", Type::Color, 0, 0, "at the root; default a brown, #6b4a30"},
                        {"tipColor", Type::ColorOrNull, 0, 0, "default the root's"},
                        {"roughness", Type::Number, 0, 1, "how dull; default 0.3"},
+                       {"wind", Type::Vec3, 0, 0, "which way the air goes and how fast, units a second, and it sways at every frame: 1 stirs it, 4 bends it half over, 12 lays it flat; default [0, 0, 0], still air"},
+                       {"gust", Type::Number, 0, 1, "how much the wind comes and goes; default 0.5, and 0 bends it and holds it still"},
                        {"shades", Type::Number, 0, 3, "how much lighter and darker strands are than one another, 0 for all alike; default 1"},
                        {"otherColor", Type::ColorOrNull, 0, 0, "some of the strands in another colour, at their roots: grey in brown, straw in grass"},
                        {"otherTip", Type::ColorOrNull, 0, 0, "those at their tips; default otherColor"},

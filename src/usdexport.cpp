@@ -700,7 +700,7 @@ bool Writer::write() {
     place();
     shareHair();
     QVector<UsdMeta> meta{metaToken("defaultPrim", QStringLiteral("Scene")), metaString("doc", QStringLiteral("Omablend"))};
-    if (isAnimated(m_objects)) {
+    if (isAnimated(m_objects) || hairSways(m_objects)) {
         // A time is a frame, by its own number.
         const Timing &timing = m_stage.timing;
         meta << metaInt("endTimeCode", timing.last) << metaInt("framesPerSecond", timing.fps) << metaInt("metersPerUnit", 1)
@@ -1820,7 +1820,11 @@ void Writer::subsets(const Shape &shape, const Node *node) {
 // something that turns.
 bool Writer::sways(int row, int which) const {
     const Node &node = m_nodes[row];
-    if (node.remade || !isAnimated(m_objects))
+    if (node.remade)
+        return false;
+    if (m_objects[row].hairs[which].sways())
+        return true;
+    if (!isAnimated(m_objects))
         return false;
     const QVector<Pose> &shown = m_shown[row];
     return node.bends || node.skinned || node.shaped
