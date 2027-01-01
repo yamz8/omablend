@@ -516,6 +516,21 @@ private slots:
         QVERIFY2(shown.blocksSearched() < 2 * told, qPrintable(QString("%1 for %2 points").arg(shown.blocksSearched()).arg(told)));
     }
 
+    // The end of a stroke, and its undoing, are told to many that each ask what
+    // is another. The first of them goes through the points to find it.
+    void whatChangedIsFoundOnce() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        const PolyMesh after = w.mesh();
+        const qint64 before = pointsCompared();
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.mesh().vertices != after.vertices);
+        const qint64 compared = pointsCompared() - before;
+        QVERIFY2(compared < 2 * after.vertices.size(), qPrintable(QString("%1 compared, of %2").arg(compared).arg(after.vertices.size())));
+        QVERIFY(w.clean());
+    }
+
     // A stroke is for the view it is drawn in. The pictures of the variants, which
     // are not open, hold no mesh to follow it with.
     void whatIsNotSeenDoesNotFollow() {

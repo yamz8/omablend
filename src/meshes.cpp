@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <unordered_map>
 
@@ -200,7 +201,34 @@ Triangles earClip(const QVarLengthArray<QVector3D, 16> &points, const QVector3D 
     triangles.append({left[0], left[1], left[2]});
     return triangles;
 }
+
+// Where the two that were compared last parted.
+std::atomic<qsizetype> s_parted{0};
+std::atomic<qint64> s_compared{0};
 } // namespace
+
+// An edit is compared with what was before it by several in turn: the views, the
+// undo steps, and what tells whether the scene is saved. The first finds where
+// the two part, maybe far into a million points, and the others look there first.
+bool samePoints(const QVector<QVector3D> &a, const QVector<QVector3D> &b) {
+    if (a.size() != b.size())
+        return false;
+    if (a.constData() == b.constData())
+        return true;
+    if (const qsizetype last = s_parted.load(std::memory_order_relaxed); last < a.size() && a[last] != b[last]) {
+        ++s_compared;
+        return false;
+    }
+    const auto [at, other] = std::mismatch(a.cbegin(), a.cend(), b.cbegin());
+    const qsizetype parted = at - a.cbegin();
+    s_compared += parted;
+    if (at == a.cend())
+        return true;
+    s_parted.store(parted, std::memory_order_relaxed);
+    return false;
+}
+
+qint64 pointsCompared() { return s_compared; }
 
 QStringList meshKinds() { return {"cube", "sphere", "cylinder", "cone", "torus", "plane"}; }
 
