@@ -3,13 +3,17 @@
 // together with what the surface reflects: so it is the picture, but never
 // more than the emission. Where a picture of its own says what glows (alpha
 // 0.5), most of the object may not: there it is only what is brighter than a
-// surface gets by the light that falls on it.
+// surface gets by the light that falls on it. Where something in the scene has
+// holes, it may hide a glow that the emission has whole: no more of that comes
+// through than the picture shows.
 vec3 given(vec2 at)
 {
     vec4 own = texture(emission, at);
-    if (own.a > 0.75)
+    if (own.a > 0.75 && holes < 0.5)
         return own.rgb;
     vec3 seen = min(own.rgb, texture(INPUT, at).rgb);
+    if (own.a > 0.75)
+        return seen;
     return own.a < 0.25 ? seen : seen * smoothstep(0.9, 1.5, max(seen.r, max(seen.g, seen.b)));
 }
 

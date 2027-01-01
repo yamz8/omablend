@@ -483,7 +483,7 @@ Item {
         Q3D.Loader3D {
             id: glowLoader
             active: viewport.drawMode === "material" && backend.halo
-            sourceComponent: Component { EmissionGlow {} }
+            sourceComponent: Component { EmissionGlow { holes: backend.showsHoles } }
         }
 
         // Draws an object's surface as a hole through to the traced picture.

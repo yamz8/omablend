@@ -399,6 +399,8 @@ class Backend : public QAbstractListModel {
     // "scale", "sun", and "lamps" by the light's id as text.
     Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
     Q_PROPERTY(bool showsGlass READ showsGlass NOTIFY sceneTouched)
+    // Whether a picture leaves some of anything out, so that what is behind shows.
+    Q_PROPERTY(bool showsHoles READ showsHoles NOTIFY sceneTouched)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
     Q_PROPERTY(int activeCameraId READ activeCameraId NOTIFY stageChanged)
     Q_PROPERTY(QVariantMap activeCamera READ activeCamera NOTIFY stageChanged)
@@ -1069,6 +1071,7 @@ public:
     int cameraCount() const { return m_stage.cameras; }
     // Whether anything in the scene is glass, drawn or hidden.
     bool showsGlass() const;
+    bool showsHoles() const;
     // The light from all around where the render's camera is: "share",
     // "reaches" and "shutIn" (see roomlight.h). Worked out each time it is asked.
     Q_INVOKABLE QVariantMap roomLight() const;

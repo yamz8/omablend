@@ -8,8 +8,16 @@
 // (see ObjectMaterial.qml), and is marked here by an alpha of 0, so
 // glowdownsample.frag finds the image in the picture; or by one of 0.5 where
 // the image is there to say what glows and what doesn't.
+//
+// What is cut out by an image would be solid here and hide the glow that is seen
+// through its holes. Where it gives off nothing itself it is left out instead,
+// and glowdownsample.frag finds in the picture what it hides.
 void MAIN_FRAGMENT_AUGMENT()
 {
+#ifndef OWN_GLOW
+    if (qt_material_properties3.x < 0.995)
+        discard;
+#endif
 #ifdef OWN_GLOW
     // A material that has a shader of its own says it itself (vary.frag).
     EMISSION = ownGlow();

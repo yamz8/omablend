@@ -527,6 +527,43 @@ private slots:
         };
         QVERIFY2(off(0.1, 0.4) < 0.003 && off(0.6, 0.9) > 0.01, qPrintable(QString("%1 %2").arg(off(0.1, 0.4)).arg(off(0.6, 0.9))));
     }
+
+    // What glows behind a surface with holes has its halo round it there, as in
+    // a traced render, and none from where the surface hides it.
+    void aHaloIsSeenThroughHoles() {
+        QImage bars(64, 64, QImage::Format_RGBA8888);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                bars.setPixelColor(x, y, y < 8 || x < 8 ? QColor(20, 20, 20) : QColor(0, 0, 0, 0));
+        QVERIFY(bars.save(path("bars.png")));
+        QVERIFY(halves(QColor(20, 20, 20), QColor(20, 20, 20, 0), 64).save(path("half.png")));
+        const auto beside = [&](const QString &texture, double x, const QStringList &how = {}) {
+            Backend backend;
+            [&] {
+                make(&backend, texture, "{'op': 'scene', 'halo': true, 'background': '#000000', 'environment': {'kind': 'studio', 'strength': 0}}, "
+                                        "{'op': 'add', 'kind': 'sphere', 'name': 'Lamp', 'position': [0, 0, -1], 'scale': 0.8, 'color': '#ffffff', 'emission': 4}");
+            }();
+            QByteArray said;
+            const QString image = path("through.png");
+            QFile::remove(image);
+            if (!backend.saveAs(path("through.omablend")) || !run(QStringList{"render", path("through.omablend"), image, "--size", "256x256"} + how, &said))
+                qWarning() << said;
+            const QImage picture(image);
+            return picture.isNull() ? -1.0f : mean(picture, x, 0.47, x + 0.03, 0.53)[1];
+        };
+        const QString fence = "'image': 'bars.png', 'alpha': 'cut'";
+        const float quick = beside(fence, 0.72);
+        if (quick < 0)
+            SKIP_WITHOUT_GPU("No GPU renderer.");
+        QVERIFY2(quick > 0.02f, qPrintable(QString::number(quick)));
+        if (PathTrace::available()) {
+            const float traced = beside(fence, 0.72, {"--traced", "--samples", "64"});
+            QVERIFY2(std::abs(traced - quick) < 0.4f * traced, qPrintable(QString("%1 traced %2 drawn").arg(traced).arg(quick)));
+        }
+        // Half of it behind what is there: no halo on that side.
+        const float hidden = beside("'image': 'half.png', 'alpha': 'cut'", 0.25), open = beside("'image': 'half.png', 'alpha': 'cut'", 0.72);
+        QVERIFY2(hidden < 0.2f * open, qPrintable(QString("%1 and %2").arg(hidden).arg(open)));
+    }
 };
 
 QTEST_MAIN(MapsTests)
