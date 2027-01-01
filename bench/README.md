@@ -117,6 +117,7 @@ them knows anything of either program.
 | `step-climber` | a four-legged animal in one skin that walks up three steps | feet that stand still, legs that keep their length, a skin that isn't pinched and motion without jumps, at each of 192 frames; each depends on the others |
 | `from-a-photo` | a room's camera, sun and the nine things on its table, from one photograph | the camera must be found first, places and sizes follow from it, and the hidden sides must be judged |
 | `tablecloth` | a square cloth at rest over a round table | no one shape is right: the cloth has to keep its size, lie on the top, hang in folds with its corners lowest, and go into nothing |
+| `weathered-post` | moss, stains, a painted band and worn edges on one block | nothing but colour: each thing has its share, bounds and borders; read off the four sides through Blender, whatever made them and whatever the light |
 
 `carved-bird`, `step-climber` and `from-a-photo` are meant to be harder: they need looking, or a long chain in
 which each step rests on the one before. `from-a-photo` is there because

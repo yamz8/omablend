@@ -4,3 +4,6 @@ constraints and drivers, none of which `tools/model.py` writes. `bracket.py` and
 
 `tablecloth.json` and `tablecloth_blender.py` lay the tablecloth with each program's own cloth. Both score 100. No test
 runs them, as Blender's takes most of a minute; `test_cloth.py` judges the finished one and wrong ones.
+
+`weathered_post.json` and `weathered_post_blender.py` are the post by each program's own formulas: 99.7 and 100.
+`test_post.py` has the wrong ones.
