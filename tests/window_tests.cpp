@@ -1487,6 +1487,81 @@ private slots:
         QVERIFY2(red(look("solid")) == 0, "Hair that was taken off is still drawn.");
         QVERIFY(w.clean());
     }
+    // Every colour a hair has is set in the panel, each change one undo step,
+    // and on the active object only, as its number of strands is.
+    void hairColorsAreSetInThePanel() {
+        Flow w;
+        QVERIFY(w.load());
+        QByteArray ops = "[{'op': 'add', 'kind': 'sphere', 'name': 'A'}, {'op': 'add', 'kind': 'sphere', 'name': 'B', 'position': [3, 0, 0]},"
+                         "{'op': 'hair', 'objects': ['A', 'B'], 'strands': 300, 'color': '#112233'}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        const auto hair = [&](int which) { return w.backend.storedObjects()[which].hairs[0]; };
+        const Hair before = hair(0);
+        w.backend.selectAll();
+        QCOMPARE(w.backend.selectedCount(), 2);
+        const int active = w.backend.storedObjects()[0].id == w.backend.selectedId() ? 0 : 1;
+        const auto type = [&](const char *name, const char *text) {
+            QQuickItem *field = w.item(name);
+            if (!field || !field->isVisible())
+                return false;
+            field->forceActiveFocus(Qt::TabFocusReason);
+            field->setProperty("text", text);
+            w.key(Qt::Key_Return);
+            return true;
+        };
+        QTRY_VERIFY(w.item("hair0_color"));
+        QCOMPARE(w.item("hair0_color")->property("text").toString(), "#112233");
+        // The tip is drawn as the root until it has a colour of its own.
+        QCOMPARE(w.item("hair0_tipColor")->property("text").toString(), "");
+        QCOMPARE(w.item("hair0_tipColorSwatch")->property("color").value<QColor>(), QColor("#112233"));
+        QVERIFY(!w.item("hair0_otherShare")->isVisible());
+
+        QVERIFY(type("hair0_color", "#a03010"));
+        QCOMPARE(hair(active).color, QColor("#a03010"));
+        QCOMPARE(hair(1 - active).color, before.color);
+        QVERIFY(type("hair0_tipColor", "fc8"));
+        QCOMPARE(hair(active).tipColor, QColor("#ffcc88"));
+        QVERIFY(type("hair0_shades", "9"));
+        QCOMPARE(hair(active).shades, 3.0f);
+        QVERIFY(type("hair0_otherColor", "#eeeeee"));
+        QCOMPARE(hair(active).otherColor, QColor("#eeeeee"));
+        QTRY_VERIFY(w.item("hair0_otherShare")->isVisible());
+        QVERIFY(type("hair0_otherShare", QLocale().toString(0.5, 'f', 2).toUtf8().constData()));
+        QCOMPARE(hair(active).otherShare, 0.5f);
+        QVERIFY(type("hair0_otherTip", "#00ff00"));
+        QCOMPARE(hair(active).otherTip, QColor("#00ff00"));
+        if (!s_out.isEmpty() && s_draws) {
+            QTest::qWait(300);
+            const auto grab = w.item("hairSection")->grabToImage();
+            QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+            grab->image().save(s_out + "/hair-colors.png");
+        }
+
+        // What is no colour changes nothing, and nothing takes one away, but
+        // for the root's.
+        const Hair full = hair(active);
+        QVERIFY(type("hair0_color", "reddish"));
+        QVERIFY(type("hair0_color", ""));
+        QCOMPARE(hair(active), full);
+        QCOMPARE(w.item("hair0_color")->property("text").toString(), "#a03010");
+        QVERIFY(type("hair0_otherColor", ""));
+        QVERIFY(!hair(active).otherColor.isValid());
+        QTRY_VERIFY(!w.item("hair0_otherShare")->isVisible());
+        QVERIFY(type("hair0_tipColor", " "));
+        QVERIFY(!hair(active).tipColor.isValid());
+        // Two took a colour away and six set one.
+        w.backend.undo();
+        QCOMPARE(hair(active).tipColor, QColor("#ffcc88"));
+        for (int i = 0; i < 7; ++i)
+            w.backend.undo();
+        QCOMPARE(hair(active), before);
+        QCOMPARE(hair(1 - active), before);
+        QVERIFY(w.clean());
+    }
+
     // What an object gives off is seen in the views that show the surfaces, and
     // a hundred thousand of them are drawn at a rate that can be played.
     void particlesAreSeenAndKeepUp() {

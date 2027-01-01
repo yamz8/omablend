@@ -825,12 +825,15 @@ public:
     Q_INVOKABLE void removeModifier(int id, int index);
     // Hair (see hair.h), on an object with a mesh only: addHair() gives it one
     // more, as hair starts, and returns its index, or -1 with nothing changed;
-    // setHairNumber() sets its "strands" or "length", clamped. The selected
-    // object's are in `selected` as "hairs", each with its name, how many
-    // strands it has and how long they came out.
+    // setHairNumber() sets its "strands", "length", "shades" or "otherShare",
+    // clamped; setHairColor() its "color", "tipColor", "otherColor" or "otherTip",
+    // where nothing takes any but the first away. The selected object's are in
+    // `selected` as "hairs", each with its name, how many strands it has, how
+    // long they came out, and its colours, empty where it has none of its own.
     Q_INVOKABLE int addHair(int id);
     Q_INVOKABLE void removeHair(int id, int index);
     Q_INVOKABLE void setHairNumber(int id, int index, const QString &field, double value);
+    Q_INVOKABLE void setHairColor(int id, int index, const QString &field, const QString &value);
     // What an object with a mesh gives off (see particles.h), in the same way:
     // "rate", "count", "life", "speed" and "size", in `selected` as
     // "particles". One out of its bounds changes nothing.

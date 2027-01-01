@@ -105,6 +105,7 @@ constexpr int maxHairs = 8;               // On one object.
 constexpr int maxStrands = 200000;        // Of one of them.
 constexpr int maxShownStrands = 40000;    // Of one of them, in the window and the quick render.
 constexpr float maxHairLength = 1000;
+constexpr float maxHairShades = 3;
 
 // As the file and the operation have it: only what isn't as it starts.
 QJsonObject hairToJson(const Hair &hair);

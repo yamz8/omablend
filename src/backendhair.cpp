@@ -10,9 +10,17 @@ QVariantList Backend::hairsOf(const SceneObject &object) const {
     QVariantList list;
     for (int i = 0; i < int(object.hairs.size()); ++i) {
         const auto strands = hairStrands(object, i);
-        list << QVariantMap{{"name", object.hairs[i].name},
+        const Hair &hair = object.hairs[i];
+        const auto named = [](const QColor &color) { return color.isValid() ? color.name() : QString(); };
+        list << QVariantMap{{"name", hair.name},
                             {"strands", strands ? strands->count : 0},
-                            {"length", strands ? strands->length : object.hairs[i].length}};
+                            {"length", strands ? strands->length : hair.length},
+                            {"color", named(hair.color)},
+                            {"tipColor", named(hair.tipColor)},
+                            {"otherColor", named(hair.otherColor)},
+                            {"otherTip", named(hair.otherTip)},
+                            {"otherShare", hair.otherShare},
+                            {"shades", hair.shades}};
     }
     return list;
 }
@@ -55,6 +63,33 @@ void Backend::setHairNumber(int id, int index, const QString &field, double valu
             hair.strands = int(std::lround(std::clamp(value, 1.0, double(maxStrands)))), hair.density = 0;
         else if (field == "length")
             hair.length = float(std::clamp(value, 0.0, double(maxHairLength)));
+        else if (field == "shades")
+            hair.shades = float(std::clamp(value, 0.0, double(maxHairShades)));
+        else if (field == "otherShare")
+            hair.otherShare = float(std::clamp(value, 0.0, 1.0));
+        else
+            return false;
+        return true;
+    });
+}
+
+void Backend::setHairColor(int id, int index, const QString &field, const QString &value) {
+    const QColor color = value.isEmpty() ? QColor() : QColor::fromString(value);
+    // The root always has one of its own.
+    if (!color.isValid() && (!value.isEmpty() || field == "color"))
+        return;
+    editRigs({id}, [&](SceneObject &object) {
+        if (index < 0 || index >= object.hairs.size())
+            return false;
+        Hair &hair = object.hairs[index];
+        if (field == "color")
+            hair.color = color;
+        else if (field == "tipColor")
+            hair.tipColor = color;
+        else if (field == "otherColor")
+            hair.otherColor = color;
+        else if (field == "otherTip")
+            hair.otherTip = color;
         else
             return false;
         return true;

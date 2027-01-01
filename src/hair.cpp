@@ -42,7 +42,7 @@ const HairNumber hairNumbers[] = {
     {"turns", &Hair::turns, 0.25f, 12},
     {"random", &Hair::random, 0, 1},
     {"roughness", &Hair::roughness, 0, 1},
-    {"shades", &Hair::shades, 0, 3},
+    {"shades", &Hair::shades, 0, maxHairShades},
     {"otherShare", &Hair::otherShare, 0, 1},
 };
 struct HairWhole {
