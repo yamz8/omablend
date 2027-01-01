@@ -22,6 +22,7 @@
 #include "sculptshown.h"
 #include "sculpttool.h"
 #include "slower.h"
+#include "viewportgeometry.h"
 
 namespace {
 // Where to leave pictures, for looking at them; and the sizes to time besides.
@@ -491,6 +492,20 @@ private slots:
         QQuickItem *cell = ::item(inside, "variantCell0");
         QVERIFY(cell);
         QCOMPARE(cell->findChildren<MeshGeometry *>().size(), 0);
+        QVERIFY(w.clean());
+    }
+    void aHiddenSelectionBoxIsNotMeasured() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        for (SelectionBoxGeometry *box : w.window->findChildren<SelectionBoxGeometry *>())
+            QVERIFY(box->mesh().value<PolyMesh>().vertices.isEmpty());
+        // And it is there again once the brushes are put away.
+        w.key(Qt::Key_Tab);
+        bool boxed = false;
+        for (SelectionBoxGeometry *box : w.window->findChildren<SelectionBoxGeometry *>())
+            boxed |= box->mesh().value<PolyMesh>() == w.mesh();
+        QVERIFY(boxed);
         QVERIFY(w.clean());
     }
 
