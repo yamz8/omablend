@@ -35,10 +35,10 @@ Q3D.Repeater3D {
     model: vary && vary.pictures ? 1 : 0
     delegate: Q3D.Model {
         id: surface
-        castsShadows: varied.castsShadows
-        readonly property bool inLayer: varied.glassLevel >= 0 && (varied.look.transmission ?? 0) > 0
+        castsShadows: varied.castsShadows && own.shades
+        readonly property bool inLayer: varied.glassLevel >= 0 && own.clear
         layers: inLayer ? varied.behind.own(varied.glassLevel) : Q3D.ContentLayer.Layer0
-        GlassStandIn { behind: varied.behind; level: surface.inLayer ? varied.glassLevel : -1; geometry: surface.geometry }
+        GlassStandIn { behind: varied.behind; level: surface.inLayer ? varied.glassLevel : -1; geometry: surface.geometry; worn: own }
         instancing: varied.instancing
         geometry: varied.shape ?? made
         materials: varied.instead ?? own

@@ -3,8 +3,11 @@
 // either, so it is there for the lights and out of the picture for the eye,
 // which is told by where the eye itself comes: in the middle and no way off, or
 // without perspective in the middle along with what is straight ahead.
+VARYING vec2 uvs;
+
 void MAIN()
 {
+    uvs = UV0;
     mat4 seen = MODELVIEWPROJECTION_MATRIX * inverse(MODEL_MATRIX);
     vec4 here = seen * vec4(eye, 1.0);
     vec4 on = seen * vec4(eye + ahead, 1.0);

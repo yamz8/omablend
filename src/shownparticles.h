@@ -52,6 +52,9 @@ class GrainGroup : public QObject {
     Q_PROPERTY(double glow READ glow NOTIFY lookChanged)
     Q_PROPERTY(bool tinted READ tinted NOTIFY lookChanged)
     Q_PROPERTY(QVariantMap object READ object NOTIFY objectChanged)
+    // Of smoke and of what is clear: the least and the most of each axis they
+    // are in; empty for what is solid, and for copies.
+    Q_PROPERTY(QVariantList softBox READ softBox NOTIFY lookChanged)
 
 public:
     explicit GrainGroup(QObject *parent) : QObject(parent), m_table(new InstanceTable) { m_table->setParent(this); }
@@ -64,6 +67,7 @@ public:
     double glow() const { return m_glow; }
     bool tinted() const { return m_cloud.look.tints(); }
     QVariantMap object() const { return m_object; }
+    QVariantList softBox() const { return m_softBox; }
 
     // Whether it can be for this cloud with nothing made anew.
     bool isFor(const ParticleCloud &cloud) const { return m_shape == shapeOf(cloud.look.look); }
@@ -81,6 +85,7 @@ private:
     ParticleCloud m_cloud;
     double m_ahead = 0;
     QVariantMap m_object;
+    QVariantList m_softBox;
     bool m_rough = false;
     float m_glow = 0;
 };

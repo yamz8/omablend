@@ -75,8 +75,10 @@ Q3D.View3D {
     readonly property real unit: fit.scale
     Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
 
-    // Which glass is seen through which (see BehindGlass.qml).
-    readonly property var glassOrder: objects && objects.glassOrder ? objects.glassOrder : ({deepest: 0, levels: {}})
+    // Smoke, or drops that are clear.
+    readonly property bool softClouds: shownParticles.groups.some(group => group.shape === "puff" || group.shape !== "copies" && group.transmission > 0)
+    // What is seen through which glass (see BehindGlass.qml).
+    readonly property var glassOrder: objects && objects.showsGlass && objects.glassOrder ? objects.glassOrder(shownParticles.groups.map(group => group.softBox)) : ({deepest: 0, levels: {}})
 
     // Without perspective: how many scene units it shows from top to bottom.
     readonly property real parallelHeight: hasCamera ? cameraObject.parallelHeight || 0 : 0
@@ -102,8 +104,10 @@ Q3D.View3D {
         // Ambient occlusion darkens creases and where objects meet the
         // ground. Its distance isn't in scene units: below about 1 it does
         // nothing at this scene's scale, and above about 10 it rings
-        // objects with dark halos.
-        aoStrength: 70
+        // objects with dark halos. It would draw a line round each puff of smoke
+        // that is stood in for behind glass, so a scene with both has none, at
+        // every frame, whether or not the one is behind the other there.
+        aoStrength: glass && view.softClouds ? 0 : 70
         aoDistance: 5
         aoSoftness: 50
         aoSampleRate: 4
@@ -215,6 +219,8 @@ Q3D.View3D {
     ParticleClouds {
         from: shownParticles
         glowOff: view.glowOff
+        behind: behindGlass
+        levels: view.glassOrder.levels
         drawn: view.objects ? view.objects.varyPictures : null
     }
     Q3D.Repeater3D {
@@ -248,12 +254,13 @@ Q3D.View3D {
                      && itemKind !== "camera" && itemKind !== "bone"
             // How many panes of glass it is seen through, where that matters.
             readonly property int glassLevel: behindGlass.on ? view.glassOrder.levels[itemId] ?? -1 : -1
-            readonly property bool inLayer: glassLevel >= 0 && itemTransmission > 0
+            readonly property bool inLayer: glassLevel >= 0 && plainMaterial.clear
             layers: inLayer ? behindGlass.own(glassLevel) : Q3D.ContentLayer.Layer0
-            GlassStandIn { behind: behindGlass; level: thing.inLayer ? thing.glassLevel : -1; geometry: thing.geometry }
+            castsShadows: plainMaterial.shades
+            GlassStandIn { behind: behindGlass; level: thing.inLayer ? thing.glassLevel : -1; geometry: thing.geometry; worn: plainMaterial }
             // A long text is its letters, each shape once: the same picture,
             // without a copy of every letter's points.
-            readonly property bool byLetter: letters.active && !(glassLevel >= 0 && itemTransmission > 0) && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
+            readonly property bool byLetter: letters.active && !inLayer && !itemParts.length && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
             GlyphList { id: letters; mesh: itemMesh }
             Q3D.Repeater3D {
                 model: byLetter ? letters : 0
@@ -269,6 +276,7 @@ Q3D.View3D {
                     }
                     instancing: glyphPlaces
                     materials: plainMaterial
+                    castsShadows: plainMaterial.shades
                 }
             }
             ObjectParts {

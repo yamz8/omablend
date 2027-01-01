@@ -5,12 +5,16 @@
 VARYING vec3 tint;
 VARYING vec2 own; // Its glow and its opacity.
 VARYING vec2 across;
+// For what stands in for it behind glass (see glassstandin.vert).
+VARYING vec4 drawnAt;
+VARYING vec2 uvs;
 
 void MAIN()
 {
     tint = INSTANCE_COLOR.rgb;
     own = INSTANCE_DATA.xy;
     across = VERTEX.xy * 2.0;
+    uvs = UV0;
     vec4 place = INSTANCE_MODEL_MATRIX * vec4(VERTEX, 1.0);
     if (kind == 1) {
         // The ends of a streak are round however long it is.
@@ -23,5 +27,6 @@ void MAIN()
         vec3 up = normalize(vec3(VIEW_MATRIX[0][1], VIEW_MATRIX[1][1], VIEW_MATRIX[2][1]));
         place = vec4(middle.xyz + (right * VERTEX.x + up * VERTEX.y) * size, 1.0);
     }
-    POSITION = VIEWPROJECTION_MATRIX * place;
+    drawnAt = VIEWPROJECTION_MATRIX * place;
+    POSITION = drawnAt;
 }

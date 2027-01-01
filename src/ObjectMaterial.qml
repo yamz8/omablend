@@ -46,6 +46,14 @@ Q3D.PrincipledMaterial {
     // Every view leaves out what isn't there, so that what is behind is seen
     // and can be clicked through it.
     readonly property string holes: hasTexture && viewMode !== "wireframe" ? texture.alpha || "" : ""
+    // What isn't drawn with the solid things, so that a render has to see to it
+    // that it is there behind glass (see BehindGlass.qml).
+    readonly property bool clear: transmission > 0 || holes === "soft"
+    // Whether it casts a shadow. One is all dark or not there (Quick 3D), and glass
+    // that lets most of the light through is nearer to none, as traced.
+    readonly property bool shades: !(transmissionFactor * (0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)) > 0.5)
+    // The picture that has the holes in its alpha, for what casts its shadow.
+    readonly property Q3D.Texture holesMap: holes !== "" && colorImage.texture ? colorMap : null
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
 
     baseColor: color

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <atomic>
 #include <memory>
+#include <vector>
 #include <thread>
 
 namespace {
@@ -356,6 +357,27 @@ bool isBaked(const QByteArray &data) {
         at += 4 + qsizetype(side) * side * 8 * 6;
     }
     return at == data.size();
+}
+
+QByteArray times(QByteArray data, float by) {
+    if (!isBaked(data))
+        return {};
+    const quint32 size = word(data, 36);
+    qsizetype at = 64 + word(data, 60);
+    std::vector<float> numbers;
+    for (int level = 0; level < levels; ++level) {
+        const qsizetype side = std::max(1u, size >> level), count = side * side * 4 * 6;
+        at += 4;
+        auto *halves = reinterpret_cast<qfloat16 *>(data.data() + at);
+        numbers.resize(size_t(count));
+        qFloatFromFloat16(numbers.data(), halves, count);
+        for (qsizetype i = 0; i < count; ++i)
+            if (i % 4 != 3)
+                numbers[size_t(i)] = halfSafe(numbers[size_t(i)] * by);
+        qFloatToFloat16(halves, numbers.data(), count);
+        at += count * 2;
+    }
+    return data;
 }
 
 QVector<QVector<QVector<QVector3D>>> read(const QByteArray &data, int *size) {
@@ -942,4 +964,56 @@ void EnvironmentProbe::update() {
     m_source = source;
     m_problem = error;
     emit changed();
+}
+
+DimmedProbe::~DimmedProbe() {
+    for (const QString &file : std::as_const(m_files))
+        QFile::remove(file);
+}
+
+void DimmedProbe::componentComplete() {
+    m_building = false;
+    update();
+}
+
+void DimmedProbe::setFrom(const QUrl &from) {
+    if (from == m_from)
+        return;
+    m_from = from;
+    m_data.clear();
+    emit inputChanged();
+    update();
+}
+
+void DimmedProbe::setBy(double by) {
+    if (by == m_by)
+        return;
+    m_by = by;
+    emit inputChanged();
+    update();
+}
+
+void DimmedProbe::update() {
+    if (m_building)
+        return;
+    QUrl source;
+    if (!m_from.isEmpty()) {
+        if (m_data.isEmpty())
+            if (QFile file(m_from.scheme() == "qrc" ? ":" + m_from.path() : m_from.toLocalFile()); file.open(QIODevice::ReadOnly))
+                m_data = file.readAll();
+        // A name of its own each time, as Quick 3D keeps what it has read by name.
+        static int made = 0;
+        const QString folder = ProbeCache::temporaryFolder(true), path = folder + QString("/dimmed-%1.ktx").arg(++made);
+        if (const QByteArray data = ProbeBake::times(m_data, float(m_by)); !data.isEmpty() && !folder.isEmpty() && ProbeCache::write(path, data)) {
+            source = QUrl::fromLocalFile(path);
+            m_files << path;
+            // The one before may not have been read yet.
+            while (m_files.size() > 2)
+                QFile::remove(m_files.takeFirst());
+        }
+    }
+    if (source == m_source)
+        return;
+    m_source = source;
+    emit sourceChanged();
 }

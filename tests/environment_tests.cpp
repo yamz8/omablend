@@ -397,6 +397,20 @@ private slots:
         }
     }
 
+    void aProbeIsDimmedInItsFile() {
+        QFile file(":/studio.ktx");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray whole = file.readAll(), dim = ProbeBake::times(whole, 0.35f);
+        QVERIFY(ProbeBake::isBaked(dim));
+        const auto was = ProbeBake::read(whole), is = ProbeBake::read(dim);
+        for (int level = 0; level < ProbeBake::levels; ++level)
+            for (qsizetype i = 0; i < was[level][2].size(); ++i) {
+                const QVector3D right = was[level][2][i] * 0.35f, got = is[level][2][i];
+                QVERIFY2((got - right).length() <= 0.002f * right.length() + 1e-6f, qPrintable(QString("level %1 texel %2").arg(level).arg(i)));
+            }
+        QVERIFY(ProbeBake::times(whole.left(1000), 0.5f).isEmpty());
+    }
+
     void bakedFiles() {
         const QByteArray data = ProbeBake::bake([](const QVector3D &d) { return QVector3D(1, d.y() + 1, 0.5); },
                                                 [](const QVector3D &d) { return QVector3D(1, d.y() + 1, 0.5); }, 32);

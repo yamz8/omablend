@@ -13,10 +13,11 @@
 #include "picking.h"
 
 namespace {
-// The glass of an object: the box round it along the object's own axes, in
-// the scene, and the part of the picture that is in.
+// What of an object is glass or soft: the box round it along the object's own
+// axes, in the scene, and the part of the picture that is in.
 struct Pane {
     int id = 0;
+    bool glass = false;
     std::array<QVector3D, 8> corners;
     std::array<QVector3D, 3> axes;
     QVector3D middle;
@@ -24,7 +25,9 @@ struct Pane {
     float nearest = 0;
 };
 
-bool clear(const SurfaceMaterial &material) { return material.transmission > 0; }
+bool glassy(const SurfaceMaterial &material) { return material.transmission > 0; }
+// Neither is solid, so neither is in the picture that glass bends.
+bool clear(const SurfaceMaterial &material) { return glassy(material) || (material.texture.isClear() && material.texture.alpha == TextureAlpha::Soft); }
 
 bool boxOf(const SceneObject &object, QVector3D *low, QVector3D *high) {
     const PolyMesh mesh = evaluatedMesh(object);
@@ -103,12 +106,35 @@ int before(const Pane &a, const Pane &b, const QVector4D &eye) {
         ask(axis);
     if (found != 2)
         return found;
+    // Smoke that reaches round a pane, or through it, is where its middle is.
+    if (a.glass != b.glass) {
+        const Pane &glass = a.glass ? a : b, &soft = a.glass ? b : a;
+        QVector3D normal;
+        float thinnest = std::numeric_limits<float>::max();
+        bool within = true;
+        for (const QVector3D &axis : glass.axes) {
+            if (!(axis.length() > 1e-9f))
+                continue;
+            const QVector3D way = axis.normalized();
+            float least = std::numeric_limits<float>::max(), most = -least;
+            for (const QVector3D &corner : glass.corners)
+                least = std::min(least, QVector3D::dotProduct(corner, way)), most = std::max(most, QVector3D::dotProduct(corner, way));
+            const float at = QVector3D::dotProduct(soft.middle, way);
+            within = within && at >= least && at <= most;
+            if (most - least < thinnest)
+                thinnest = most - least, normal = way;
+        }
+        const float side = QVector3D::dotProduct(soft.middle - glass.middle, normal);
+        const float eyes = QVector3D::dotProduct(eye.w() == 0 ? eye.toVector3D() : eye.toVector3D() - glass.middle, normal);
+        const bool glassFirst = within || (side > 0) != (eyes > 0);
+        return glassFirst == a.glass ? 1 : -1;
+    }
     // One is in the other, or they cross: the outer one comes nearest.
     return a.nearest == b.nearest ? (a.id < b.id ? 1 : -1) : a.nearest < b.nearest ? 1 : -1;
 }
 } // namespace
 
-GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &camera, double aspect) {
+GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &camera, double aspect, const QVector<SoftCloud> &clouds) {
     GlassOrder order;
     std::vector<Pane> panes;
     const QMatrix4x4 stands = [&] {
@@ -120,18 +146,10 @@ GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &came
     const QMatrix4x4 toEye = stands.inverted();
     const bool parallel = camera.parallelHeight > 0;
     const float tall = parallel ? camera.parallelHeight / 2 : std::tan(qDegreesToRadians(camera.fieldOfView) / 2), wide = tall * float(aspect);
-    for (const SceneObject &object : shown) {
-        if (!object.visible || !object.hasMesh())
-            continue;
-        const QVector<MaterialPart> parts = shownParts(object);
-        if (!clear(object.material) && std::none_of(parts.cbegin(), parts.cend(), [](const MaterialPart &part) { return clear(part.material); }))
-            continue;
-        QVector3D low, high;
-        if (!boxOf(object, &low, &high))
-            continue;
-        const QMatrix4x4 place = objectTransform(object);
+    const auto add = [&](int id, bool glass, const QMatrix4x4 &place, const QVector3D &low, const QVector3D &high) {
         Pane pane;
-        pane.id = object.id;
+        pane.id = id;
+        pane.glass = glass;
         pane.left = pane.low = pane.nearest = std::numeric_limits<float>::max(), pane.right = pane.high = std::numeric_limits<float>::lowest();
         bool around = false, seen = false;
         for (int i = 0; i < 8; ++i) {
@@ -150,15 +168,28 @@ GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &came
             pane.left = std::min(pane.left, x), pane.right = std::max(pane.right, x), pane.low = std::min(pane.low, y), pane.high = std::max(pane.high, y);
         }
         if (!seen)
-            continue;
+            return;
         if (around)
             pane.left = pane.low = -1, pane.right = pane.high = 1;
         // Out of the picture there is nothing to see through or to be seen.
         if (pane.left > 1 || pane.right < -1 || pane.low > 1 || pane.high < -1)
-            continue;
+            return;
         pane.axes = {place.mapVector({1, 0, 0}), place.mapVector({0, 1, 0}), place.mapVector({0, 0, 1})};
         panes.push_back(pane);
+    };
+    for (const SceneObject &object : shown) {
+        if (!object.visible || !object.hasMesh())
+            continue;
+        const QVector<MaterialPart> parts = shownParts(object);
+        const auto any = [&](bool (*is)(const SurfaceMaterial &)) {
+            return is(object.material) || std::any_of(parts.cbegin(), parts.cend(), [&](const MaterialPart &part) { return is(part.material); });
+        };
+        QVector3D low, high;
+        if (any(clear) && boxOf(object, &low, &high))
+            add(object.id, any(glassy), objectTransform(object), low, high);
     }
+    for (const SoftCloud &cloud : clouds)
+        add(cloud.id, false, QMatrix4x4(), cloud.low, cloud.high);
     for (const Pane &pane : panes)
         order.levels.insert(pane.id, 0);
     if (panes.size() < 2 || panes.size() > size_t(GlassOrder::mostObjects))
@@ -168,26 +199,32 @@ GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &came
     // Glass bends what is behind it aside, so what is near it in the picture
     // counts too.
     constexpr float aside = 0.05f;
-    std::vector<std::pair<int, int>> through;
+    struct Through {
+        int front, back, panes;
+    };
+    std::vector<Through> through;
     for (size_t i = 0; i < panes.size(); ++i)
         for (size_t j = i + 1; j < panes.size(); ++j) {
             const Pane &a = panes[i], &b = panes[j];
             if (a.left > b.right + aside || b.left > a.right + aside || a.low > b.high + aside || b.low > a.high + aside)
                 continue;
-            if (const int first = before(a, b, eye))
-                through.push_back(first > 0 ? std::pair(a.id, b.id) : std::pair(b.id, a.id));
+            // One soft thing is laid over another as it is.
+            if (!a.glass && !b.glass)
+                continue;
+            if (const int first = before(a, b, eye)) {
+                const Pane &front = first > 0 ? a : b, &back = first > 0 ? b : a;
+                through.push_back({front.id, back.id, front.glass ? 1 : 0});
+            }
         }
-    // The longest way to each from what is in front. Three that overlap in a
-    // ring have none, and stop at the most.
-    for (int step = 0; step < GlassOrder::most; ++step) {
-        bool changed = false;
-        for (const auto &[front, back] : through) {
-            const int level = std::min(GlassOrder::most, order.levels.value(front) + 1);
+    // The longest way to each from what is in front, by the glass on it. Three
+    // that overlap in a ring have none, and stop at the most.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto &[front, back, panes] : through) {
+            const int level = std::min(GlassOrder::most, order.levels.value(front) + panes);
             if (order.levels.value(back) < level)
                 order.levels[back] = level, changed = true;
         }
-        if (!changed)
-            break;
     }
     for (const int level : std::as_const(order.levels))
         order.deepest = std::max(order.deepest, level);

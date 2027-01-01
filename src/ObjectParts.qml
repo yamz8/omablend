@@ -33,10 +33,10 @@ Q3D.Repeater3D {
         id: piece
         required property var modelData
         readonly property var texture: worn.textured || modelData.texture.alpha ? modelData.texture : ({})
-        castsShadows: worn.castsShadows
-        readonly property bool inLayer: worn.glassLevel >= 0 && modelData.transmission > 0
+        castsShadows: worn.castsShadows && own.shades
+        readonly property bool inLayer: worn.glassLevel >= 0 && own.clear
         layers: inLayer ? worn.behind.own(worn.glassLevel) : Q3D.ContentLayer.Layer0
-        GlassStandIn { behind: worn.behind; level: piece.inLayer ? worn.glassLevel : -1; geometry: piece.geometry }
+        GlassStandIn { behind: worn.behind; level: piece.inLayer ? worn.glassLevel : -1; geometry: piece.geometry; worn: own }
         geometry: MeshGeometry {
             part: piece.modelData.part
             partCount: piece.modelData.count

@@ -97,8 +97,8 @@ default:
 - `"transmission"`: 0 (default) to 1, how much light goes through: 1 is clear
   glass, tinted by the object's colour (white for clear). Give it a low
   roughness, and render it with `--traced`, which bends light properly: the
-  quick render bends it only a little, draws at most five panes behind one another, and
-  leaves out soft surfaces and smoke that are behind glass.
+  quick render bends it only a little, shows at most five panes behind one another,
+  and gives it a grey shadow, or none where most of the light comes through.
 - `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
   (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),

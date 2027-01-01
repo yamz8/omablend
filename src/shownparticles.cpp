@@ -4,6 +4,7 @@
 #include <QTimer>
 
 #include <cmath>
+#include <limits>
 
 #include "backend.h"
 #include "parallel.h"
@@ -201,6 +202,19 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
     m_glow = count ? glow / float(count) : 0;
     // Smoke is seen through, so what is behind must be drawn first.
     m_table->setDepthSortingEnabled(m_shape == "puff" || cloud.look.transmission > 0);
+    m_softBox.clear();
+    if (!entries.empty() && !copies && m_table->depthSortingEnabled()) {
+        constexpr float most = std::numeric_limits<float>::max();
+        QVector3D low(most, most, most), high = -low;
+        for (const InstanceTable::Entry &entry : entries) {
+            // Each is a unit across, and however it is turned no farther out than this.
+            const QVector3D around = 0.5f * QVector3D(entry.row0.toVector3D().length(), entry.row1.toVector3D().length(), entry.row2.toVector3D().length());
+            const QVector3D at(entry.row0.w(), entry.row1.w(), entry.row2.w());
+            for (int k = 0; k < 3; ++k)
+                low[k] = std::min(low[k], at[k] - around[k]), high[k] = std::max(high[k], at[k] + around[k]);
+        }
+        m_softBox = {low, high};
+    }
     m_table->put(entries);
     emit lookChanged();
     if (object != m_object) {

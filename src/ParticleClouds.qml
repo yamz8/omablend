@@ -15,6 +15,9 @@ Q3D.Node {
     property bool glowOff: false
     // The scene's varyPictures.
     property var drawn: null
+    // A render's BehindGlass, and its glassOrder's levels.
+    property var behind: null
+    property var levels: ({})
 
     component Grain: Q3D.CustomMaterial {
         property int kind: 0
@@ -34,11 +37,36 @@ Q3D.Node {
         delegate: Q3D.Node {
             id: cloud
             required property var modelData
+            required property int index
             readonly property string shape: modelData.shape
             readonly property bool copies: shape === "copies"
             readonly property bool seeThrough: modelData.transmission > 0
+            // How many panes of glass it is seen through. It casts no shadow, so
+            // it needs no more than to be stood in for.
+            readonly property int glassLevel: !!clouds.behind && clouds.behind.on ? clouds.levels[-1 - index] ?? -1 : -1
 
             Q3D.Model {
+                visible: cloud.glassLevel > 0 && cloud.modelData.table.count > 0
+                layers: visible ? clouds.behind.before(cloud.glassLevel) : 0
+                castsShadows: false
+                geometry: visible ? grains.geometry : null
+                instancing: visible ? cloud.modelData.table : null
+                materials: Q3D.CustomMaterial {
+                    property int kind: cloud.shape === "puff" ? 2 : solid.kind
+                    property bool cut: false
+                    property Q3D.TextureInput holes: Q3D.TextureInput { enabled: false }
+                    property Q3D.TextureInput seen: Q3D.TextureInput {
+                        texture: Q3D.Texture { sourceItem: cloud.glassLevel > 0 ? clouds.behind.picture(cloud.glassLevel) : null }
+                    }
+                    shadingMode: Q3D.CustomMaterial.Shaded
+                    cullMode: Q3D.Material.NoCulling
+                    vertexShader: "qrc:/particles.vert"
+                    fragmentShader: "qrc:/glassstandin.frag"
+                }
+            }
+            Q3D.Model {
+                id: grains
+                layers: cloud.glassLevel >= 0 ? clouds.behind.own(cloud.glassLevel) : Q3D.ContentLayer.Layer0
                 visible: !cloud.copies && cloud.modelData.table.count > 0
                 castsShadows: cloud.shape !== "puff"
                 geometry: GrainGeometry { shape: cloud.copies ? "" : cloud.shape; rough: cloud.modelData.rough }
