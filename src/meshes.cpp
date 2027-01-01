@@ -210,7 +210,7 @@ std::atomic<qint64> s_compared{0};
 // An edit is compared with what was before it by several in turn: the views, the
 // undo steps, and what tells whether the scene is saved. The first finds where
 // the two part, maybe far into a million points, and the others look there first.
-bool samePoints(const QVector<QVector3D> &a, const QVector<QVector3D> &b) {
+bool pointsMatch(const QVector<QVector3D> &a, const QVector<QVector3D> &b) {
     if (a.size() != b.size())
         return false;
     if (a.constData() == b.constData())

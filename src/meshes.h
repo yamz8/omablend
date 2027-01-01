@@ -18,7 +18,7 @@
 #include "text.h"
 
 // Whether the two are the same points, number for number.
-bool samePoints(const QVector<QVector3D> &a, const QVector<QVector3D> &b);
+bool pointsMatch(const QVector<QVector3D> &a, const QVector<QVector3D> &b);
 // How many points have been looked at for that, ever. A test counts these.
 qint64 pointsCompared();
 
@@ -52,10 +52,10 @@ struct PolyMesh {
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const {
-        return samePoints(vertices, other.vertices) && faces == other.faces && attributes == other.attributes && shapes == other.shapes
+        return pointsMatch(vertices, other.vertices) && faces == other.faces && attributes == other.attributes && shapes == other.shapes
             && (curve == other.curve || (curve && other.curve && *curve == *other.curve))
             && (text == other.text || (text && other.text && *text == *other.text))
-            && (blend == other.blend || (blend && other.blend && *blend == *other.blend)) && samePoints(unbent, other.unbent);
+            && (blend == other.blend || (blend && other.blend && *blend == *other.blend)) && pointsMatch(unbent, other.unbent);
     }
     bool operator!=(const PolyMesh &other) const { return !(*this == other); }
 };
