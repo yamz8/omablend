@@ -110,6 +110,7 @@ bool Backend::editRigs(const QList<int> &ids, const std::function<bool(SceneObje
         if (!edit(object))
             continue;
         forgetGround(&object);
+        object.hairRate = m_timing.fps;
         if (!object.sameContent(std::as_const(m_objects)[row]))
             made.insert(row, object);
     }

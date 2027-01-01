@@ -42,8 +42,9 @@ const HairNumber hairNumbers[] = {
     {"turns", &Hair::turns, 0.25f, 12},
     {"random", &Hair::random, 0, 1},
     {"roughness", &Hair::roughness, 0, 1},
-    {"shades", &Hair::shades, 0, 3},
+    {"shades", &Hair::shades, 0, maxHairShades},
     {"otherShare", &Hair::otherShare, 0, 1},
+    {"gust", &Hair::gust, 0, 1},
 };
 struct HairWhole {
     const char *name;
@@ -393,12 +394,12 @@ std::shared_ptr<const Roots> rootsOf(const SceneObject &object, const Hair &hair
     made->thickness = hair.thickness > 0 ? hair.thickness : std::min(apart * 0.22f, made->length * 0.05f);
     made->tip = hair.tipThickness >= 0 ? hair.tipThickness : made->thickness * 0.4f;
     made->combed = !hair.comb.isNull() || !hair.combBy.isEmpty();
-    const bool bends = made->combed || hair.droop > 0 || hair.clump > 0;
+    const bool bends = made->combed || hair.droop > 0 || hair.clump > 0 || !hair.wind.isNull();
     made->each = bends ? 7 : 4;
     if (hair.curl > 0 || hair.wave > 0)
         made->each = std::clamp(int(std::ceil(hair.turns * 7)) + 1, 8, 64);
     // Short hair stands clear of the body by itself.
-    made->guarded = hair.droop > 0 && made->length > made->size * 0.04f && (made->closed = isClosed(mesh));
+    made->guarded = (hair.droop > 0 || !hair.wind.isNull()) && made->length > made->size * 0.04f && (made->closed = isClosed(mesh));
 
     // Evenly spread however many are asked for: steps of the golden ratio, which
     // never cluster, pick the triangle by its share of the area, and those on
@@ -561,6 +562,8 @@ public:
     }
 
     float cell() const { return m_cell; }
+    // How far from the body it still knows how far.
+    float reach() const { return m_far; }
 
     // How far out the place is, and the way that leads out.
     float at(const QVector3D &p, QVector3D *out) const {
@@ -595,18 +598,111 @@ private:
     std::vector<float> m_values;
 };
 
+// The wind a hair stands in at a moment.
+struct Blowing {
+    QMatrix4x4 place;              // Where the hair is in the scene.
+    QVector3D ahead, across, up;   // The wind's own axes, in the hair's space.
+    QVector3D way, aside;          // The first two in the scene.
+    float speed = 0, gust = 0;
+    double time = 0;
+
+    bool operator==(const Blowing &other) const {
+        return speed == other.speed && gust == other.gust && time == other.time && ahead == other.ahead && across == other.across && up == other.up
+            && way == other.way && aside == other.aside && place == other.place;
+    }
+
+    // What the air at a root pushes its strand with, 1 being as much as holds it
+    // up. The gusts are those cloth has (see Draping::blow() in cloth.cpp): they
+    // go with the wind, in sizes that never come together again, so strands near
+    // each other move alike and a field of grass in waves. A strand is slower to
+    // follow the quick ones. late is how far it lags by itself.
+    QVector3D at(const QVector3D &root, float late) const {
+        const double hard = double(speed) / 4;
+        if (!(gust > 0))
+            return ahead * float(hard);
+        const QVector3D stands = place.map(root);
+        const double along = double(QVector3D::dotProduct(stands, way)) - double(speed) * time, side = double(QVector3D::dotProduct(stands, aside)), high = double(stands.y());
+        const auto wave = [&](double often, double rest) {
+            const double quick = often * double(speed) / 12;
+            return std::sin(often * along + rest - double(late)) / std::sqrt(1 + quick * quick);
+        };
+        const double swell = 0.5 * wave(0.9, 0.7 * side) + 0.3 * wave(2.3, 1.3 - 1.7 * high) + 0.2 * wave(5.1, 3.1 * side + 2.9 * high);
+        const double turn = 0.6 * wave(1.3, 0.8 * high + 0.5) + 0.4 * wave(3.7, 4.0 - 2.1 * side);
+        const double much = double(gust);
+        return ahead * float(hard * (1 + much * swell)) + (across * float(turn) + up * float(0.4 * swell)) * float(0.5 * much * hard);
+    }
+};
+
 // The skin as it is bent now, and what grows on it.
 struct Growing {
     const Roots &roots;
     const std::vector<QVector3D> &points, &normals, &combs;
     QVector3D down;
     const Guard *guard;
+    const Blowing *air;
 
     struct Path {
         QVector3D points[64];
         QVector3D across, normal;
         float length = 0;
     };
+
+    // How far this strand keeps from the body, so that they don't all lie in one
+    // place on it.
+    float clearance(float length, quint64 strand) const {
+        return guard ? std::min(0.12f * length, 1.2f * guard->cell()) * (0.15f + 0.85f * chance(quint64(roots.hair.seed), strand, 4)) : 0;
+    }
+
+    // A step on from a point, turned aside where it would lead into the body.
+    QVector3D clearOfBody(const QVector3D &from, const QVector3D &way, float step, float needs, const QVector3D &normal) const {
+        QVector3D p = from + way * step;
+        for (int again = 0; needs > 0 && again < 3; ++again) {
+            QVector3D out;
+            const float far = guard->at(p, &out);
+            if (far >= needs)
+                break;
+            p += normalOr(out, normal) * (needs - far);
+            p = from + normalOr(p - from, way) * step;
+        }
+        return p;
+    }
+
+    // Has the wind bend the strand as it is in still air, piece by piece, each
+    // as long as it was: more the further out, as it bends from the root.
+    void blow(int i, Path *made) const {
+        const Hair &hair = roots.hair;
+        const quint64 seed = quint64(hair.seed), strand = quint64(i);
+        // A tuft is pushed as one, and no two strands quite alike.
+        const quint64 mate = quint64(hair.clump > 0 ? roots.roots[size_t(i)].leader : i);
+        const QVector3D push = air->at(made->points[0], 0.8f * chance(seed, mate, 9)) * (1 - 0.3f * hair.random * chance(seed, strand, 10));
+        const float flutter = 0.15f * air->gust * push.length();
+        const float beat = float(std::fmod((5 + 4 * double(chance(seed, mate, 11))) * air->time, 2 * double(Pi))) + 2 * Pi * chance(seed, mate, 12);
+        const float clear = clearance(made->length, strand);
+        QVector3D before = made->points[0];
+        for (int k = 1; k < roots.each; ++k) {
+            const QVector3D piece = made->points[k] - before;
+            before = made->points[k];
+            const float step = piece.length(), out = float(k) / float(roots.each - 1);
+            QVector3D now = normalOr(piece, made->normal);
+            const float stood = QVector3D::dotProduct(now, made->normal);
+            // What blows against it turns it aside and never over, so it can't leap.
+            QVector3D blows = (push + air->across * (flutter * std::sin(beat - 2 * out))) * (out * (2 - out));
+            // Near the body the air goes round it, not in: pressed straight against
+            // it a strand would slip to one side at one frame and the other at the next.
+            if (guard) {
+                QVector3D away;
+                if (const float far = std::max(guard->at(made->points[k - 1], &away), 0.0f); far < guard->reach()) {
+                    away = normalOr(away, made->normal);
+                    blows -= away * (std::min(0.0f, QVector3D::dotProduct(blows, away)) * (1 - far / guard->reach()));
+                }
+            }
+            now = normalOr(now + blows - now * std::min(0.0f, QVector3D::dotProduct(now, blows)), now);
+            // And it isn't pressed into the skin it stands on.
+            if (const float least = std::min(stood, 0.06f), stands = QVector3D::dotProduct(now, made->normal); stands < least)
+                now = normalOr(now + made->normal * (least - stands), now);
+            made->points[k] = clearOfBody(made->points[k - 1], now, step, clear * std::min(1.0f, float(k) / 2), made->normal);
+        }
+    }
 
     // The strand before it curls or gathers with others.
     void path(int i, Path *made) const {
@@ -638,7 +734,7 @@ struct Growing {
         const float length = roots.length * root.length * (1 - 0.6f * hair.random * chance(seed, strand, 3));
         const int each = roots.each;
         const float step = length / float(each - 1);
-        const float clear = guard ? std::min(0.12f * length, 1.2f * guard->cell()) * (0.15f + 0.85f * chance(seed, strand, 4)) : 0;
+        const float clear = clearance(length, strand);
         made->length = length;
         made->normal = normal;
         made->points[0] = a + e1 * root.v + e2 * root.w;
@@ -653,19 +749,7 @@ struct Growing {
                 const float falls = hair.droop * (1 - (1 - t) * (1 - t));
                 now = normalOr(now * (1 - falls) + down * falls + along * (0.35f * falls * (1 - falls)), down);
             }
-            QVector3D p = made->points[k - 1] + now * step;
-            if (guard) {
-                const float needs = clear * std::min(1.0f, float(k) / 2);
-                for (int again = 0; again < 3; ++again) {
-                    QVector3D out;
-                    const float far = guard->at(p, &out);
-                    if (far >= needs)
-                        break;
-                    p += normalOr(out, normal) * (needs - far);
-                    p = made->points[k - 1] + normalOr(p - made->points[k - 1], now) * step;
-                }
-            }
-            made->points[k] = p;
+            made->points[k] = clearOfBody(made->points[k - 1], now, step, hair.droop > 0 ? clear * std::min(1.0f, float(k) / 2) : 0, normal);
             way = now;
         }
         made->across = normalOr(QVector3D::crossProduct(normal, along), anyAcross(normal));
@@ -707,6 +791,8 @@ struct Growing {
                 own.points[k] += (across * std::cos(turn) + over * std::sin(turn)) * (round * grown) + across * (std::sin(turn) * flat * grown);
             }
         }
+        if (air)
+            blow(i, &own);
         const float slim = 0.7f + 0.3f * std::min(1.0f, own.length / std::max(roots.length, 1e-9f));
         for (int k = 0; k < each; ++k) {
             const float t = float(k) / float(each - 1);
@@ -716,7 +802,7 @@ struct Growing {
     }
 };
 
-std::shared_ptr<const HairStrands> grown(const Roots &roots, const PolyMesh &mesh, const QVector3D &down) {
+std::shared_ptr<const HairStrands> grown(const Roots &roots, const PolyMesh &mesh, const QVector3D &down, const Blowing *air) {
     auto made = std::make_shared<HairStrands>();
     made->count = int(roots.roots.size()), made->each = roots.each;
     made->length = roots.length, made->thickness = roots.thickness, made->seed = roots.hair.seed;
@@ -747,7 +833,7 @@ std::shared_ptr<const HairStrands> grown(const Roots &roots, const PolyMesh &mes
     std::unique_ptr<Guard> guard;
     if (roots.guarded)
         guard = std::make_unique<Guard>(mesh, points, roots.size, turnOf(roots.stretch) < 0);
-    const Growing growing{roots, points, normals, combs, down, guard.get()};
+    const Growing growing{roots, points, normals, combs, down, guard.get(), air};
     std::vector<Growing::Path> leaders(size_t(roots.hair.clump > 0 ? roots.leaders : 0));
     inRuns(qsizetype(leaders.size()), 500, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i)
@@ -781,6 +867,21 @@ QVector3D downFor(const Hair &hair, const SceneObject &object) {
     return QQuaternion::fromEulerAngles(object.rotation).inverted().rotatedVector({0, -1, 0});
 }
 
+Blowing airFor(const Hair &hair, const SceneObject &object) {
+    Blowing air;
+    air.speed = hair.wind.length();
+    if (!(air.speed > 0))
+        return air;
+    const QQuaternion back = QQuaternion::fromEulerAngles(object.rotation).inverted();
+    air.way = hair.wind / air.speed;
+    air.aside = normalOr(QVector3D::crossProduct(air.way, {0, 1, 0}), {1, 0, 0});
+    air.ahead = back.rotatedVector(air.way), air.across = back.rotatedVector(air.aside), air.up = back.rotatedVector({0, 1, 0});
+    // Air that never changes pushes the same wherever it is and whenever.
+    if (hair.gust > 0)
+        air.gust = hair.gust, air.time = object.hairTime, air.place = hairPlace(object);
+    return air;
+}
+
 // What was asked for lately. Objects are copied for every frame shown, so what
 // is kept is kept here and found by what it was made of; comparing with a mesh
 // that shares its data is instant.
@@ -788,6 +889,7 @@ struct Kept {
     std::shared_ptr<const Roots> roots;
     PolyMesh mesh;
     QVector3D down;
+    Blowing air;
     std::shared_ptr<const HairStrands> strands;
     // The same once they are let go of here, for as long as something shows them.
     std::weak_ptr<const HairStrands> shown;
@@ -824,6 +926,8 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
     // Worked out before the lock is taken, as it may take a while.
     const PolyMesh mesh = evaluatedMesh(object);
     const QVector3D down = downFor(hair, object);
+    const Blowing air = airFor(hair, object);
+    const Blowing *const blows = air.speed > 0 ? &air : nullptr;
     std::shared_ptr<const Roots> roots;
     {
         const QMutexLocker lock(&keptMutex);
@@ -832,7 +936,7 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
             if ((roots && it->roots != roots) || (!roots && !rootedAlike(*it->roots, object, hair)))
                 continue;
             roots = it->roots;
-            if (it->down == down && it->mesh == mesh) {
+            if (it->down == down && it->air == air && it->mesh == mesh) {
                 Kept found = *it;
                 if (!found.strands)
                     found.strands = found.shown.lock();
@@ -846,12 +950,12 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
     }
     if (!roots)
         roots = rootsOf(object, hair);
-    Kept made{roots, mesh, down, nullptr};
+    Kept made{roots, mesh, down, air, nullptr, {}};
     // A bend never changes how the faces go, unless a boolean or a recipe is
     // moving with it. Then the roots are found on the mesh as it is.
     if (!roots->roots.empty()) {
         if (roots->rest.vertices.size() == mesh.vertices.size() && roots->rest.faces.size() == mesh.faces.size()) {
-            made.strands = grown(*roots, mesh, down);
+            made.strands = grown(*roots, mesh, down, blows);
         } else {
             SceneObject plain = object;
             plain.mesh = mesh;
@@ -862,7 +966,7 @@ Kept keptFor(const SceneObject &object, const Hair &hair) {
             plain.evaluated = nullptr;
             const auto anew = rootsOf(plain, hair);
             if (!anew->roots.empty())
-                made.strands = grown(*anew, mesh, down);
+                made.strands = grown(*anew, mesh, down, blows);
         }
     }
     const QMutexLocker lock(&keptMutex);
@@ -921,6 +1025,22 @@ std::shared_ptr<const HairStrands> hairStrands(const SceneObject &object, int wh
     return keptFor(object, object.hairs[which]).strands;
 }
 
+bool hairSways(const SceneObject &object) {
+    return std::any_of(object.hairs.cbegin(), object.hairs.cend(), [](const Hair &hair) { return hair.sways(); });
+}
+
+bool hairSways(const QVector<SceneObject> &objects) {
+    return std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return hairSways(object); });
+}
+
+bool setHairRate(QVector<SceneObject> *objects, int fps) {
+    bool news = false;
+    for (qsizetype row = 0; row < objects->size(); ++row)
+        if (const SceneObject &object = std::as_const(*objects)[row]; object.hairRate != fps && hairSways(object))
+            (*objects)[row].hairRate = fps, news = true;
+    return news;
+}
+
 QMatrix4x4 hairPlace(const SceneObject &object) {
     const QVector3D rest = restScale(object);
     const auto share = [](float now, float then) { return then == 0 ? 0 : now / then; };
@@ -958,6 +1078,8 @@ QString hairWords(const SceneObject &object, int which) {
         ways << QStringLiteral("wavy");
     if (hair.clump > 0)
         ways << QStringLiteral("in tufts");
+    if (!hair.wind.isNull())
+        ways << QStringLiteral("in the wind");
     const QString on = !hair.part.isEmpty() ? QStringLiteral(" on \"%1\"").arg(hair.part) : !hair.where.isEmpty() ? QStringLiteral(" where \"%1\" is painted").arg(hair.where) : QString();
     return QStringLiteral("%1 strands %2 long%3%4").arg(QString::number(strands->count), QString::number(double(strands->length), 'g', 3),
                                                        ways.isEmpty() ? QString() : ", " + ways.join(", "), on);
@@ -986,6 +1108,8 @@ QJsonObject hairToJson(const Hair &hair) {
         json["comb"] = hair.combBy;
     else if (!hair.comb.isNull())
         json["comb"] = QJsonArray{number(hair.comb.x()), number(hair.comb.y()), number(hair.comb.z())};
+    if (!hair.wind.isNull())
+        json["wind"] = QJsonArray{number(hair.wind.x()), number(hair.wind.y()), number(hair.wind.z())};
     json["color"] = hair.color.name();
     if (hair.tipColor.isValid())
         json["tipColor"] = hair.tipColor.name();
@@ -1030,6 +1154,15 @@ bool hairFromJson(const QJsonObject &json, Hair *hair, QString *why) {
             if (list.size() != 3 || !std::isfinite(way.length()) || way.isNull())
                 return refuse(QStringLiteral("comb must be a direction as [x, y, z], not all 0, or the name of a Vector3 attribute"));
             hair->comb = way;
+            continue;
+        }
+        if (field == "wind") {
+            hair->wind = {};
+            const QJsonArray list = value.toArray();
+            for (int a = 0; a < 3 && list.size() == 3; ++a)
+                hair->wind[a] = list[a].isDouble() ? float(list[a].toDouble()) : float(qQNaN());
+            if (!none && (list.size() != 3 || !(hair->wind.length() <= maxHairWind)))
+                return refuse(QStringLiteral("wind must be how fast the air goes each way as [x, y, z], at most %1 units a second").arg(double(maxHairWind)));
             continue;
         }
         if (field == "color" || field == "tipColor" || field == "otherColor" || field == "otherTip") {

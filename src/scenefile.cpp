@@ -729,6 +729,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
     settleRigs(&read);
     settleMade(&read);
     settleCuts(&read);
+    setHairRate(&read, frames.fps);
     *objects = read;
     if (collections)
         *collections = groups;

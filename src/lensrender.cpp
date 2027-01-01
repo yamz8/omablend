@@ -34,7 +34,7 @@ bool LensRender::start(QQuickItem *view, QObject *scene, const QSize &grabSize, 
     m_blank = LensAccumulator(settings.view.filmic, settings.background, settings.transparent);
     const LensPlan plan = lensPlan(objects, objects[camera], height);
     const QVector<SceneObject> &stored = backend->storedObjects();
-    if (!view || !view->window() || !(settings.shutter > 0) || !(isAnimated(stored) || hasParticles(stored)) || !view->property("shutterOn").isValid())
+    if (!view || !view->window() || !(settings.shutter > 0) || !(isAnimated(stored) || hasParticles(stored) || hairSways(stored)) || !view->property("shutterOn").isValid())
         return start(view, plan, grabSize);
     auto moments = std::make_unique<ShutterMoments>(stored, objects, backend->currentFrame(), settings.shutter);
     const QRectF region = view->property("region").toRectF();

@@ -171,7 +171,7 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
 } // namespace
 
 void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent) {
-    if (!(shutter > 0) || !isAnimated(stored))
+    if (!(shutter > 0) || !(isAnimated(stored) || hairSways(stored)))
         return;
     addBends(copy, stored, frame, shutter, mostBent);
     const QVector<bool> animated = animatedRows(stored);

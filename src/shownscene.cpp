@@ -205,6 +205,9 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
         shown.detach();
         settleCuts(&shown, {}, RoomFor::Frame);
     }
+    for (qsizetype row = 0; row < shown.size(); ++row)
+        if (const SceneObject &object = std::as_const(shown)[row]; hairSways(object))
+            shown[row].hairTime = frame / std::max(1, object.hairRate);
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = std::as_const(shown)[row];

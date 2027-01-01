@@ -6,6 +6,7 @@
 
 #include "backendparts.h"
 #include "cuts.h"
+#include "hair.h"
 #include "modifiers.h"
 #include "particlescene.h"
 #include "picking.h"
@@ -187,6 +188,8 @@ void ShutterMoments::findSpans() {
         m_reshaped[row] = !same(early) || !same(late) || !same(middle);
         if (m_reshaped[row] && mayLeap(m_stored[row]))
             rows << row;
+        // Hair in the wind sways whatever its skin does.
+        m_reshaped[row] = m_reshaped[row] || hairSways(now);
     }
     if (rows.isEmpty())
         return;
@@ -342,6 +345,26 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
         }
         // Of one that changes its shape any few may go far, a hand or the tip of
         // a sword, so every point is followed.
+        // The tips of some of its strands, which wind takes the farthest. One set of
+        // strands at a time, as they may be many.
+        for (int which = 0; which < object.hairs.size(); ++which) {
+            if (!object.hairs[which].sways())
+                continue;
+            constexpr int tips = 200;
+            QVector<QVector<QVector3D>> ends(steps + 1);
+            for (int i = 0; i <= steps; ++i) {
+                const SceneObject &then = std::as_const(scenes[size_t(i)])[row];
+                const QMatrix4x4 stands = hairPlace(then);
+                if (const auto strands = hairStrands(then, which))
+                    for (int k = 0; k < std::min(tips, strands->count); ++k) {
+                        const float *tip = strands->strand(k) + 4 * (strands->each - 1);
+                        ends[i] << stands.map(QVector3D(tip[0], tip[1], tip[2]));
+                    }
+            }
+            const auto fewest = std::min_element(ends.cbegin(), ends.cend(), [](const auto &a, const auto &b) { return a.size() < b.size(); });
+            for (qsizetype k = 0; k < fewest->size(); ++k)
+                follow([&](int i) { return ends[i][k]; });
+        }
         const qsizetype count = mesh.vertices.size(), take = m_reshaped[row] ? count : std::min(count, points);
         const QVector<qsizetype> outer = take < count ? outermost(mesh) : QVector<qsizetype>();
         bool beyond = false;

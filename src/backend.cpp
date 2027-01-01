@@ -50,7 +50,8 @@ bool sameShown(const SceneObject &a, const SceneObject &b) {
     return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.color == b.color
         && a.visible == b.visible && a.outlined == b.outlined && a.material.metallic == b.material.metallic
         && a.material.roughness == b.material.roughness && a.material.emission == b.material.emission
-        && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.parallelHeight == b.parallelHeight && a.activeCamera == b.activeCamera;
+        && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.parallelHeight == b.parallelHeight && a.activeCamera == b.activeCamera
+        && a.hairTime == b.hairTime;
 }
 
 bool sameMade(const SceneObject &a, const SceneObject &b) {
@@ -966,7 +967,7 @@ const QVector<SceneObject> &Backend::objects() const {
     // A drag held apart shows as it would be stored.
     const QVector<SceneObject> &stored = m_pendingDrag ? m_pending : m_objects;
     if (!m_shownValid || (!m_shownIsStored && m_shown.size() != stored.size())) {
-        m_shownIsStored = !m_anyWithheld && !known().cuts() && !known().emits() && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
+        m_shownIsStored = !m_anyWithheld && !known().cuts() && !known().emits() && !known().sways() && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
         const QVector<SceneObject> before = std::exchange(m_shown, m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame));
         // A cut or a recipe takes a while to work out, so one that is as it was is kept.
         if (!m_shownIsStored) {
@@ -1154,6 +1155,9 @@ Backend::Snapshot Backend::whole() const {
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
+    // Whatever came in goes by this scene's frames.
+    if (setHairRate(&m_objects, m_timing.fps))
+        m_shownValid = false;
     // A notice is about the change before this one.
     setNotice(0, {});
     m_redo.clear();

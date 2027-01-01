@@ -4,8 +4,8 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // What grows on the active object (see hair.h), in the properties panel, for
-// one with a mesh: how many strands and how long, and a way to have some grow
-// and to take them off. Each change is one undo step.
+// one with a mesh: how many strands, how long and in which colours, and a way to
+// have some grow and to take them off. Each change is one undo step.
 ColumnLayout {
     id: section
 
@@ -42,11 +42,14 @@ ColumnLayout {
         property string title
         property real value
         property int decimals: 0
+        // It belongs to the row above, and is set in under it.
+        property bool detail: false
 
         Layout.fillWidth: true
         spacing: 4
         Label {
             Layout.fillWidth: true
+            Layout.leftMargin: numberRow.detail ? 10 : 0
             text: numberRow.title
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -61,6 +64,54 @@ ColumnLayout {
                 const value = section.parse(text)
                 if (!isNaN(value))
                     backend.setHairNumber(id, numberRow.place, numberRow.field, value)
+            }
+        }
+    }
+
+    // One of its colours, as a swatch and a field for its hex.
+    component ColorRow: RowLayout {
+        id: colorRow
+        property int place
+        property string field
+        property string title
+        // Empty where it has none of its own; `seen` is what grows there then,
+        // and `without` says so in the field. Emptying the field takes it away.
+        property string value
+        property color seen: "transparent"
+        property string without
+        property bool detail: false
+
+        Layout.fillWidth: true
+        spacing: 4
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: colorRow.detail ? 10 : 0
+            text: colorRow.title
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        Rectangle {
+            objectName: "hair" + colorRow.place + "_" + colorRow.field + "Swatch"
+            Layout.preferredWidth: 24
+            Layout.preferredHeight: 24
+            radius: Math.min(4, theme.radius)
+            color: colorRow.value !== "" ? colorRow.value : colorRow.seen
+            border.width: 1
+            border.color: theme.colors.selection
+        }
+        PropertyField {
+            objectName: "hair" + colorRow.place + "_" + colorRow.field
+            Layout.preferredWidth: 104
+            keyHome: section.keyHome
+            shown: colorRow.value
+            emptyText: colorRow.without
+            // A hex colour with or without its #; anything else is ignored.
+            onCommit: (id, text) => {
+                const typed = text.trim().replace(/^#/, "")
+                if (/^([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(typed))
+                    backend.setHairColor(id, colorRow.place, colorRow.field, "#" + typed)
+                else if (text.trim() === "")
+                    backend.setHairColor(id, colorRow.place, colorRow.field, "")
             }
         }
     }
@@ -123,6 +174,56 @@ ColumnLayout {
                 title: qsTr("Length")
                 value: card.hair.length || 0
                 decimals: 3
+            }
+            ColorRow {
+                place: card.index
+                field: "color"
+                title: qsTr("Color")
+                value: card.hair.color || ""
+            }
+            ColorRow {
+                place: card.index
+                field: "tipColor"
+                title: qsTr("Tip")
+                value: card.hair.tipColor || ""
+                seen: card.hair.color || "transparent"
+                without: qsTr("As the root")
+            }
+            NumberRow {
+                place: card.index
+                field: "shades"
+                title: qsTr("Light and dark")
+                value: card.hair.shades || 0
+                decimals: 2
+            }
+            // Some of the strands in a colour of their own, with its settings
+            // under it once there is one.
+            ColorRow {
+                id: others
+                place: card.index
+                field: "otherColor"
+                title: qsTr("Some others")
+                value: card.hair.otherColor || ""
+                without: qsTr("None")
+            }
+            ColorRow {
+                place: card.index
+                field: "otherTip"
+                title: qsTr("Tip")
+                detail: true
+                visible: others.value !== ""
+                value: card.hair.otherTip || ""
+                seen: others.value !== "" ? others.value : "transparent"
+                without: qsTr("As the root")
+            }
+            NumberRow {
+                place: card.index
+                field: "otherShare"
+                title: qsTr("Share of them")
+                detail: true
+                visible: others.value !== ""
+                value: card.hair.otherShare || 0
+                decimals: 2
             }
         }
     }

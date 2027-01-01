@@ -8,6 +8,7 @@
 
 #include "backend.h"
 #include "cuts.h"
+#include "hair.h"
 
 namespace {
 // Spells a number as an id, a letter first.
@@ -98,6 +99,8 @@ void SceneIndex::enter(const SceneObject &object) {
         m_cut.insert(object.id);
     if (onlyEmits(object))
         m_emits.insert(object.id);
+    if (hairSways(object))
+        m_sways.insert(object.id);
 }
 
 void SceneIndex::leave(int id, const Seen &seen) {
@@ -126,6 +129,7 @@ void SceneIndex::leave(int id, const Seen &seen) {
     m_cut.remove(id);
     m_rigged.remove(id);
     m_emits.remove(id);
+    m_sways.remove(id);
 }
 
 void SceneIndex::note(const SceneObject &object) {
@@ -133,7 +137,7 @@ void SceneIndex::note(const SceneObject &object) {
     if (seen.name == object.name && seen.key == object.key && seen.mesh == object.meshId
         && seen.material == object.materialId && seen.parent == object.parent
         && m_animated.contains(object.id) == changesWithFrame(object) && m_rigged.contains(object.id) == hasRig(object) && m_cut.contains(object.id) == !cutBy(object).isEmpty()
-        && m_emits.contains(object.id) == onlyEmits(object))
+        && m_emits.contains(object.id) == onlyEmits(object) && m_sways.contains(object.id) == hairSways(object))
         return;
     leave(object.id, seen);
     enter(object);
