@@ -38,12 +38,10 @@ Item {
             height: behind.height
             importScene: behind.view.scene
             camera: eye.chosen
-            // Written as sRGB, in half floats so that what is brighter than white
-            // stays so, and made light again by the stand-in. With a tonemapMode
-            // of none it would be light at once, but Quick 3D (6.12) then doesn't
-            // heed probeExposure.
+            // Kept as light, in half floats, so that what is brighter than white stays
+            // so and what is thin is laid over the rest as light is.
             environment: Q3D.SceneEnvironment {
-                tonemapMode: Q3D.SceneEnvironment.TonemapModeLinear
+                tonemapMode: Q3D.SceneEnvironment.TonemapModeNone
                 lightProbe: behind.environment.lightProbe
                 probeExposure: behind.environment.probeExposure
                 probeOrientation: behind.environment.probeOrientation

@@ -1155,6 +1155,86 @@ private slots:
         }
     }
 
+    // A wall seen through a clear pane is as light as beside it: what Quick 3D has
+    // glass show is lit by as much of the surroundings' light as all the rest.
+    // And a leaf with soft edges is there behind it, with nothing round it.
+    void behindGlassItIsAsLightAsBeside() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        QImage leaf(64, 64, QImage::Format_ARGB32);
+        leaf.fill(Qt::transparent);
+        for (int y = 24; y < 40; ++y)
+            for (int x = 24; x < 40; ++x)
+                leaf.setPixelColor(x, y, QColor(20, 200, 20));
+        QVERIFY(leaf.save(path("leaf.png")));
+        write(path("beside.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+            "{'kind': 'cube', 'name': 'Pane', 'position': [0, 0, 1], 'rotation': [0, 0, 0], 'scale': [2, 2, 0.02], 'color': '#ffffff', 'roughness': 0, 'transmission': 1, 'ior': 1}, "
+            "{'kind': 'plane', 'name': 'Leaf', 'position': [0, 0, -1], 'rotation': [90, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'texture': {'image': 'leaf.png', 'alpha': 'soft'}}, "
+            "{'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -3], 'rotation': [0, 0, 0], 'scale': [12, 12, 0.1], 'color': '#8090a0'}, "
+            "{'kind': 'sun', 'name': 'Sun', 'position': [0, 4, 0], 'rotation': [0, -20, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 0.1}}, "
+            "{'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 40}}]}").replace('\'', '"').toUtf8());
+        const auto result = run({"render", "beside.omablend", "beside.png", "--size", "480x240"}, gpu);
+        if (result.code != 0 && result.err.contains("GPU"))
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so glass isn't checked: " + result.err.trimmed()));
+        QVERIFY2(result.code == 0, qPrintable(result.err));
+        const QImage picture(path("beside.png"));
+        const QColor beside = picture.pixelColor(370, 120), through = picture.pixelColor(200, 70), round = picture.pixelColor(227, 108), leafy = picture.pixelColor(240, 120);
+        const auto apart = [](const QColor &a, const QColor &b) { return std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())}); };
+        QVERIFY2(apart(beside, through) <= 8, qPrintable(beside.name() + " beside, through the pane " + through.name()));
+        QVERIFY2(apart(through, round) <= 4, qPrintable(through.name() + " through the pane, round the leaf " + round.name()));
+        QVERIFY2(leafy.green() > leafy.red() + 40, qPrintable(leafy.name()));
+    }
+
+    // Smoke is blended over the rest, which isn't in the picture that glass bends.
+    void smokeIsSeenThroughGlass() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        QImage pictures[2];
+        for (const bool smoke : {false, true}) {
+            write(path("smoke.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+                "{'kind': 'cube', 'name': 'Pane', 'position': [0, 0, 2], 'rotation': [0, 0, 0], 'scale': [3, 3, 0.02], 'color': '#ffffff', 'roughness': 0, 'transmission': 1, 'ior': 1}, "
+                "{'kind': 'cube', 'name': 'Source', 'position': [0, -0.5, -1], 'rotation': [0, 0, 0], 'scale': [0.2, 0.1, 0.2], 'color': '#e0e0e0'%1}, "
+                "{'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -4], 'rotation': [0, 0, 0], 'scale': [14, 14, 0.1], 'color': '#203040'}, "
+                "{'kind': 'sun', 'name': 'Sun', 'position': [0, 4, 0], 'rotation': [0, -20, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 1}}, "
+                "{'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 7], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 40}}]}")
+                .arg(smoke ? ", 'particles': [{'name': 'Smoke', 'look': 'puff', 'rate': 60, 'life': 2, 'speed': 0.4, 'size': 0.5, 'gravity': -0.05}]" : "").replace('\'', '"').toUtf8());
+            const auto result = run({"render", "smoke.omablend", "smoke.png", "--size", "480x240", "--frame", "48"}, gpu);
+            if (result.code != 0 && result.err.contains("GPU"))
+                SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so smoke isn't checked: " + result.err.trimmed()));
+            QVERIFY2(result.code == 0, qPrintable(result.err));
+            pictures[smoke] = QImage(path("smoke.png"));
+        }
+        int lighter = 0;
+        for (int y = 0; y < 240; ++y)
+            for (int x = 0; x < 480; ++x)
+                lighter += qGray(pictures[1].pixel(x, y)) > qGray(pictures[0].pixel(x, y)) + 15;
+        QVERIFY2(lighter > 400, qPrintable(QString("%1 pixels lighter for the smoke").arg(lighter)));
+    }
+
+    // Clear glass takes next to no light from what is behind it, and dark glass does.
+    void clearGlassCastsNoShadow() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        // The sun stands straight above, and the eye looks at the floor beside them.
+        write(path("shades.omablend"), QString("{'format': 'omablend', 'version': 3, 'objects': [ "
+            "{'kind': 'cube', 'name': 'Clear', 'position': [-1, 2, 0], 'rotation': [0, 0, 0], 'scale': [1, 0.05, 1], 'color': '#ffffff', 'transmission': 1}, "
+            "{'kind': 'cube', 'name': 'Blue', 'position': [1, 2, 0], 'rotation': [0, 0, 0], 'scale': [1, 0.05, 1], 'color': '#2040a0', 'transmission': 1}, "
+            "{'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'rotation': [0, 0, 0], 'scale': [12, 0.1, 12], 'color': '#c0c0c0'}, "
+            "{'kind': 'sun', 'name': 'Sun', 'position': [0, 4, 0], 'rotation': [-90, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 1}}, "
+            "{'kind': 'camera', 'name': 'Camera', 'position': [0, 1, 5], 'rotation': [-11, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 40}}]}").replace('\'', '"').toUtf8());
+        const auto result = run({"render", "shades.omablend", "shades.png", "--size", "480x240"}, gpu);
+        if (result.code != 0 && result.err.contains("GPU"))
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so shadows aren't checked: " + result.err.trimmed()));
+        QVERIFY2(result.code == 0, qPrintable(result.err));
+        const QImage picture(path("shades.png"));
+        // A unit is some 66 pixels there, and the floor's middle a little below the picture's.
+        const int open = picture.pixelColor(240, 122).green(), clear = picture.pixelColor(174, 122).green(), blue = picture.pixelColor(306, 122).green();
+        QVERIFY2(std::abs(open - clear) <= 6 && open - blue >= 25, qPrintable(QString("open %1, under clear glass %2, under blue %3").arg(open).arg(clear).arg(blue)));
+    }
+
     // A wall that the sun falls on aslant isn't partly in its own shadow: it is
     // as light as with no shadows at all, and even.
     void aWallAslantToTheSunIsInNoShadow() {

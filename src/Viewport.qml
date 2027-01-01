@@ -608,7 +608,7 @@ Item {
                 readonly property bool inLines: (viewport.viewMode === "wireframe" && !sculpted) || itemOutlined
 
                 visible: (itemVisible || itemOutlined) && hasMesh
-                castsShadows: !itemOutlined
+                castsShadows: !itemOutlined && objectMaterial.shades
                 // A long text, when it isn't being sculpted or drawn as lines,
                 // is its letters: the same picture, held once per shape.
                 readonly property bool byLetter: letters.active && !itemParts.length && !sculpted && !inLines && !itemTexture.image && itemEmission <= 0 && !itemVary.pictures
@@ -627,7 +627,7 @@ Item {
                         }
                         instancing: glyphPlaces
                         materials: drawn
-                        castsShadows: !itemOutlined
+                        castsShadows: !itemOutlined && objectMaterial.shades
                     }
                 }
                 geometry: MeshGeometry {
@@ -653,6 +653,7 @@ Item {
                         required property var modelData
                         geometry: modelData
                         materials: drawn
+                        castsShadows: objectMaterial.shades
                     }
                 }
                 ObjectParts {

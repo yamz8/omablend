@@ -33,6 +33,7 @@ void registerQmlTypes() {
     qmlRegisterType<MeshWireGeometry>("Omablend", 1, 0, "MeshWireGeometry");
     qmlRegisterType<StudioProbe>("Omablend", 1, 0, "StudioProbe");
     qmlRegisterType<EnvironmentProbe>("Omablend", 1, 0, "EnvironmentProbe");
+    qmlRegisterType<DimmedProbe>("Omablend", 1, 0, "DimmedProbe");
     qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<ObjectGroups>("Omablend", 1, 0, "ObjectGroups");
     qmlRegisterType<HairGeometry>("Omablend", 1, 0, "HairGeometry");

@@ -51,6 +51,10 @@ QByteArray bake(const Radiance &sharp, const Radiance &soft, int size);
 // Whether data is a KTX this bake wrote, whole: its header, tag and size.
 bool isBaked(const QByteArray &data);
 
+// A baked KTX with all of its light this many times as strong; empty for what
+// isn't one.
+QByteArray times(QByteArray data, float by);
+
 // Reads every level of a baked KTX back, each face's texels in RGB, for
 // tests: levels[level][face] has size >> level squared texels.
 QVector<QVector<QVector<QVector3D>>> read(const QByteArray &data, int *size = nullptr);
@@ -201,4 +205,46 @@ private:
     double m_sunHeight = 35;
     QUrl m_source;
     QString m_problem;
+};
+
+// A baked probe with its light made stronger or weaker in the file itself, for
+// scenes with glass. Quick 3D (6.12) multiplies a probe by probeExposure only
+// where it also maps tones, which it doesn't in the picture of the solid things
+// that glass is seen through: with the studio at 0.35 all that was behind glass
+// was lit by nearly three times as much as beside it.
+//   DimmedProbe { from: "qrc:/studio.ktx"; by: 0.35 }
+class DimmedProbe : public QObject, public QQmlParserStatus {
+    Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
+    // A KTX as ProbeBake writes it; empty for none to make.
+    Q_PROPERTY(QUrl from READ from WRITE setFrom NOTIFY inputChanged)
+    Q_PROPERTY(double by READ by WRITE setBy NOTIFY inputChanged)
+    // The file, or empty where there is none or it couldn't be made.
+    Q_PROPERTY(QUrl source READ source NOTIFY sourceChanged)
+
+public:
+    explicit DimmedProbe(QObject *parent = nullptr) : QObject(parent) {}
+    ~DimmedProbe() override;
+
+    void classBegin() override { m_building = true; }
+    void componentComplete() override;
+
+    QUrl from() const { return m_from; }
+    void setFrom(const QUrl &from);
+    double by() const { return m_by; }
+    void setBy(double by);
+    QUrl source() const { return m_source; }
+
+signals:
+    void inputChanged();
+    void sourceChanged();
+
+private:
+    void update();
+
+    bool m_building = false;
+    QUrl m_from, m_source;
+    double m_by = 1;
+    QByteArray m_data; // What is at m_from.
+    QStringList m_files;
 };

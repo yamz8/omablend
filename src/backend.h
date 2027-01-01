@@ -399,9 +399,6 @@ class Backend : public QAbstractListModel {
     // "scale", "sun", and "lamps" by the light's id as text.
     Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
     Q_PROPERTY(bool showsGlass READ showsGlass NOTIFY sceneTouched)
-    // Which glass a render sees through which (see glassorder.h): "deepest", and
-    // "levels" by the object's id as text.
-    Q_PROPERTY(QVariantMap glassOrder READ glassOrder NOTIFY sceneTouched)
     // Whether a picture leaves some of anything out, so that what is behind shows.
     Q_PROPERTY(bool showsHoles READ showsHoles NOTIFY sceneTouched)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
@@ -1075,7 +1072,10 @@ public:
     int cameraCount() const { return m_stage.cameras; }
     // Whether anything in the scene is glass, drawn or hidden.
     bool showsGlass() const;
-    QVariantMap glassOrder() const;
+    // What a render sees through which glass (see glassorder.h): "deepest", and
+    // "levels" by the object's id as text. clouds are the boxes of what else is
+    // soft, as ShownParticles' groups have them, and go by -1, -2 and on.
+    Q_INVOKABLE QVariantMap glassOrder(const QVariantList &clouds) const;
     bool showsHoles() const;
     // The light from all around where the render's camera is: "share",
     // "reaches" and "shutIn" (see roomlight.h). Worked out each time it is asked.

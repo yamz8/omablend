@@ -49,6 +49,37 @@ private slots:
         QCOMPARE(levels({front, middle, back}, flat), (Levels{2, 0, 1, 2}));
     }
 
+    void whatIsSoftIsSeenThroughGlassAsWell() {
+        // A leaf whose picture has soft edges is a step behind a pane, and none
+        // behind another leaf; and the glass behind a leaf is no nearer than it.
+        const auto leaf = [](int id, const QVector3D &position) {
+            SceneObject object = glass(id, position);
+            object.material.transmission = 0;
+            object.material.texture.image = "builtin:leaf", object.material.texture.alpha = TextureAlpha::Soft;
+            return object;
+        };
+        const SceneObject eye = eyeAt({0, 0, 12});
+        QCOMPARE(levels({glass(1, {0, 0, 2}), leaf(2, {0, 0, 0}), leaf(3, {0, 0, -2}), glass(4, {0, 0, -4}), leaf(5, {0, 0, -6})}, eye), (Levels{2, 0, 1, 1, 1, 2}));
+        QCOMPARE(levels({leaf(1, {0, 0, 2}), glass(2, {0, 0, 0})}, eye), (Levels{0, 0, 0}));
+        QCOMPARE(levels({leaf(1, {0, 0, 2}), leaf(2, {0, 0, 0})}, eye), (Levels{0, 0, 0}));
+        SceneObject cut = leaf(2, {0, 0, 0});
+        cut.material.texture.alpha = TextureAlpha::Cut;
+        QCOMPARE(levels({glass(1, {0, 0, 2}), cut}, eye), (Levels{0, 0, -1}));
+        // Smoke is a box of its own, all at once.
+        const QVector<SceneObject> panes{glass(1, {0, 0, 2}), glass(2, {0, 0, -3})};
+        const GlassOrder order = glassOrder(panes, eye, 1.5, {{-1, {-1, -1, -1}, {1, 1, 1}}, {-2, {-1, -1, 4}, {1, 1, 5}}});
+        QCOMPARE(order.levels.value(-1), 1);
+        QCOMPARE(order.levels.value(-2), 0);
+        QCOMPARE(order.levels.value(2), 1);
+        // Where it reaches through a pane its middle says on which side it is,
+        // and in a jar it is behind the glass.
+        SceneObject thin = glass(1, {0, 0, 0}, {2, 2, 0.02f});
+        const auto smoke = [&](const SceneObject &object, const QVector3D &low, const QVector3D &high) { return glassOrder({object}, eye, 1.5, {{-1, low, high}}).levels.value(-1); };
+        QCOMPARE(smoke(thin, {-2, -1, -3}, {2, 1, 1}), 1);
+        QCOMPARE(smoke(thin, {-2, -1, -1}, {2, 1, 3}), 0);
+        QCOMPARE(smoke(glass(1, {0, 0, 0}, {2, 2, 2}), {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}), 1);
+    }
+
     void whatIsBesideIsNotBehind() {
         QCOMPARE(levels({glass(1, {-2, 0, 2}), glass(2, {2, 0, -2})}, eyeAt({0, 0, 10})), (Levels{0, 0, 0}));
         // One alone, and what isn't glass, hidden or out of the picture.

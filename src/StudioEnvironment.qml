@@ -89,8 +89,17 @@ Helpers.ExtendedSceneEnvironment {
         sunHeight: environment.sunHeight
     }
 
-    lightProbe: preview ? (studioLit ? studio : baked) : null
-    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength * roomLight
+    // How much of its light the probe gives; with glass it is in the probe itself,
+    // as what is seen through glass doesn't heed the setting (see envprobe.h).
+    readonly property real dimming: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength * roomLight
+    readonly property bool dimmed: preview && glass && dimmedProbe.source.toString() !== ""
+    property var dimmedProbe: DimmedProbe {
+        from: environment.preview && environment.glass ? (environment.studioLit ? environment.studio.source : environment.probe.source) : ""
+        by: environment.dimming
+    }
+    property Q3D.Texture dimmedTexture: Q3D.Texture { source: environment.dimmedProbe.source }
+    lightProbe: !preview ? null : dimmed ? dimmedTexture : studioLit ? studio : baked
+    probeExposure: dimmed ? 1 : dimming
     // Turned about Y as an object turned by rotation is: Qt Quick 3D turns
     // the probe the other way to its nodes, as a probe of coloured sides
     // showed.
