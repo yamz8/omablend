@@ -94,7 +94,12 @@ Q3D.Node {
                     shadowFactor: 75 + 25 * lights.shutIn
                     shadowBias: light.edge * (lights.fine ? margin : 2 * margin - 1)
                     shadowMapFar: light.reach + lights.eyeBack
-                    pcfFactor: light.edge
+                    // Blurred by less than that margin, as a lamp's is: with
+                    // the two alike, what turned more than 45 degrees from
+                    // the sun lay partly in its own shadow, in bands where it
+                    // was ribbed or bent. It is nearer a sun's own edge too.
+                    // The viewport's picture is too coarse for so little.
+                    pcfFactor: light.edge * (lights.fine ? 0.4 : 1)
                     softShadowQuality: Q3D.Light.PCF16
                     // What is near the camera has pictures of its own, finer
                     // than the one for all there is.
