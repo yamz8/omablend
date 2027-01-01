@@ -713,7 +713,8 @@ Item {
                 Q3D.Model {
                     visible: itemSelected && !backend.editing
                     castsShadows: false
-                    geometry: SelectionBoxGeometry { mesh: itemMesh; objectScale: itemScale }
+                    // Not measured while it is hidden, as each step of an edit would do.
+                    geometry: SelectionBoxGeometry { mesh: backend.editing ? undefined : itemMesh; objectScale: itemScale }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: viewport.ink(itemActive ? theme.accent

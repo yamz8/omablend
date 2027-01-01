@@ -6,6 +6,7 @@
 #include <QQuick3DTextureData>
 #include <QVariant>
 #include <QVariantMap>
+#include <QVarLengthArray>
 #include <QVector3D>
 
 #include "livesurface.h"
@@ -90,6 +91,8 @@ public:
     static constexpr qsizetype manyTriangles = 200000;
     // And under a brush, where each step of the mouse sends what it changes.
     static constexpr qsizetype manyToSculpt = 60000;
+    // How many blocks have been searched for a position that changed. A test counts these.
+    qint64 blocksSearched() const { return m_searched; }
 
 signals:
     void meshChanged();
@@ -130,10 +133,13 @@ private:
     bool m_inBlocks = false;
     std::vector<Block> m_blocks;
     std::vector<int> m_blockOf; // Each triangle's.
-    // Each position's, or one of these.
+    // Each position's, or noBlock; from someBlocks down, which of m_shared says
+    // the blocks it is in.
     static constexpr int noBlock = -1, someBlocks = -2;
     std::vector<int> m_blockOfPosition;
+    std::vector<QVarLengthArray<int, 4>> m_shared;
     std::vector<int> m_seen; // For fill(), all 0 between.
+    qint64 m_searched = 0;
     QPointer<SculptTool> m_brushes;
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.

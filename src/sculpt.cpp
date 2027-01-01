@@ -1021,24 +1021,24 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
             neighbour = int(now.size()) - 1;
         }
     std::vector<Four> next = now;
-    for (int pass = 0; pass < passes; ++pass) {
-        inRuns(count, 4000, [&](qsizetype begin, qsizetype end, int) {
-            const Four *from = now.data();
-            for (qsizetype i = begin; i < end; ++i) {
-                const int first = firstOf[size_t(i)], last = firstOf[size_t(i) + 1];
-                if (last <= first)
-                    continue;
-                Four sum{};
-                for (int k = first; k < last; ++k)
-                    for (int n = 0; n < 4; ++n)
-                        sum.at[n] += from[neighbours[size_t(k)]].at[n];
-                const float share = 1 / float(last - first), way = 0.5f * weights[size_t(i)];
+    Four *const both[2] = {now.data(), next.data()};
+    m_started += inRounds(count, 1000, passes, [&](qsizetype begin, qsizetype end, int pass) {
+        const Four *from = both[pass % 2];
+        Four *to = both[1 - pass % 2];
+        for (qsizetype i = begin; i < end; ++i) {
+            const int first = firstOf[size_t(i)], last = firstOf[size_t(i) + 1];
+            if (last <= first)
+                continue;
+            Four sum{};
+            for (int k = first; k < last; ++k)
                 for (int n = 0; n < 4; ++n)
-                    next[size_t(i)].at[n] = from[i].at[n] + (sum.at[n] * share - from[i].at[n]) * way;
-            }
-        });
-        now.swap(next);
-    }
+                    sum.at[n] += from[neighbours[size_t(k)]].at[n];
+            const float share = 1 / float(last - first), way = 0.5f * weights[size_t(i)];
+            for (int n = 0; n < 4; ++n)
+                to[i].at[n] = from[i].at[n] + (sum.at[n] * share - from[i].at[n]) * way;
+        }
+    });
+    const Four *done = both[passes % 2];
     for (qsizetype i = 0; i < count; ++i)
-        (*moved)[size_t(i)] = V(now[size_t(i)].at[0], now[size_t(i)].at[1], now[size_t(i)].at[2]);
+        (*moved)[size_t(i)] = V(done[i].at[0], done[i].at[1], done[i].at[2]);
 }

@@ -128,6 +128,8 @@ public:
     // The same faces with their points elsewhere, as after an undo: quicker than
     // to sort the mesh again. Answers which moved.
     std::vector<int> moveTo(const QVector<QVector3D> &vertices);
+    // How many threads smoothing has started, ever. A test counts these.
+    int threadsStarted() const { return m_started; }
 
 private:
     struct Node {
@@ -176,6 +178,7 @@ private:
     std::vector<QVector3D> m_normals;
     std::vector<int> m_wokenAt;
     int m_state = 1;
+    int m_started = 0;
 
     // The stroke being drawn.
     bool m_drawing = false;

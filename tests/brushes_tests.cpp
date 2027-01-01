@@ -13,6 +13,7 @@
 #include <QQuickItemGrabResult>
 #include <QTabletEvent>
 #include <algorithm>
+#include <array>
 #include <atomic>
 
 #include "attributes.h"
@@ -21,6 +22,8 @@
 #include "sculptshown.h"
 #include "sculpttool.h"
 #include "slower.h"
+#include "varypictures.h"
+#include "viewportgeometry.h"
 
 namespace {
 // Where to leave pictures, for looking at them; and the sizes to time besides.
@@ -417,14 +420,18 @@ private slots:
         QTest::addColumn<int>("rows");
         QTest::addColumn<QString>("shading");
         QTest::addColumn<bool>("stretched");
-        QTest::newRow("small, smooth") << 60 << "smooth" << false;
-        QTest::newRow("small, flat, stretched") << 60 << "flat" << true;
-        QTest::newRow("in blocks") << 150 << "auto" << false;
+        QTest::addColumn<bool>("blocks");
+        QTest::newRow("small, smooth") << 60 << "smooth" << false << false;
+        QTest::newRow("small, flat, stretched") << 60 << "flat" << true << false;
+        QTest::newRow("in blocks") << 150 << "auto" << false << true;
+        // Its strokes change enough to be worked out on several threads.
+        QTest::newRow("large, flat") << 250 << "flat" << false << false;
     }
     void whatIsShownIsTheMesh() {
         QFETCH(int, rows);
         QFETCH(QString, shading);
         QFETCH(bool, stretched);
+        QFETCH(bool, blocks);
         Backend backend;
         const int id = addBall(backend, rows);
         if (stretched)
@@ -439,7 +446,7 @@ private slots:
         tool.setScene(&backend);
         backend.setSculpting(true);
         const auto dress = [&](MeshGeometry &geometry) {
-            geometry.setInBlocks(true);
+            geometry.setInBlocks(blocks);
             geometry.setShading(shading);
             geometry.setObjectScale(stored(backend, id).scale);
             geometry.setBrushes(&tool);
@@ -447,7 +454,7 @@ private slots:
         };
         MeshGeometry shown;
         dress(shown);
-        QCOMPARE(shown.blocks().isEmpty(), rows < 100);
+        QCOMPARE(shown.blocks().isEmpty(), !blocks);
         const auto matches = [&] {
             MeshGeometry whole;
             dress(whole);
@@ -475,6 +482,98 @@ private slots:
             tool.bringUpToDate();
         }
         QVERIFY(matches() < 2e-3);
+    }
+
+    // A position on the border of blocks is looked for in those it is in, two or
+    // a few, and not in every one there is.
+    void aChangeIsLookedForWhereItIs() {
+        Backend backend;
+        const int id = addBall(backend, 250);
+        OrbitCamera camera;
+        camera.setViewWidth(800);
+        camera.setViewHeight(600);
+        camera.setTarget({});
+        camera.setDistance(4);
+        SculptTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        backend.setSculpting(true);
+        MeshGeometry shown;
+        shown.setInBlocks(true);
+        shown.setBrushes(&tool);
+        shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
+        QVERIFY(shown.blocks().size() > 20);
+        qint64 told = 0;
+        connect(&tool, &SculptTool::shifted, this, [&](const std::vector<int> &vertices) { told += qint64(vertices.size()); });
+        // Over the middle, where blocks meet.
+        QVERIFY(tool.press({380, 280}));
+        for (int i = 0; i < 12; ++i) {
+            tool.move({380.0 + 4 * i, 280.0 + 4 * i});
+            tool.bringUpToDate();
+        }
+        tool.release();
+        QVERIFY(told > 1000 && shown.blocksSearched() > 0);
+        QVERIFY2(shown.blocksSearched() < 2 * told, qPrintable(QString("%1 for %2 points").arg(shown.blocksSearched()).arg(told)));
+    }
+
+    // The end of a stroke, and its undoing, are told to many that each ask what
+    // is another. The first of them goes through the points to find it.
+    void whatChangedIsFoundOnce() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        const PolyMesh after = w.mesh();
+        const qint64 before = pointsCompared();
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.mesh().vertices != after.vertices);
+        const qint64 compared = pointsCompared() - before;
+        QVERIFY2(compared < 2 * after.vertices.size(), qPrintable(QString("%1 compared, of %2").arg(compared).arg(after.vertices.size())));
+        QVERIFY(w.clean());
+    }
+
+    // A stroke is for the view it is drawn in. The pictures of the variants, which
+    // are not open, hold no mesh to follow it with.
+    void whatIsNotSeenDoesNotFollow() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        auto *variants = w.window->findChild<QObject *>("variantsView");
+        QVERIFY(variants);
+        auto *inside = variants->property("contentItem").value<QQuickItem *>();
+        QVERIFY(inside);
+        QQuickItem *cell = ::item(inside, "variantCell0");
+        QVERIFY(cell);
+        QCOMPARE(cell->findChildren<MeshGeometry *>().size(), 0);
+        QVERIFY(w.clean());
+    }
+    void aHiddenSelectionBoxIsNotMeasured() {
+        Bench w;
+        QVERIFY(w.open());
+        w.drag(across);
+        for (SelectionBoxGeometry *box : w.window->findChildren<SelectionBoxGeometry *>())
+            QVERIFY(box->mesh().value<PolyMesh>().vertices.isEmpty());
+        // And it is there again once the brushes are put away.
+        w.key(Qt::Key_Tab);
+        bool boxed = false;
+        for (SelectionBoxGeometry *box : w.window->findChildren<SelectionBoxGeometry *>())
+            boxed |= box->mesh().value<PolyMesh>() == w.mesh();
+        QVERIFY(boxed);
+        QVERIFY(w.clean());
+    }
+
+    // How large an object is in the picture is asked for the pictures of what
+    // varies alone: where nothing does, no point is looked at.
+    void whatDoesNotVaryIsNotMeasured() {
+        Bench w;
+        QVERIFY(w.open());
+        w.backend.noteVaryView(1000, 700, {0, 0, 4}, {}, 50, 0);
+        const qint64 before = footprintWork();
+        w.drag(across);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(footprintWork() - before, 0);
+        // What does is, by its points.
+        QCOMPARE(run(w.backend, "[{'op': 'set', 'object': 0, 'vary': [{'where': 'up', 'color': '#ff8800'}]}]"), QString());
+        QTRY_VERIFY(footprintWork() - before >= w.mesh().vertices.size());
     }
 
     // What sculpting an object with more to it does, and that the panel says so.
@@ -1109,6 +1208,87 @@ private slots:
                 qInfo("%7d faces, %-6s: a move to its frame %.1f ms, nine in ten under %.1f, worst %.1f; the circle alone %.1f", rows * rows * 2, brush,
                       frames[30], frames[54], frames.back(), idle[15]);
             }
+    }
+
+    // A stroke on a million faces in the real window, in its parts, with a brush
+    // that covers about a hundredth of them: from a press, a move, a release, an
+    // undo and a redo to the frame that shows it. BRUSHES_TIME asks for it, and
+    // BRUSHES_ROWS for a ball of other than 707 rows.
+    void aStrokeInItsParts_data() {
+        QTest::addColumn<QString>("brush");
+        for (const QString &brush : brushNames())
+            QTest::newRow(qPrintable(brush)) << brush;
+    }
+    void aStrokeInItsParts() {
+        if (!qEnvironmentVariableIsSet("BRUSHES_TIME") || !s_draws)
+            QSKIP("BRUSHES_TIME asks for it");
+        QFETCH(QString, brush);
+        const int rows = qEnvironmentVariableIntValue("BRUSHES_ROWS") > 0 ? qEnvironmentVariableIntValue("BRUSHES_ROWS") : 707;
+        Bench w;
+        QVERIFY(w.open(rows, {1280, 800}));
+        w.tool->setBrush(brush);
+        // A hundredth of the ball's surface is a cap 0.2 across from its middle.
+        w.tool->setSize(0.2 / w.orbit()->unitsPerPixel({0, 0, 1}));
+        QTest::qWait(1000);
+        enum { Sync, Synced, Rendered, Swapped, Count };
+        QElapsedTimer timer;
+        std::array<std::atomic<qint64>, Count> met{};
+        std::atomic<qint64> handed = 0;
+        const auto note = [&](auto signal, int which) { connect(w.window, signal, w.window, [&, which] {
+            if (!met[Swapped])
+                met[size_t(which)] = timer.nsecsElapsed();
+        }, Qt::DirectConnection); };
+        note(&QQuickWindow::beforeSynchronizing, Sync);
+        connect(w.window, &QQuickWindow::afterSynchronizing, w.window, [&] {
+            if (!met[Swapped])
+                handed = met[Synced] = timer.nsecsElapsed();
+        }, Qt::DirectConnection);
+        note(&QQuickWindow::afterRendering, Rendered);
+        // The renderer has a thread of its own, and may still be at the frame before.
+        connect(w.window, &QQuickWindow::frameSwapped, w.window, [&] {
+            if (met[Synced])
+                met[Swapped] = timer.nsecsElapsed(), met[Synced] = 0;
+        }, Qt::DirectConnection);
+        // What is done: the event itself, the work before the frame, the scene
+        // handed to the renderer, its drawing prepared, and drawn.
+        using Parts = std::array<double, 6>;
+        const auto timed = [&](const auto &act) {
+            QCoreApplication::processEvents();
+            QTest::qWait(20);
+            timer.start();
+            met[Synced] = met[Swapped] = 0;
+            act();
+            const qint64 acted = timer.nsecsElapsed();
+            while (!met[Swapped] && timer.elapsed() < 5000)
+                QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 1);
+            const auto between = [](qint64 a, qint64 b) { return double(b - a) / 1e6; };
+            return Parts{between(0, met[Swapped]), between(0, acted), between(acted, met[Sync]), between(met[Sync], handed),
+                         between(handed, met[Rendered]), between(met[Rendered], met[Swapped])};
+        };
+        const auto tell = [&](const char *what, std::vector<Parts> all) {
+            std::sort(all.begin(), all.end());
+            const Parts &p = all[all.size() / 2];
+            qInfo("%-8s %-8s %6.1f ms, worst %6.1f: event %5.1f, before the frame %5.1f, handed over %5.1f, prepared and drawn %5.1f, shown %4.1f",
+                  qPrintable(brush), what, p[0], all.back()[0], p[1], p[2], p[3], p[4], p[5]);
+        };
+        std::vector<Parts> presses, moves, releases, undos, redos;
+        qint64 told = 0;
+        connect(w.tool, &SculptTool::shifted, this, [&](const std::vector<int> &vertices) { told += qint64(vertices.size()); });
+        const auto place = [&](int stroke, int i) { return w.at({-0.4f + float(i) / 50, 0.15f * float(stroke) - 0.3f + 0.1f * std::sin(float(i) * 0.15f), 0.9f}); };
+        for (int stroke = 0; stroke < 4; ++stroke) {
+            QTest::mouseMove(w.window, place(stroke, 0));
+            QTest::qWait(50);
+            presses.push_back(timed([&] { QTest::mousePress(w.window, Qt::LeftButton, {}, place(stroke, 0)); }));
+            told = 0;
+            for (int i = 1; i <= 40; ++i)
+                moves.push_back(timed([&] { QTest::mouseMove(w.window, place(stroke, i)); }));
+            told /= 40;
+            releases.push_back(timed([&] { QTest::mouseRelease(w.window, Qt::LeftButton, {}, place(stroke, 40)); }));
+            undos.push_back(timed([&] { w.key(Qt::Key_Z, Qt::ControlModifier); }));
+            redos.push_back(timed([&] { w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier); }));
+        }
+        qInfo("%-8s %lld faces, %lld points shifted a move", qPrintable(brush), static_cast<long long>(w.mesh().faces.size()), static_cast<long long>(told));
+        tell("press", presses), tell("move", moves), tell("release", releases), tell("undo", undos), tell("redo", redos);
     }
 };
 

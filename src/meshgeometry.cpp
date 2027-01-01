@@ -190,7 +190,14 @@ void MeshGeometry::fill(int number, const Mesh &surface) {
     for (int i = 0; i < own.size(); ++i) {
         m_seen[size_t(own.at(i))] = i;
         int &of = m_blockOfPosition[size_t(own.at(i))];
-        of = of == noBlock || of == number ? number : someBlocks;
+        if (of == noBlock) {
+            of = number;
+        } else if (of >= 0 && of != number) {
+            m_shared.push_back({of, number});
+            of = someBlocks + 1 - int(m_shared.size());
+        } else if (of <= someBlocks && !m_shared[size_t(someBlocks - of)].contains(number)) {
+            m_shared[size_t(someBlocks - of)].append(number);
+        }
     }
     QVector<quint32> order;
     order.reserve(block.triangles.size() * 3);
@@ -272,6 +279,7 @@ void MeshGeometry::drawBlocks(const Mesh &surface) {
         m_blockOf[size_t(triangle)] = block;
     }
     m_blockOfPosition.assign(size_t(surface.positions.size()), noBlock);
+    m_shared.clear();
     for (size_t b = 0; b < m_blocks.size(); ++b)
         fill(int(b), surface);
     emit blocksChanged();
@@ -289,10 +297,14 @@ void MeshGeometry::followBlocks(const Mesh &surface) {
         const int of = size_t(i) < m_blockOfPosition.size() ? m_blockOfPosition[size_t(i)] : noBlock;
         if (of >= 0) {
             places[size_t(of)].push_back(i);
-        } else if (of == someBlocks) {
-            for (size_t b = 0; b < m_blocks.size(); ++b)
+        } else if (of <= someBlocks) {
+            for (int number : m_shared[size_t(someBlocks - of)]) {
+                // One may have had it once and no more.
+                const size_t b = size_t(number);
+                ++m_searched;
                 if (!renumber[b] && std::binary_search(m_blocks[b].positions.cbegin(), m_blocks[b].positions.cend(), i))
                     places[b].push_back(i);
+            }
         }
     }
     for (size_t b = 0; b < m_blocks.size(); ++b)

@@ -1007,14 +1007,27 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
     return made;
 }
 
+bool varies(const SceneObject &object) {
+    return object.material.vary.isSet()
+        || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.vary.isSet(); });
+}
+
+// How large each of them that varies is in the picture. The others need no
+// picture, and to measure one looks at all of its points.
+QHash<int, int> footprintsOf(const QVector<SceneObject> &objects, const VaryView &view) {
+    QHash<int, int> pixels;
+    for (const SceneObject &object : objects)
+        if (object.hasMesh() && varies(object))
+            pixels.insert(object.id, varyFootprint(object, view));
+    return pixels;
+}
+
 QVector<Job> jobsOf(const QVector<SceneObject> &objects, const QHash<int, int> &pixels) {
     QVector<Job> jobs;
     for (const SceneObject &object : objects) {
         if (!object.visible || !object.hasMesh())
             continue;
-        const bool any = object.material.vary.isSet()
-            || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.vary.isSet(); });
-        if (!any)
+        if (!varies(object))
             continue;
         const PolyMesh mesh = drawnMesh(object);
         const VaryStance stance = VaryStance::of(object, mesh);
@@ -1398,10 +1411,7 @@ QString signatureOf(const QVector<SceneObject> &objects, const VaryView &view) {
     // that leaves those sizes alone, and another object's place, are not in
     // this: the size already carries tanHalf, the eye and the picture's
     // height, through varyFootprint.
-    QHash<int, int> pixels;
-    for (const SceneObject &object : objects)
-        if (object.hasMesh())
-            pixels.insert(object.id, varyFootprint(object, view));
+    const QHash<int, int> pixels = footprintsOf(objects, view);
     QCryptographicHash hash(QCryptographicHash::Sha1);
     for (const Job &job : jobsOf(objects, pixels)) {
         const int size = powerOf(job.pixels);
@@ -1424,9 +1434,15 @@ QVector<QVector<QVector2D>> pictureLayout(const PolyMesh &mesh, const QVector3D 
 
 qint64 pictureLayoutWork() { return chartWork(); }
 
+namespace {
+std::atomic<qint64> s_footprintWork = 0;
+}
+qint64 footprintWork() { return s_footprintWork; }
+
 int varyFootprint(const SceneObject &object, const VaryView &view) {
     if (!view.known)
         return 256;
+    s_footprintWork += object.mesh.vertices.size();
     const QPair<QVector3D, float> ball = boundingSphere(object);
     if (!(ball.second > 0))
         return VaryBudget::minSize;
@@ -1476,18 +1492,12 @@ VaryScene varyPicturesForFile(const QVector<SceneObject> &objects, const QHash<i
 }
 
 VaryScene varyPictures(const QVector<SceneObject> &objects, const VaryView &view, qint64 budget) {
-    QHash<int, int> pixels;
-    for (const SceneObject &object : objects)
-        if (object.hasMesh())
-            pixels.insert(object.id, varyFootprint(object, view));
+    const QHash<int, int> pixels = footprintsOf(objects, view);
     return varyPictures(objects, pixels, budget);
 }
 
 QVector<VaryFault> varyPictureFaults(const QVector<SceneObject> &objects, const VaryView &view) {
-    QHash<int, int> pixels;
-    for (const SceneObject &object : objects)
-        if (object.hasMesh())
-            pixels.insert(object.id, varyFootprint(object, view));
+    const QHash<int, int> pixels = footprintsOf(objects, view);
     const QVector<Job> jobs = jobsOf(objects, pixels);
     // Laying a mesh out takes far longer than adding up its faces. Pictures of which
     // three quarters lay empty would be larger than any that are made, so where even
@@ -1691,10 +1701,7 @@ void VaryPictureStore::start(const QVector<SceneObject> &objects, const VaryView
     const QString key = signatureOf(objects, view);
     if (key == m_key && !m_running)
         return;
-    const bool any = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) {
-        return object.material.vary.isSet()
-            || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.vary.isSet(); });
-    });
+    const bool any = std::any_of(objects.cbegin(), objects.cend(), varies);
     if (!any) {
         const QHash<QString, Kept> dropped = m_kept;
         m_kept.clear();
@@ -1720,10 +1727,7 @@ void VaryPictureStore::start(const QVector<SceneObject> &objects, const VaryView
     const QHash<QString, Kept> have = m_kept;
     QThread *thread = QThread::create([objects, view, ready, have] {
         try {
-            QHash<int, int> pixels;
-            for (const SceneObject &object : objects)
-                if (object.hasMesh())
-                    pixels.insert(object.id, varyFootprint(object, view));
+            const QHash<int, int> pixels = footprintsOf(objects, view);
             ready->scene = picturesFrom(jobsOf(objects, pixels), VaryBudget::mostBytes, &have, &ready->kept, &ready->unwanted);
             // The draw already holds the coordinates it was laid out on.
             // Laying the mesh out again would repeat the unwrap.

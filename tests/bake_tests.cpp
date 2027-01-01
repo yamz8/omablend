@@ -375,6 +375,42 @@ private slots:
         }
     }
 
+    // A large picture is gone over more than once, so that not all that is
+    // gathered is there at the same time, and comes out the same to the byte.
+    void largePicturesTakeLessAtOnce() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Low'}, " + covering("Low") + ", "
+                               "{'op': 'add', 'kind': 'sphere', 'name': 'A', 'position': [-0.25, 0, -0.25], 'scale': [0.5, 0.1, 0.5], 'color': '#ff4020', 'roughness': 0.2, 'metallic': 1},"
+                               "{'op': 'add', 'kind': 'cube', 'name': 'B', 'position': [0.25, 0, -0.25], 'scale': [0.45, 0.1, 0.45], 'color': '#20ff40', 'roughness': 0.9},"
+                               "{'op': 'add', 'kind': 'torus', 'name': 'C', 'position': [0.2, 0.02, 0.2], 'scale': [0.5, 0.3, 0.5], 'color': '#808080', 'emission': 3},"
+                               "{'op': 'add', 'kind': 'point', 'name': 'Lamp', 'position': [1, 2, 1]}]"));
+        constexpr int size = 256;
+        Bake::Job job = jobOf(backend, {0}, {1, 2, 3}, {Map::Color, Map::Normal, Map::Roughness, Map::Metallic, Map::Emission, Map::Occlusion, Map::Opacity, Map::Light, Map::Look},
+                              size, 4);
+        const Bake::Baked together = Bake::bake(job, {});
+        // As it is for one of 4096, whose texels are so many times as many.
+        constexpr int larger = (Bake::maxSize / size) * (Bake::maxSize / size);
+        job.room /= larger;
+        double last = 0;
+        bool forward = true;
+        const Bake::Baked apart = Bake::bake(job, [&](double share) {
+            forward = forward && share >= last && share <= 1 + 1e-9;
+            last = share;
+            return true;
+        });
+        QVERIFY(forward && last > 1 - 1e-9);
+        QCOMPARE(apart.pictures.size(), 9);
+        for (int i = 0; i < apart.pictures.size(); ++i) {
+            const Bake::Picture &a = apart.pictures[i], &b = together.pictures[i];
+            QCOMPARE(a.map, job.maps[i]);
+            QVERIFY2(!a.image.isNull() && a.image == b.image && a.strength == b.strength, qPrintable(Bake::mapName(a.map)));
+        }
+        QCOMPARE(apart.missed, together.missed);
+        // The cleaner takes 400 MB beside it, and the program its own.
+        const double megabytes = double(apart.held) * larger / 1e6;
+        QVERIFY2(megabytes < 1000, qPrintable(QString("%1 MB, and %2 MB in one go").arg(megabytes).arg(double(together.held) * larger / 1e6)));
+    }
+
     void stopsWhenTold() {
         Backend backend;
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'unwrap', 'object': 'Box'}]"));

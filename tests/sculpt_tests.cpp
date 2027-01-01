@@ -15,6 +15,7 @@
 #include "meshes.h"
 #include "meshshape.h"
 #include "remesh.h"
+#include "parallel.h"
 #include "sceneops.h"
 #include "sculpt.h"
 #include "slower.h"
@@ -375,6 +376,15 @@ private slots:
         QVERIFY(run(backend, QByteArray(line) + "[1]}]}]").contains("one for each place"));
         QVERIFY(run(backend, QByteArray(line) + "[1, 2]}]}]").contains("0 to 1"));
         QCOMPARE(run(backend, QByteArray(line) + "[1, 0.2]}]}]"), QString());
+    }
+
+    // Smoothing a fine mesh goes over the points some hundred times, with the
+    // same few threads from the first to the last.
+    void smoothingStartsItsThreadsOnce() {
+        Sculptor sculptor(ball(300));
+        Stroke stroke = strokeOf(Brush::Smooth, {{0, 0, 1}}, 0.8f, 0.5f);
+        QVERIFY(sculptor.apply(stroke).points > 8000);
+        QVERIFY2(sculptor.threadsStarted() < mostRuns(), qPrintable(QString::number(sculptor.threadsStarted())));
     }
 
     // While it is drawn each step costs only what the end of the line reaches.

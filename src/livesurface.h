@@ -49,7 +49,7 @@ public:
 private:
     void build(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs);
     void advance(const std::vector<int> &moved);
-    void setTangent(int vertex, int position, const VertexFaces &around);
+    void setTangent(int vertex, int position, const VertexFaces &around, QVector3D *tangent, QVector3D *binormal) const;
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;
@@ -66,4 +66,6 @@ private:
     std::vector<int> m_vertexOf;            // Each position's vertex.
     std::vector<int> m_changed;
     std::vector<int> m_changedTriangles;
+    // For advance(), a mark for each face and vertex, all 0 between.
+    std::vector<char> m_faceSeen, m_vertexSeen;
 };
