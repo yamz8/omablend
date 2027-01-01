@@ -4,7 +4,7 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // What grows on the active object (see hair.h), in the properties panel, for
-// one with a mesh: how many strands, how long and in which colours, and a way to
+// one with a mesh: how many strands, how long, in which colours and in what wind, and a way to
 // have some grow and to take them off. Each change is one undo step.
 ColumnLayout {
     id: section
@@ -223,6 +223,31 @@ ColumnLayout {
                 detail: true
                 visible: others.value !== ""
                 value: card.hair.otherShare || 0
+                decimals: 2
+            }
+            // How fast the air goes, and which way and how evenly once it does.
+            NumberRow {
+                place: card.index
+                field: "wind"
+                title: qsTr("Wind")
+                value: card.hair.wind || 0
+                decimals: 1
+            }
+            NumberRow {
+                place: card.index
+                field: "windWay"
+                title: qsTr("Way, X to Z (°)")
+                detail: true
+                visible: card.hair.wind > 0
+                value: card.hair.windWay || 0
+            }
+            NumberRow {
+                place: card.index
+                field: "gust"
+                title: qsTr("Gusts")
+                detail: true
+                visible: card.hair.wind > 0
+                value: card.hair.gust || 0
                 decimals: 2
             }
         }
