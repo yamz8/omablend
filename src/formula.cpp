@@ -146,7 +146,7 @@ bool isFormulaName(const QString &word) {
 // products, signs, powers.
 class FormulaReader {
 public:
-    FormulaReader(const QString &text, Formula *formula) : m_text(text), m_formula(*formula) {}
+    FormulaReader(const QString &text, Formula *formula, const QStringList &measures) : m_text(text), m_formula(*formula), m_measures(measures) {}
 
     bool read(QString *why) {
         if (m_text.size() > Formula::maxLength)
@@ -338,6 +338,31 @@ private:
             return fail(QString("\"%1\" needs a sign between the number and the name, such as *").arg(m_text.mid(start, m_at - start + 8)));
         put(step, 0);
     }
+    // A measure's call, past its bracket: what is in it is worked out now.
+    void measured(const QString &measure) {
+        const qsizetype first = m_formula.m_steps.size();
+        either();
+        if (!m_why.isEmpty())
+            return;
+        const QVector<Formula::Step> steps = m_formula.m_steps.mid(first);
+        const bool plain = std::none_of(steps.cbegin(), steps.cend(), [](const Formula::Step &step) { return step.op == Formula::Name; });
+        const double number = plain ? Formula::ofSteps(steps).value() : 0;
+        if (!plain || !take(")") || !(number > 0) || !std::isfinite(number))
+            return fail(QString("%1 takes one plain number above 0, the same everywhere: how far it reaches, in scene units, like %1(0.05)").arg(measure));
+        m_formula.m_steps.resize(first);
+        --m_height;
+        name(Formula::measureName(measure, number));
+    }
+    void name(const QString &name) {
+        Formula::Step step;
+        step.op = Formula::Name;
+        step.name = int(m_formula.m_names.indexOf(name));
+        if (step.name < 0) {
+            step.name = int(m_formula.m_names.size());
+            m_formula.m_names << name;
+        }
+        put(step, 0);
+    }
     void word() {
         const qsizetype start = m_at;
         while (m_at < m_text.size() && (isLetter(m_text[m_at]) || isDigit(m_text[m_at])))
@@ -346,8 +371,10 @@ private:
         const QVector<FormulaFunction> &functions = formulaFunctions();
         const auto function = std::find_if(functions.cbegin(), functions.cend(), [&](const FormulaFunction &f) { return name == QLatin1String(f.name); });
         if (take("(")) {
+            if (m_measures.contains(name))
+                return measured(name);
             if (function == functions.cend()) {
-                QStringList known;
+                QStringList known = m_measures;
                 for (const FormulaFunction &f : functions)
                     known << f.name;
                 return fail(QString("there is no function \"%1\"; there are %2").arg(name, known.join(", ")));
@@ -383,18 +410,14 @@ private:
         } else if (!isFormulaName(name)) {
             return fail(QString("\"%1\" at character %2 isn't expected").arg(name).arg(start + 1));
         } else {
-            step.op = Formula::Name;
-            step.name = int(m_formula.m_names.indexOf(name));
-            if (step.name < 0) {
-                step.name = int(m_formula.m_names.size());
-                m_formula.m_names << name;
-            }
+            return this->name(name);
         }
         put(step, 0);
     }
 
     const QString m_text;
     Formula &m_formula;
+    const QStringList m_measures;
     QString m_why;
     qsizetype m_at = 0;
     int m_height = 0, m_depth = 0;
@@ -413,9 +436,11 @@ Formula Formula::ofSteps(const QVector<Step> &steps) {
     return made;
 }
 
-bool Formula::read(const QString &text, Formula *formula, QString *why) {
+QString Formula::measureName(const QString &measure, double number) { return QString("%1(%2)").arg(measure, QString::number(number, 'g', 9)); }
+
+bool Formula::read(const QString &text, Formula *formula, QString *why, const QStringList &measures) {
     Formula made;
-    if (!FormulaReader(text, &made).read(why))
+    if (!FormulaReader(text, &made, measures).read(why))
         return false;
     *formula = made;
     return true;

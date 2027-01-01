@@ -44,15 +44,16 @@ int powerOf(int pixels) {
 // steps, so a layer that is the same on every copy can be shared, and one
 // that is a single number needs no picture.
 struct Needs {
-    bool place = false, height = false, up = false, object = false, painted = false;
+    bool place = false, height = false, up = false, object = false, painted = false, measured = false;
     bool color = false, rough = false, metal = false, glow = false, bump = false;
-    bool constant() const { return !place && !height && !up && !painted; }
+    bool constant() const { return !place && !height && !up && !painted && !measured; }
 };
 
 Needs needsOf(const MaterialVary &vary) {
     Needs needs;
     if (!vary.isSet())
         return needs;
+    needs.measured = vary.made().measures;
     const QVector<vary::Step> &steps = vary.made().steps;
     for (qsizetype i = 0; i < steps.size(); ++i) {
         const int op = int(steps.at(i).op) % vary::keepsBefore;
@@ -66,7 +67,7 @@ Needs needsOf(const MaterialVary &vary) {
                 needs.up = true;
             else if (input == vary::Object)
                 needs.object = true;
-            else if (input >= vary::firstPainted)
+            else if (input >= vary::firstPainted && !vary.made().painted.value(input - vary::firstPainted).measured())
                 needs.painted = true;
         } else if (op == vary::NoiseSame) {
             needs.place = true;
@@ -429,8 +430,9 @@ struct Job {
 // - the faces
 // - the uv and seam attributes: a layout keeps its own coordinates, or parts
 //   along the seams
-// - painted attributes, when a formula reads one
-// - the scale, when place, up, a bump, a layout that is not the mesh's own
+// - painted attributes, when a formula reads one, and which it reads; the width
+//   of an edge or a hollow
+// - the scale, when place, up, an edge, a hollow, a bump, a layout that is not the mesh's own
 //   coordinates, or a texture laid from the shape uses it
 // - up, when a formula reads it
 // - the object's own number, when a formula reads it and is not one number
@@ -452,6 +454,8 @@ struct Job {
 void hashPictureDepends(QCryptographicHash *hash, const Job &job) {
     const QVector<vary::Step> &steps = job.vary.made().steps;
     hashBytes(hash, steps.constData(), steps.size() * qsizetype(sizeof(vary::Step)));
+    for (const MaterialVary::Painted &one : job.vary.made().painted)
+        hash->addData(one.name.toUtf8() + ' ' + QByteArray::number(one.part) + ' ' + QByteArray::number(int(one.color)) + ' ' + QByteArray::number(double(one.width), 'g', 9) + ' ');
     hash->addData(QByteArray::number(job.part));
     hash->addData(QByteArray::number(job.partCount));
     hash->addData(QByteArray::number(int(job.shading)));
@@ -484,7 +488,7 @@ void hashPictureDepends(QCryptographicHash *hash, const Job &job) {
     // own coordinates is not.
     const bool layoutScaled = !ownTextureCoordinates(job.mesh);
     const bool textureScaled = job.texture.isSet() && !laidByItsOwn(job.mesh, job.texture.fit);
-    if (job.needs.place || job.needs.up || job.needs.bump || layoutScaled || textureScaled)
+    if (job.needs.place || job.needs.up || job.needs.measured || job.needs.bump || layoutScaled || textureScaled)
         hashBytes(hash, &job.stance.scale, sizeof job.stance.scale);
     if (job.needs.up)
         hashBytes(hash, &job.stance.up, sizeof job.stance.up);
@@ -696,7 +700,7 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
     Made made;
     const Shading shading = job.shading;
     const Mesh triangles = triangulate(job.mesh, shading, layout.coordinates);
-    const VaryCorners corners = VaryCorners::of(job.mesh, triangles, shading, job.vary.made());
+    const VaryCorners corners = VaryCorners::of(job.mesh, triangles, shading, job.vary.made(), job.stance);
     const QVector<int> ofFaces = partOfFaces(job.mesh, job.partCount);
     const qsizetype count = triangles.indices.size() / 3;
     QVector<int> which;
