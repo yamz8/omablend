@@ -3073,13 +3073,15 @@ private slots:
         w.backend.commitMaterial();
         QVERIFY(!w.backend.dragging());
         QTRY_VERIFY_WITH_TIMEOUT(traced->blurred(), 60000);
-        QVERIFY(apply("[{'op': 'scene', 'shutter': 0}]"));
+        w.backend.setShutter(0);
         QVERIFY(!traced->shown());
         QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
         QVERIFY(!traced->blurred());
         QVERIFY(w.clean());
     }
 
+    // Particles are too, by the shutter alone: the frame stays as it is, which
+    // running ops would not leave it.
     void particlesInTheTracedViewAreBlurredThroughTheCamera() {
         if (!LiveTrace::available())
             QSKIP("Built without Embree.");
@@ -3111,13 +3113,15 @@ private slots:
             return count;
         };
         const QImage still = seen();
-        QVERIFY(apply("[{'op': 'scene', 'shutter': 1}]"));
+        w.backend.setShutter(1);
         QVERIFY(!traced->shown());
         const QImage blurred = seen();
         QVERIFY2(apart(still, blurred) > 100, qPrintable(QString::number(apart(still, blurred))));
-        QVERIFY(apply("[{'op': 'scene', 'shutter': 0}]"));
+        w.backend.setShutter(0);
         QVERIFY(!traced->shown());
-        QVERIFY(apart(still, seen()) < 10);
+        const QImage again = seen();
+        QCOMPARE(w.backend.currentFrame(), 24);
+        QVERIFY2(apart(still, again) < 10, qPrintable(QString("%1, and %2 blurred").arg(apart(still, again)).arg(apart(still, blurred))));
         QVERIFY(w.clean());
     }
 
