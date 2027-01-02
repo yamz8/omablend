@@ -82,12 +82,16 @@ What it says of each number:
 - `at its bound`: give it more room.
 - `UNDETERMINED`: the picture doesn't tell, or only together with another, as a
   thing's size with how far off it is. Fix one of the two, or add a view.
-- `DOUBTFUL`, `NOT TO BE TRUSTED`: what it changes is hardly, or not, found in
-  the picture. Look at the sheet, and mend that thing's form first.
+- `DOUBTFUL`, `NOT TO BE TRUSTED`: too little, or nothing, of what tells it is
+  found in the picture, or what stays put isn't where the camera has it. Look at
+  the sheet, and mend that thing's form first. How long a pipe or a leg is only
+  its end tells: where that is hidden, pin it.
 - What repeats itself, shelves, slats, a row of books, can come to lie one step
   off and look sure. The sheet shows it; a pin on a corner settles it.
 - `TAKING SHAPE`, `so far`: the scene covers what the pictures show, but few of its
   edges are in place yet. It is written; another fit from there goes on with it.
+- `A lens bends photo.jpg`: a real lens does, and it is counted with. The scene's
+  camera doesn't bend, so toward the corners a render is off by what is said.
 - `NO MATCH`: nothing was written. The camera is most likely too far off.
 
 ## When the camera is far off: pins
@@ -103,8 +107,9 @@ pixels of the picture itself, so mind if you looked at it smaller):
 `point` is in the object's own box, -1 to 1 along each axis: `[1, 1, 1]` is a
 corner, `[0, 1, 0]` the middle of its top. Without `object` it is a point of the
 scene. Take them on several things and heights, not on one line, and put them in
-the same list as the open numbers. They only say where to begin; how far they
-are off in the end is told, and one that is far off was read wrong. A thing that
+the same list as the open numbers. They say where to begin, and hold it near
+there, to about a hundredth of the picture's width; how far they are off in the
+end is told, and one that is far off was read wrong. A thing that
 stays under NOT MATCHED or DOUBTFUL though the picture shows it needs two or three pins of
 its own.
 
