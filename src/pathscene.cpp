@@ -91,6 +91,7 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material && a.stance == b.stance
                    && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
                    && a.strands == b.strands && a.hairColors == b.hairColors && a.bends == b.bends && a.sways == b.sways
+                   && a.isSpent() == b.isSpent() && (!a.isSpent() || a.bend == b.bend) // Only its number tells what that is.
                    && (a.grains == b.grains || (a.grains && b.grains && *a.grains == *b.grains));
            });
 }

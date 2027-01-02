@@ -24,7 +24,7 @@ Session::~Session() = default;
 bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
 bool Session::takeScene(SceneCopy *, const Stopped &) { return false; }
 bool Session::holdsBends(const SceneCopy &) const { return false; }
-void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &, bool) {}
+void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &, bool, double) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
