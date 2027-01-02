@@ -277,6 +277,42 @@ struct Run {
         return key;
     }
 
+    // The one something is to go in. It is plainly wanted when there is none of the
+    // name, so it is made, with those its path names, and that is said. Not where
+    // the name is likely a slip for one there is: then it isn't plain what was meant.
+    QString groupToFill(const QString &reference, const QString &field, QString *error) {
+        QString key = resolveGroup(reference, field, error);
+        if (!key.isEmpty() || !error->isEmpty())
+            return key;
+        QStringList path = reference.split('/');
+        for (QString &name : path)
+            name = name.trimmed();
+        if (reference.trimmed().startsWith('#') || path.contains(QString()))
+            return needGroup(reference, field, error);
+        QStringList names;
+        for (const Collection &collection : backend.collections())
+            names << collection.name;
+        QString walked;
+        for (const QString &name : std::as_const(path)) {
+            walked += (walked.isEmpty() ? "" : " / ") + name;
+            const QString there = resolveGroup(walked, field, error);
+            if (!error->isEmpty())
+                return {};
+            if (!there.isEmpty()) {
+                key = there;
+                continue;
+            }
+            if (const QString slip = slipFor(name, names); !slip.isEmpty()) {
+                *error = QString("%1: there is no collection \"%2\". Did you mean \"%3\"? To have both, make it first: {\"op\": \"collection\", \"name\": \"%2\"}")
+                             .arg(field, name, slip);
+                return {};
+            }
+            key = backend.addCollection(name, key);
+            said << QString("Made the collection \"%1\", as there was none").arg(walked);
+        }
+        return key;
+    }
+
     // The ids that "object" or "objects" name, each once, in the order given.
     bool targets(const QJsonObject &op, QVector<int> *ids, QString *error) const {
         const QString field = op.contains("objects") ? "objects" : "object";

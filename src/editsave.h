@@ -15,6 +15,7 @@ struct EditJob {
     QString path;   // The scene that `backend` was opened from.
     QString out;    // Where to save it, when not over itself.
     bool fresh = false; // `backend` is a new scene, and no file may be there.
+    bool replace = false; // With fresh: one that is there is written over, unless a window has it open.
     bool write = true;
     bool inWindow = false; // What openAsShown() said.
 
@@ -30,6 +31,8 @@ struct EditJob {
     // Called with the scene as it is just before the operations.
     std::function<void(const Backend &)> before;
 };
+// What is said when a new scene is asked for where there is one.
+QString existsAlready(const QString &path);
 // False with *error a sentence and *extra what else to say as JSON. The result
 // is applyOps()'s with what changed; it has "saved" when a window did it, and
 // `backend` then still holds the scene as it was.
