@@ -77,14 +77,11 @@
         <file alias="DevelopEffect.qml">DevelopEffect.qml</file>
         <file alias="EmissionGlow.qml">EmissionGlow.qml</file>
         <file alias="emission.augment">emission.augment</file>
-        <file alias="glowdownsample.frag">glowdownsample.frag</file>
-        <file alias="glowblur.frag">glowblur.frag</file>
-        <file alias="glowcomposite.frag">glowcomposite.frag</file>
+        <file alias="glow.frag">glow.frag</file>
         <file alias="backdrop.frag">backdrop.frag</file>
         <file alias="develop.frag">develop.frag</file>
         <file alias="ShutterEffect.qml">ShutterEffect.qml</file>
-        <file alias="shutteradd.frag">shutteradd.frag</file>
-        <file alias="shutterkeep.frag">shutterkeep.frag</file>
+        <file alias="shutter.frag">shutter.frag</file>
         <file alias="CurveEditor.qml">CurveEditor.qml</file>
         <file alias="MarkButton.qml">MarkButton.qml</file>
         <file alias="FallCard.qml">FallCard.qml</file>

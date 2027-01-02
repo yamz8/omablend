@@ -89,47 +89,50 @@ Q3D.Node {
         GlowBuffer { id: farAcross; name: "farAcross"; sizeMultiplier: 0.125 / glow.times }
         GlowBuffer { id: far; name: "far"; sizeMultiplier: 0.125 / glow.times }
 
-        Q3D.Shader { id: downsampleShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowdownsample.frag" }
-        Q3D.Shader { id: blurShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowblur.frag" }
-        Q3D.Shader { id: compositeShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowcomposite.frag" }
+        // Which of its steps the program does: 0 makes the picture smaller, 1
+        // blurs it and 2 lays it over. They are one program for a reason, see
+        // glow.frag.
+        property real part: 0
+        Q3D.Shader { id: glowShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glow.frag" }
 
         // Each size is blurred across, then down, and the next is made from
         // the one before, so the wide halo costs little.
         passes: [
-            Q3D.Pass { shaders: [downsampleShader]; output: half },
+            Q3D.Pass { shaders: [glowShader]; output: half; commands: Q3D.SetUniformValue { target: "part"; value: 0 } },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: nearAcross
-                commands: [Q3D.BufferInput { buffer: half }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+                commands: [Q3D.BufferInput { buffer: half }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
             },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: near
-                commands: [Q3D.BufferInput { buffer: nearAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+                commands: [Q3D.BufferInput { buffer: nearAcross }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
             },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: midAcross
-                commands: [Q3D.BufferInput { buffer: near }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+                commands: [Q3D.BufferInput { buffer: near }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
             },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: mid
-                commands: [Q3D.BufferInput { buffer: midAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+                commands: [Q3D.BufferInput { buffer: midAcross }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
             },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: farAcross
-                commands: [Q3D.BufferInput { buffer: mid }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+                commands: [Q3D.BufferInput { buffer: mid }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
             },
             Q3D.Pass {
-                shaders: [blurShader]
+                shaders: [glowShader]
                 output: far
-                commands: [Q3D.BufferInput { buffer: farAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+                commands: [Q3D.BufferInput { buffer: farAcross }, Q3D.SetUniformValue { target: "part"; value: 1 }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
             },
             Q3D.Pass {
-                shaders: [compositeShader]
-                commands: [Q3D.BufferInput { buffer: near; sampler: "glowNear" },
+                shaders: [glowShader]
+                commands: [Q3D.SetUniformValue { target: "part"; value: 2 },
+                           Q3D.BufferInput { buffer: near; sampler: "glowNear" },
                            Q3D.BufferInput { buffer: mid; sampler: "glowMid" },
                            Q3D.BufferInput { buffer: far; sampler: "glowFar" }]
             }

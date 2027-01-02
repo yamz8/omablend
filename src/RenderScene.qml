@@ -78,7 +78,16 @@ Q3D.View3D {
     // Smoke, or drops that are clear.
     readonly property bool softClouds: shownParticles.groups.some(group => group.shape === "puff" || group.shape !== "copies" && group.transmission > 0)
     // What is seen through which glass (see BehindGlass.qml).
-    readonly property var glassOrder: objects && objects.showsGlass && objects.glassOrder ? objects.glassOrder(shownParticles.groups.map(group => group.softBox)) : ({deepest: 0, levels: {}})
+    // It goes by where all of it and the camera are, so it is told of each frame, and
+    // of each moment of one.
+    property int moved: 0
+    readonly property var glassOrder: moved >= 0 && objects && objects.showsGlass && objects.glassOrder ? objects.glassOrder(shownParticles.groups.map(group => group.softBox)) : ({deepest: 0, levels: {}})
+    Connections {
+        target: view.objects
+        ignoreUnknownSignals: true
+        function onCurrentFrameChanged() { ++view.moved }
+        function onMomentChanged() { ++view.moved }
+    }
 
     // Without perspective: how many scene units it shows from top to bottom.
     readonly property real parallelHeight: hasCamera ? cameraObject.parallelHeight || 0 : 0

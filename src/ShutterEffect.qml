@@ -37,12 +37,25 @@ Q3D.Effect {
         textureCoordOperation: Q3D.Buffer.ClampToEdge
     }
 
-    Q3D.Shader { id: addShader; stage: Q3D.Shader.Fragment; shader: "qrc:/shutteradd.frag" }
-    Q3D.Shader { id: keepShader; stage: Q3D.Shader.Fragment; shader: "qrc:/shutterkeep.frag" }
+    // Whether the program hands on the sum or adds to it. It is one for both for
+    // a reason, see glow.frag.
+    property bool keeps: false
+    Q3D.Shader { id: shutterShader; stage: Q3D.Shader.Fragment; shader: "qrc:/shutter.frag" }
 
     passes: [
-        Q3D.Pass { shaders: [addShader]; output: nowBuffer; commands: [Q3D.BufferInput { buffer: heldBuffer; sampler: "held" }] },
-        Q3D.Pass { shaders: [keepShader]; output: heldBuffer; commands: [Q3D.BufferInput { buffer: nowBuffer; sampler: "now" }] },
-        Q3D.Pass { shaders: [keepShader]; commands: [Q3D.BufferInput { buffer: nowBuffer; sampler: "now" }] }
+        Q3D.Pass {
+            shaders: [shutterShader]
+            output: nowBuffer
+            commands: [Q3D.SetUniformValue { target: "keeps"; value: false }, Q3D.BufferInput { buffer: heldBuffer; sampler: "held" }]
+        },
+        Q3D.Pass {
+            shaders: [shutterShader]
+            output: heldBuffer
+            commands: [Q3D.SetUniformValue { target: "keeps"; value: true }, Q3D.BufferInput { buffer: nowBuffer; sampler: "now" }]
+        },
+        Q3D.Pass {
+            shaders: [shutterShader]
+            commands: [Q3D.SetUniformValue { target: "keeps"; value: true }, Q3D.BufferInput { buffer: nowBuffer; sampler: "now" }]
+        }
     ]
 }

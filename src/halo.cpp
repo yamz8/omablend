@@ -40,7 +40,7 @@ Sheet made(const QSize &size, const Read &read) {
     return sheet;
 }
 
-// glowblur.frag, across and then down.
+// glow.frag, across and then down.
 Sheet blurred(const Sheet &from, const QSize &size) {
     const auto along = [&](const Sheet &sheet, float right, float below) {
         const float du = right / float(sheet.size.width()), dv = below / float(sheet.size.height());
@@ -59,7 +59,7 @@ Sheet blurred(const Sheet &from, const QSize &size) {
 std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shining, double times) {
     if (size.isEmpty() || std::none_of(shining.cbegin(), shining.cend(), [](const QVector4D &one) { return one.x() > 0 || one.y() > 0 || one.z() > 0; }))
         return {};
-    // glowdownsample.frag: each pixel the mean of the four it covers, or as many
+    // glow.frag: each pixel the mean of the four it covers, or as many
     // as that comes to.
     if (times > 1)
         times = std::max(1.0, std::min(times, std::min(size.width(), size.height()) / 16.0));
@@ -89,7 +89,7 @@ std::vector<QVector4D> of(const QSize &size, const std::vector<QVector4D> &shini
     return whole.all;
 }
 
-// glowcomposite.frag: screened on.
+// glow.frag: screened on.
 void lay(const QVector4D &halo, float light[3], float *cover) {
     for (int i = 0; i < 3; ++i)
         light[i] += halo[i] * (1 - std::clamp(light[i], 0.0f, 1.0f));

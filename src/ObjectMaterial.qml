@@ -50,8 +50,9 @@ Q3D.PrincipledMaterial {
     // that it is there behind glass (see BehindGlass.qml).
     readonly property bool clear: transmission > 0 || holes === "soft"
     // Whether it casts a shadow. One is all dark or not there (Quick 3D), and glass
-    // that lets most of the light through is nearer to none, as traced.
-    readonly property bool shades: !(transmissionFactor * (0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)) > 0.5)
+    // that lets most of the light through is nearer to none, as traced. How dark a
+    // picture on it is isn't known here, so glass with one casts it.
+    readonly property bool shades: mapOf("image") !== "" || !(transmissionFactor * (0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)) > 0.5)
     // The picture that has the holes in its alpha, for what casts its shadow.
     readonly property Q3D.Texture holesMap: holes !== "" && colorImage.texture ? colorMap : null
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
