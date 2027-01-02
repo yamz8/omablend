@@ -1012,20 +1012,53 @@ bool varies(const SceneObject &object) {
         || std::any_of(object.parts.cbegin(), object.parts.cend(), [](const MaterialPart &part) { return part.material.vary.isSet(); });
 }
 
-// How large each of them that varies is in the picture. The others need no
-// picture, and to measure one looks at all of its points.
+// An object that others give off copies of: where those are, near enough, and how
+// many times as large as it.
+struct GivenOff {
+    const SceneObject *from;
+    float size;
+};
+
+QMultiHash<QString, GivenOff> givenOff(const QVector<SceneObject> &objects) {
+    QMultiHash<QString, GivenOff> found;
+    const auto note = [&](const SceneObject &from, const Particles &one) {
+        if (one.look == Particles::Look::Copies)
+            found.insert(one.copies, {&from, one.ownSize() * (1 + one.sizeSpread)});
+    };
+    for (const SceneObject &object : objects)
+        for (const Particles &one : object.particles) {
+            note(object, one);
+            for (const Particles &child : one.children)
+                note(object, child);
+        }
+    return found;
+}
+
+// How large each of them that varies is in the picture, the hidden ones left out
+// unless there are copies of them. The others need no picture, and to measure one
+// looks at all of its points.
 QHash<int, int> footprintsOf(const QVector<SceneObject> &objects, const VaryView &view) {
     QHash<int, int> pixels;
-    for (const SceneObject &object : objects)
-        if (object.hasMesh() && varies(object))
+    const QMultiHash<QString, GivenOff> copies = givenOff(objects);
+    for (const SceneObject &object : objects) {
+        if (!object.hasMesh() || !varies(object))
+            continue;
+        if (object.visible)
             pixels.insert(object.id, varyFootprint(object, view));
+        for (auto one = copies.constFind(object.key); one != copies.cend() && one.key() == object.key; ++one) {
+            SceneObject copy = object;
+            copy.position = one->from->position;
+            copy.scale *= one->size;
+            pixels.insert(object.id, std::max(pixels.value(object.id), varyFootprint(copy, view)));
+        }
+    }
     return pixels;
 }
 
 QVector<Job> jobsOf(const QVector<SceneObject> &objects, const QHash<int, int> &pixels) {
     QVector<Job> jobs;
     for (const SceneObject &object : objects) {
-        if (!object.visible || !object.hasMesh())
+        if (!(object.visible || pixels.contains(object.id)) || !object.hasMesh())
             continue;
         if (!varies(object))
             continue;

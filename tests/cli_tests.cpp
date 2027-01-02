@@ -1186,6 +1186,27 @@ private slots:
         QVERIFY2(leafy.green() > leafy.red() + 40, qPrintable(leafy.name()));
     }
 
+    // Copies vary as their object does where that is hidden, as it mostly is.
+    void copiesOfWhatIsHiddenVary() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        for (const char *visible : {"true", "false"}) {
+            write(path("given.json"), QString("[{'op': 'add', 'kind': 'sphere', 'name': 'Bead', 'position': [0, 0, 40], 'scale': [1, 1, 1], 'color': '#e02020', 'visible': %1, 'vary': [{'where': 'z > -9', 'color': '#20e020'}]},"
+                "{'op': 'add', 'kind': 'cube', 'name': 'At', 'position': [0, 0, 0], 'scale': 0.1}, {'op': 'particles', 'object': 'At', 'emitFrom': 'point', 'showEmitter': false, 'copies': 'Bead', 'count': 1, 'gravity': 0, 'speed': 0, 'size': 1, 'sizeSpread': 0, 'life': 9},"
+                "{'op': 'add', 'kind': 'sun', 'position': [0, 4, 0], 'rotation': [0, -30, 0], 'strength': 1}, {'op': 'add', 'kind': 'camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'fov': 40}]").arg(visible).replace('\'', '"').toUtf8());
+            QFile::remove(path("given.omablend"));
+            const auto made = run({"edit", "given.omablend", "--new", "--ops", "given.json"});
+            QVERIFY2(made.code == 0, qPrintable(made.err));
+            const auto result = run({"render", "given.omablend", "given.png", "--size", "320x200", "--frame", "10"}, gpu);
+            if (result.code && result.err.contains("GPU"))
+                SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so copies aren't checked: " + result.err.trimmed()));
+            QVERIFY2(result.code == 0, qPrintable(result.err));
+            const QColor middle = QImage(path("given.png")).pixelColor(160, 100);
+            QVERIFY2(middle.green() > middle.red() + 50, qPrintable(QString("%1, visible %2").arg(middle.name(), visible)));
+        }
+    }
+
     // Copies of something of glass, or with soft edges, that are given off as
     // particles are there behind a pane as they are without it, and glass is there
     // behind them; and clear ones cast no shadow there either.
