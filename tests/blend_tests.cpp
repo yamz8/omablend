@@ -643,6 +643,23 @@ private slots:
         }
     }
 
+    // For who looks at one skin after another, the same blend has the very same one, and
+    // none is farther off the surface for being made in less time.
+    void aSkinIsKept() {
+        Blend blend = blendOf(bird);
+        const PolyMesh apart = blendMesh(blend);
+        const KeptSkins kept;
+        const PolyMesh first = blendMesh(blend), again = blendMesh(blend);
+        QCOMPARE(again.vertices.constData(), first.vertices.constData());
+        QCOMPARE(first.faces.size(), apart.faces.size());
+        double most = 0;
+        for (const QVector3D &v : first.vertices)
+            most = std::max(most, std::abs(blendDistance(blend, {double(v.x()), double(v.y()), double(v.z())})));
+        QVERIFY2(most < 0.25 * blend.detail, qPrintable(QString::number(most / blend.detail)));
+        blend.parts[0].at[0] += 0.01;
+        QVERIFY(blendMesh(blend).vertices != first.vertices);
+    }
+
     void aBirdIsQuick() {
         const Blend blend = blendOf(bird);
         QElapsedTimer timer;

@@ -34,6 +34,11 @@ photo.png from Camera, 1280 × 960
   the scene has too much and purple what it lacks. An even, faint colour is
   nothing; a patch with a clear border is a form to mend. Of a thing with a
   pattern go by the first two.
+- `its form explains 93% of its light and dark; it is 6% too light at 767,575
+  (chest, neck)`: the same in words, for a round thing of a plain material. There
+  the surface faces another way than the picture has it, by those parts of a
+  `blend`. A cast shadow or a stain is told as well, so look. Nothing is said
+  where the light doesn't go by the form.
 - A picture over 2560 pixels a side, as a phone's, is matched at that size. It
   says so, and the pixels it tells are then of that.
 - The scene needs a camera about where the picture was taken from (`--camera`
@@ -69,7 +74,11 @@ JSON
   and `--ops-out` writes the operations with the numbers found. Give each its
   own file. It takes some 5 to 60 seconds, and every few of them it says
   on stderr how it goes and how long it may take at most.
-- Many numbers are no trouble, up to 200: fifty of a `blend` in five pictures
+- Within the outlines it fits the light and dark too, where that goes by the
+  form: a chest's depth, how softly a wing flows into the body. Open `soft` as
+  well, and all the numbers of a `blend` at once; one fit at a time is quickest,
+  as each uses the whole processor. The light needn't be right for it.
+- Many numbers are no trouble, up to 200: a hundred of a `blend` in five pictures
   take under a minute. A number that makes a shape of other faces, as text or a
   cut does, takes longest, as the shape is made again for each.
 - It does so much work and no more, counted and not timed, so the same comes out

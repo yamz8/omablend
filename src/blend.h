@@ -6,6 +6,8 @@
 #include <QVector>
 
 #include <array>
+#include <memory>
+#include <vector>
 
 struct PolyMesh;
 
@@ -111,6 +113,30 @@ public:
 private:
     double m_before;
 };
+
+// While there is one, this thread makes no skin twice: that of a blend it has
+// lately made is that mesh again, with the very same points, by which what was
+// worked out from them is known too. And as such skins are looked at and thrown
+// away, their points lie on the surface as others' do, but less evenly.
+class KeptSkins {
+public:
+    KeptSkins();
+    ~KeptSkins();
+    KeptSkins(const KeptSkins &) = delete;
+    KeptSkins &operator=(const KeptSkins &) = delete;
+
+private:
+    struct Inside;
+    friend PolyMesh blendMesh(const Blend &blend, QString *why);
+    std::unique_ptr<Inside> m;
+    KeptSkins *m_before;
+};
+
+// Every number of a blend in order, for who changes one of them by itself.
+// Those of two blends are of the same things when their parts are of the same
+// kinds with as many points, and `blendShape` is then the same of both.
+std::vector<double *> blendNumbers(Blend *blend);
+QString blendShape(const Blend &blend);
 
 // About the most points and faces its mesh can have, told by the size of its
 // grid alone. 0 for one that is refused.
