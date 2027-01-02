@@ -1986,15 +1986,17 @@ private:
 
     static V movedBy(const std::vector<StepMove> &stepped, size_t f, const V &place) { return stepped.empty() ? place : place + stepped[f].by(place); }
 
-    // Each the mean of those about it, as many to each side.
+    // Each the mean of those about it, as many to each side: fewer towards either end, which
+    // stay what they are, as something stands there as it was put.
     static std::vector<double> evened(const std::vector<double> &values, int reach) {
         const int frames = int(values.size());
         std::vector<double> even(values.size());
         for (int f = 0; f < frames; ++f) {
+            const int to = std::min({reach, f, frames - 1 - f});
             double sum = 0;
-            for (int g = f - reach; g <= f + reach; ++g)
-                sum += values[size_t(std::clamp(g, 0, frames - 1))];
-            even[size_t(f)] = sum / (2 * reach + 1);
+            for (int g = f - to; g <= f + to; ++g)
+                sum += values[size_t(g)];
+            even[size_t(f)] = sum / (2 * to + 1);
         }
         return even;
     }
@@ -2040,7 +2042,7 @@ private:
                 const V end = walker.places[f] + walker.tilt[f].rotatedVector(was - walker.places[f]) + walker.shift[f] + V(0, float(walker.raise[f]), 0);
                 // How high its upper end may be for the leg not to be quite straight.
                 const auto highest = [&](const V &foot, const V &start) {
-                    const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.985 * leg.length;
+                    const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.975 * leg.length;
                     return aside < length ? double(foot.y()) + std::sqrt(length * length - aside * aside) - double(start.y()) : -std::numeric_limits<double>::infinity();
                 };
                 // Where it was too short on level ground too, it is so by no more.
@@ -2063,6 +2065,12 @@ private:
             for (int g = std::max(0, f - around); g <= std::min(frames - 1, f + around); ++g)
                 held[size_t(f)] = std::max(held[size_t(f)], low[size_t(g)]);
         held = evened(held, around);
+        // It begins and ends as it stood, and isn't low there for what is still to come: of a leg
+        // that is straight a hair less height already bends the knee a good way.
+        for (int f = 0; f < frames; ++f) {
+            const double u = std::min(1.0, std::min(f, frames - 1 - f) / double(3 * around));
+            held[size_t(f)] = low[size_t(f)] + (held[size_t(f)] - low[size_t(f)]) * u * u * (3 - 2 * u);
+        }
         for (size_t f = 0; f < size_t(frames); ++f) {
             raise[f] -= held[f];
             all.lowered = std::max(all.lowered, held[f]);

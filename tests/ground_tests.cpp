@@ -740,6 +740,17 @@ private slots:
         }
         QVERIFY2(stairs.apply(beast), qPrintable(stairs.error));
         QVERIFY2(!stairs.last.contains("trouble"), qPrintable(words(stairs, "trouble")));
+        // It begins as it stands at rest, and a foot is where it stands until it is clear of the ground.
+        Scene still;
+        QVERIFY2(still.apply(QJsonArray{beast.first()}), qPrintable(still.error));
+        for (const char *name : {"Body", "Shin.HL", "Shin.FR"})
+            QVERIFY2((stairs.at(name, 1).position - still.at(name, 1).position).length() < 1e-4f, name);
+        for (const char *name : {"Step.HL", "Step.HR", "Step.FL", "Step.FR"})
+            for (int frame = 2; frame <= last; ++frame) {
+                const QVector3D a = stairs.at(name, frame - 1).position, b = stairs.at(name, frame).position;
+                const auto over = [](const QVector3D &p) { return p.y() - (p.x() < 1.4f ? 0 : p.x() < 1.9f ? 0.12f : p.x() < 2.4f ? 0.24f : 0.36f); };
+                QVERIFY2(std::min(over(a), over(b)) > 0.01f || QVector2D(a.x() - b.x(), a.z() - b.z()).length() < 0.002f, qPrintable(QString("%1 at %2").arg(name).arg(frame)));
+            }
         // With a skin on it no leg goes into another or a step, no knee pinches and nothing jumps.
         QJsonArray all = ops(R"([{'op': 'blend', 'name': 'Beast', 'detail': 0.03, 'parts': [
             {'points': [[0, 1.07, 0], [0.45, 1.06, 0], [0.92, 1.09, 0]], 'radius': [0.2, 0.205, 0.21]},

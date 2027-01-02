@@ -313,7 +313,8 @@ private:
     void takeSteps() {
         for (Foot &foot : m_feet)
             for (int k = -2; foot.stands.empty() || foot.stands.back().along < m_way->length(); ++k) {
-                const double from = (k + foot.phase) * m_round, to = from + m_stands * m_round;
+                // None has left the ground before the walk begins: the first to go has all its swing ahead.
+                const double from = (k + foot.phase) * m_round, to = std::max(0.0, from + m_stands * m_round);
                 // It stands where it is until it first goes on, and ends beside the others.
                 const double along = from <= 0 ? 0 : to >= m_last ? m_way->length() : alongAt((from + to) / 2);
                 if (!foot.stands.empty() && along <= foot.stands.back().along)
@@ -322,7 +323,10 @@ private:
                     foot.stands.push_back({std::max(0.0, from), to, along});
                 m_end = std::max({m_end, m_last, foot.stands.back().from});
             }
-        m_end = std::ceil(m_end);
+        // On more than two legs the body comes up to where it stands once the last foot is down:
+        // a leg that is put down as it gets straight snaps.
+        m_settles = m_feet.size() > 2 ? std::round(m_round / 12) : 0;
+        m_end = std::ceil(m_end + m_settles);
     }
 
     // Two keys where it stands, and one between as its heel begins to come up, and three
@@ -354,11 +358,20 @@ private:
             // It goes up before it goes on, and is over its place before it comes down: a foot that
             // does both at once drags along the ground as it leaves it and as it lands.
             const double swing = next.from - stand.to, far = next.along - stand.along;
+            // As long to go up and to come down in a shorter swing, such as the first, as in any other.
+            const double rises = std::min(swing / 3, std::max(0.2 * swing, 0.2 * (1 - m_stands) * m_round));
+            // A frame after it stood it is clear of the ground already, and right over where it was.
+            // On two legs it rolls off its toes instead.
+            const bool lifts = swing >= 8 && m_feet.size() > 2;
+            if (lifts)
+                add(std::lround(stand.to) + 1, stand.along, 0.02 * m_high, rolls);
             if (swing >= 8)
-                add(stand.to + 0.2 * swing, stand.along + 0.04 * far, 0.08 * m_high, 0.9 * rolls);
+                add(stand.to + rises, stand.along + 0.04 * far, 0.08 * m_high, 0.9 * rolls);
             add((stand.to + next.from) / 2, (stand.along + next.along) / 2, 0.12 * m_high, 0.5 * rolls);
             if (swing >= 8)
-                add(next.from - 0.2 * swing, next.along - 0.04 * far, 0.08 * m_high, 0.1 * rolls);
+                add(next.from - rises, next.along - 0.04 * far, 0.08 * m_high, 0.1 * rolls);
+            if (lifts)
+                add(std::lround(next.from) - 1, next.along, 0.02 * m_high, 0);
         }
     }
 
@@ -377,8 +390,8 @@ private:
         const int frames = int(m_end) + 1;
         // It begins and ends as it stands at rest, and bends its knees a little in between.
         const auto loose = [&](int f) {
-            const double u = std::clamp(4 * std::min(double(f), m_end - f) / m_round, 0.0, 1.0);
-            return 0.01 * u * u * (3 - 2 * u);
+            const double u = std::clamp(std::min(4 * f / m_round, (m_end - f) / (m_settles > 0 ? 2 * m_settles : m_round / 4)), 0.0, 1.0);
+            return 0.02 * u * u * (3 - 2 * u);
         };
         std::vector<double> need(static_cast<size_t>(frames));
         for (int f = 0; f < frames; ++f)
@@ -431,8 +444,9 @@ private:
                 if (more <= 0.001 * m_high)
                     continue;
                 enough = false;
+                // Not where it begins and ends, which is as it stands at rest.
                 for (int key : std::as_const(keys))
-                    if (std::abs(key - f) <= std::max(1, int(m_end / parts)))
+                    if (key != keys.first() && key != keys.last() && std::abs(key - f) <= std::max(1, int(m_end / parts)))
                         low[size_t(key)] += more;
             }
             if (enough)
@@ -496,7 +510,8 @@ private:
     double m_turns = 0, m_first = 0; // Degrees added to all headings, and to the first.
     QStringList m_said;
     double m_round = 24, m_stands = 0.6, m_speed = 0, m_ramp = 0; // Frames, a share of them, and units a frame.
-    double m_last = 0, m_end = 0; // When the body is there, and the last foot.
+    double m_last = 0, m_end = 0; // When the body is there, and when all of it is over,
+    double m_settles = 0;         // which is so many frames after the last foot is down.
     QVector<Track> m_body;
 };
 
