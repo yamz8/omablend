@@ -23,6 +23,14 @@ struct Thread {
     double give = 0;      // One over how freely its ends move, with that; 0 for one that can't.
 };
 
+// Threads that run on from one to the next in a line, and its points. A pull goes along all of it
+// at once: thread by thread it would get only so far in one step, and the finer the cloth, the
+// more it would stretch under its own weight.
+struct Line {
+    std::vector<int> points;
+    std::vector<double> lengths;
+};
+
 // Two triangles that meet at an edge: how far from flat they are is a sum of
 // their four corners, each so many times (Bergou and others, "A Quadratic Bending
 // Model for Inextensible Surfaces", 2006).
@@ -129,11 +137,25 @@ public:
     void startSettling();
     double speed() const; // Of its points, as a mean.
     bool isSlow(double fastest) const { return fastest < 0.05 * std::sqrt(length(m_gravity) * spacing); }
+    // Each step pulls it into what it lies on and pushes it out again, which leaves the threads
+    // there a little too long: an edge carries all that hangs below it. Once this is called steps
+    // only put that right, with nothing that weighs, rubs, bends or moves, so that they end.
+    void startTrimming() { trimmed = true, std::fill(v.begin(), v.end(), Vec{}), keepBest(); }
+    // Where nothing lets them all have their length, as over the point of a cone, going on can also
+    // make it worse, or pull it farther onto what it is caught on. It ends as it was at its best. Gives whether it is right, or gets no better.
+    bool keepBest();
+    void takeBest() {
+        if (!best.empty())
+            x = before = best;
+    }
+    double offLength(double most) const; // How much of their length that many of its threads are off at most.
     void stop() { before = x, std::fill(v.begin(), v.end(), Vec{}); }
     Settled settled(double seconds, bool rests, double fastest) const;
 
 private:
     void tie();
+    void findLines();
+    void straighten(const Line &line);
     void lookAround(double atLeast = 0, double h = 0);
     void pace();
     double roomOf(int point) const { return how ? rooms[size_t(point)] : room; }
@@ -161,10 +183,20 @@ private:
     std::vector<double> light; // One over the mass; 0 for a pinned point.
     std::vector<Vec> backed;   // For cloths that meet: which way each point was pushed by what it lies on.
     std::vector<Thread> threads;
+    std::vector<Line> lines; // Of the threads, each once. The slants are threads beyond these.
+    std::vector<double> lineRow; // What straighten() works in.
+    std::vector<Vec> lineWay;
     std::vector<Fold> folds;
     std::vector<std::array<int, 2>> own; // Every edge of its triangles, once.
     std::vector<std::vector<int>> facesOf;
     double spacing = 0, reach = 0, apart = 0;
+    double pulse = 0;    // About how fast it swings as a whole, in radians a second.
+    bool gently = false; // Whether its threads are put right one by one from now on: see begin().
+    bool trimmed = false; // See startTrimming().
+    std::vector<Vec> best;
+    double bestOff = 0;
+    int bestPierced = 0;
+    int noNearer = 0;
     double farthest = 0; // A point that goes this far in one step is thrown about, not falling.
     double shallow = 0; // What is no deeper than this in something came in there.
 
@@ -290,11 +322,14 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
     spacing = threads.empty() ? 1 : all / double(threads.size());
     for (const auto &t : cloth.slants)
         threads.push_back({t[0], t[1], length(x[size_t(t[0])] - x[size_t(t[1])]), 0.01, 0});
+    if (!how)
+        findLines();
     tie();
     Box extent;
     for (const Vec &p : x)
         extent.add(p);
     farthest = 20 * length(extent.high - extent.low);
+    pulse = std::sqrt(length(gravity) / std::max(length(extent.high - extent.low), 1e-9));
     shallow = 0.2 * spacing;
     reach = cloth.thickness / 2;
     // Its points as balls that none of the others fits between.
@@ -461,6 +496,82 @@ void Draping::sortSurfaces(bool moved) {
         boxes.push_back(box);
     }
     moved ? edgeTree.refit(boxes) : edgeTree.build(boxes);
+}
+
+// A thread goes on in the one across from it: of those at its end, the one that goes most nearly
+// straight on and that it is likewise the straightest for.
+void Draping::findLines() {
+    const int count = int(m_cloth.threads.size());
+    std::vector<std::vector<int>> at(x.size());
+    for (int t = 0; t < count; ++t)
+        at[size_t(threads[size_t(t)].a)].push_back(t), at[size_t(threads[size_t(t)].b)].push_back(t);
+    const auto away = [&](int t, int from) {
+        const Thread &one = threads[size_t(t)];
+        return unit(x[size_t(one.a == from ? one.b : one.a)] - x[size_t(from)], {});
+    };
+    const auto onward = [&](int t, int end) {
+        int best = -1;
+        double least = -0.8;
+        for (const int other : at[size_t(end)])
+            if (const double turn = other == t ? 1 : dot(away(t, end), away(other, end)); turn < least)
+                least = turn, best = other;
+        return best;
+    };
+    std::vector<char> used(size_t(count), 0);
+    const auto follow = [&](int t, int end, std::vector<int> *points, std::vector<double> *lengths) {
+        for (;;) {
+            const int next = onward(t, end);
+            if (next < 0 || used[size_t(next)] || onward(next, end) != t)
+                return;
+            used[size_t(next)] = 1;
+            const Thread &one = threads[size_t(next)];
+            end = one.a == end ? one.b : one.a, t = next;
+            points->push_back(end), lengths->push_back(one.length);
+        }
+    };
+    size_t longest = 0;
+    for (int t = 0; t < count; ++t) {
+        if (used[size_t(t)])
+            continue;
+        used[size_t(t)] = 1;
+        const Thread &one = threads[size_t(t)];
+        Line line, back;
+        follow(t, one.a, &back.points, &back.lengths);
+        line.points.assign(back.points.rbegin(), back.points.rend());
+        line.lengths.assign(back.lengths.rbegin(), back.lengths.rend());
+        line.points.push_back(one.a), line.points.push_back(one.b), line.lengths.push_back(one.length);
+        follow(t, one.b, &line.points, &line.lengths);
+        longest = std::max(longest, line.lengths.size());
+        lines.push_back(std::move(line));
+    }
+    lineRow.resize(2 * longest), lineWay.resize(longest);
+}
+
+// Gives every thread of a line its length: how hard each pulls follows from all the others, as a
+// row of equations in which each has only its two neighbours, solved there and back.
+void Draping::straighten(const Line &line) {
+    const size_t count = line.lengths.size();
+    double *after = lineRow.data(), *pull = after + count;
+    const auto lightAt = [&](size_t i) { return light[size_t(line.points[i])]; };
+    for (size_t i = 0; i < count; ++i) {
+        const Vec d = x[size_t(line.points[i + 1])] - x[size_t(line.points[i])];
+        const double l = std::max(length(d), 1e-300);
+        lineWay[i] = d * (1 / l);
+        const double before = i ? -lightAt(i) * dot(lineWay[i - 1], lineWay[i]) : 0;
+        // A hair of give, so that a line with both ends held has an answer.
+        double own = (lightAt(i) + lightAt(i + 1)) * (1 + 1e-6) - (i ? before * after[i - 1] : 0);
+        own = own > 0 ? 1 / own : 0;
+        const double next = i + 1 < count ? -lightAt(i + 1) * dot(lineWay[i], unit(x[size_t(line.points[i + 2])] - x[size_t(line.points[i + 1])], {})) : 0;
+        after[i] = next * own;
+        pull[i] = (l - line.lengths[i] - (i ? before * pull[i - 1] : 0)) * own;
+    }
+    for (size_t i = count; i-- > 0;) {
+        if (i + 1 < count)
+            pull[i] -= after[i] * pull[i + 1];
+        const Vec by = lineWay[i] * pull[i];
+        x[size_t(line.points[i])] += by * lightAt(i);
+        x[size_t(line.points[i + 1])] -= by * lightAt(i + 1);
+    }
 }
 
 void Draping::tie() {
@@ -882,7 +993,7 @@ void Draping::push(const int *points, const double *parts, int count, const Vec 
         whole = std::max(whole, 0.2 * lightest);
     const double came = std::max(0.0, -dot(slid, way));
     slid -= way * dot(slid, way);
-    const double far = length(slid), most = m_cloth.friction * by;
+    const double far = length(slid), most = trimmed ? 0 : m_cloth.friction * by;
     const Vec move = way * by - slid * (far > most ? most / far : 1);
     // What it was in already it comes out of without gaining speed.
     const Vec still = way * std::max(0.0, by - came);
@@ -1082,13 +1193,31 @@ Sheet Draping::sheet() {
 }
 
 void Draping::begin(double h, const std::vector<char> &freed) {
-    if (!looked || (how ? used > lasts || usedUp(1, used) : used > room))
+    if (!looked || (how ? used > lasts || usedUp(1, used) : used > room)) {
         lookAround();
+        if (!how)
+            gently = gently || std::any_of(close.begin(), close.end(), [&](const Close &one) {
+                if (one.kind == Close::ThreadOnEdge && size_t(one.face) < edges.size())
+                    return surface[size_t(edges[size_t(one.face)].triangle)].next[edges[size_t(one.face)].number] < 0;
+                return one.kind == Close::FaceOnCorner && size_t(one.face) < tips.size() && tips[size_t(one.face)].point;
+            });
+    }
     looked = true;
     if (lost)
         return;
     // One that only has to come to rest is slowed whatever it does; one that is watched, by the air.
     const double slow = std::exp((how ? -0.1 : -1.0) * h);
+    // Once it goes nowhere as a whole it only swings, which would take longer to end than all before
+    // it: that is slowed harder, and harder the longer it goes on. Long cloth swings more slowly,
+    // and is given longer. What still falls or slides must not be held up, or it ends in a heap.
+    double calmer = 1;
+    Vec whole;
+    if (!how) {
+        for (const Vec &one : v)
+            whole += one * (1 / double(v.size()));
+        clock = length(whole) * pulse > 0.05 * length(m_gravity) ? 0 : clock + h;
+        calmer = std::exp(-pulse * std::clamp(clock * pulse - 1, 0.0, 12.0) * h);
+    }
     if (how)
         blow(h);
     double most = 0;
@@ -1100,7 +1229,9 @@ void Draping::begin(double h, const std::vector<char> &freed) {
                 x[i] += v[i] * h;
             continue;
         }
-        v[i] = (v[i] + m_gravity * h) * slow;
+        if (trimmed)
+            continue;
+        v[i] = (whole + (v[i] - whole) * calmer + m_gravity * h) * slow;
         x[i] += v[i] * h;
     }
     const auto hold = [&](const Thread &t) {
@@ -1119,13 +1250,27 @@ void Draping::begin(double h, const std::vector<char> &freed) {
     // one way in each step by turns would leave it trembling.
     // Wind pulls at light cloth many times harder than its weight does, and what
     // moves pushes it: then a pull must go farther in one step.
-    for (int again = 0; again < (how ? 4 : 1); ++again) {
+    // Of cloth that comes to rest a whole line of threads is put right at once, so that it isn't
+    // stretched on its way down and has nothing to crease when that is taken back. What lies in a
+    // heap or a tangle may be kept trembling by it, so one that is caught or takes long goes on
+    // thread by thread, and so does one over the point of a cone, or over the rim of an open sheet,
+    // which has no inside that it could be pushed out of again.
+    gently = gently || !freed.empty() || clock * pulse > 8;
+    const bool byLines = !how && (trimmed || !gently);
+    if (byLines) {
+        for (size_t i = m_cloth.threads.size(); i < threads.size(); ++i)
+            hold(threads[i]);
+        for (const Line &line : lines)
+            straighten(line);
+    }
+    for (int again = 0; again < (how ? 4 : 1) && !byLines; ++again) {
         for (const Thread &t : threads)
             hold(t);
         for (size_t i = m_cloth.threads.size(); i-- > 0;)
             hold(threads[i]);
     }
-    for (const Fold &fold : folds) {
+    for (size_t i = 0; i < folds.size() && !trimmed; ++i) {
+        const Fold &fold = folds[i];
         Vec &a = x[size_t(fold.point[0])], &b = x[size_t(fold.point[1])], &c = x[size_t(fold.point[2])], &d = x[size_t(fold.point[3])];
         const Vec bent = a * fold.part[0] + b * fold.part[1] + c * fold.part[2] + d * fold.part[3];
         // One that was flat needs no root.
@@ -1389,6 +1534,28 @@ double Draping::stretched() const {
     return std::max(*most, 0.0);
 }
 
+double Draping::offLength(double most) const {
+    std::vector<double> off;
+    for (size_t i = 0; i < m_cloth.threads.size(); ++i)
+        if (const Thread &t = threads[i]; t.length > 0)
+            off.push_back(std::abs(length(x[size_t(t.a)] - x[size_t(t.b)]) / t.length - 1));
+    if (off.empty())
+        return 0;
+    const auto at = off.begin() + std::ptrdiff_t(double(off.size() - 1) * most);
+    std::nth_element(off.begin(), at, off.end());
+    return *at;
+}
+
+bool Draping::keepBest() {
+    const double off = offLength(0.999);
+    const int pierced = best.empty() || off < 0.98 * bestOff ? throughSurfaces() : 0;
+    if (best.empty() || (off < 0.98 * bestOff && pierced <= bestPierced))
+        best = x, bestOff = off, bestPierced = pierced, noNearer = 0;
+    else
+        ++noNearer;
+    return noNearer >= 5 || offLength(1) < 0.005;
+}
+
 // How fast the corners of every triangle go, beside the cloth.
 void Draping::pace() {
     facePace.assign(surface.size(), length(drift));
@@ -1553,6 +1720,7 @@ double Draping::speed() const {
 }
 
 constexpr double settlingRate = 480;
+constexpr int mostTrims = 800;
 
 void Draping::startSettling() { setRate(settlingRate); }
 
@@ -1561,7 +1729,7 @@ Settled Draping::settled(double seconds, bool rests, double fastest) const {
     if (is.lost = lost; lost)
         return is;
     is.seconds = seconds, is.rests = rests, is.fastest = fastest;
-    is.stretched = stretched();
+    is.stretched = offLength(0.999);
     is.through = throughSurfaces();
     is.crossed = throughItself();
     is.points = x;
@@ -1683,6 +1851,23 @@ std::vector<Settled> settle(const std::vector<Falling> &all, const Vec &gravity,
         if (all && !tangled())
             break;
     }
+    for (const auto &one : cloths)
+        one->startTrimming();
+    bool right = false;
+    for (int again = 1; again <= mostTrims && !right; ++again) {
+        each(cloths, [&](size_t i) { cloths[i]->begin(h, meeting.freed(int(i))); });
+        meeting.keepApart(h);
+        each(cloths, [&](size_t i) { cloths[i]->lie(h); });
+        meeting.check(h);
+        right = again % 20 == 0;
+        for (size_t i = 0; i < count; ++i) {
+            cloths[i]->finish(h, meeting.pushes(int(i)));
+            if (again % 20 == 0 && !cloths[i]->keepBest())
+                right = false;
+        }
+    }
+    for (const auto &one : cloths)
+        one->takeBest();
     std::vector<Settled> done;
     for (size_t i = 0; i < count; ++i)
         done.push_back(cloths[i]->settled(took[i], still[i], fastest[i]));

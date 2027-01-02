@@ -1143,8 +1143,10 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             said.insert("speed", rounded(settled.fastest));
             words.replace(words.size() - 1, QString("%1 still moves after %2 seconds, and is kept as it was then: drape it again to go on").arg(object.name, number(rounded(settled.seconds))));
         }
-        if (settled.stretched > 0.03)
+        if (settled.stretched > 0.03) {
             said.insert("stretched", rounded(settled.stretched));
+            words << QString("some of its threads are off their length by %1 % and more").arg(rounded(100 * settled.stretched));
+        }
         if (bottom < -100 * made[size_t(i)].size)
             said.insert("fellAway", true), words << QString("nothing stopped %1: put it over something").arg(object.name);
         if (settled.through > 0) {

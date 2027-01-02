@@ -239,7 +239,7 @@ struct Settled {
     double seconds = 0; // How long it took to come to rest, or all it was given.
     bool rests = false;
     double fastest = 0;   // How fast its points still move, as a mean.
-    double stretched = 0; // How much longer its threads are than they were, all but one in a hundred: 0.02 is 2 %.
+    double stretched = 0; // How much of their length its threads are off, all but one in a thousand: 0.02 is 2 %.
     int through = 0;      // How many of its threads go through what it lies on,
     int crossed = 0;      // and through the cloth itself.
     bool lost = false;    // It was thrown too far or too fast to be followed, and has no points.
@@ -264,7 +264,7 @@ struct Flow {
     std::function<bool(int frame, const std::vector<Vec> &points)> done;
 };
 struct Flowed {
-    double stretched = 0; // The most at any frame, as Settled has it.
+    double stretched = 0; // How much longer its threads are than they were, all but one in a hundred, at the worst frame.
     int through = 0, throughAt = 0; // The most threads in something at one frame, and which.
     int crossed = 0, crossedAt = 0;
     int throughFrom = -1, crossedFrom = -1; // The first frame at which it was so, or -1,
