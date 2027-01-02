@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #include "backend.h"
@@ -266,6 +267,124 @@ private slots:
             tell(other, backend, 1);
             QTest::qWait(50 + i * 9);
         }
+    }
+
+    // An edit to something else than what bends keeps the trees of that: the picture
+    // is blurred from the first, and as good as one begun anew.
+    void anEditElsewhereIsBlurredFromTheFirst() {
+        Backend backend;
+        QVERIFY(apply(backend, room + arm + ", {'op': 'hair', 'object': 'Arm', 'strands': 500, 'length': 0.3}]"));
+        backend.setCurrentFrame(24);
+        LiveTrace live;
+        live.setView(through(backend, {48, 36}));
+        tell(live, backend, 0.5);
+        FINISHED(live);
+        QVERIFY(live.blurred());
+        QVector<bool> blurs;
+        connect(&live, &LiveTrace::pictureChanged, this, [&] {
+            if (!live.picture().isNull())
+                blurs << live.blurred();
+        });
+        const auto asNew = [&] {
+            LiveTrace fresh;
+            fresh.setView(through(backend, {48, 36}));
+            tell(fresh, backend, 0.5);
+            [&] { FINISHED(fresh); }();
+            return fresh.picture() == live.picture();
+        };
+        for (const char *edit : {"{'op': 'set', 'object': 'Wall', 'color': '#208040'}", "{'op': 'set', 'object': 'Arm', 'color': '#3060d0'}", "{'op': 'set', 'object': 'Wall', 'position': [0.5, 0, -2]}"}) {
+            blurs.clear();
+            QVERIFY(apply(backend, QByteArray("[") + edit + "]"));
+            backend.setCurrentFrame(24);
+            tell(live, backend, 0.5);
+            FINISHED(live);
+            QVERIFY(!blurs.isEmpty());
+            QVERIFY2(!blurs.contains(false), edit);
+            QVERIFY2(asNew(), edit);
+        }
+        // What bends otherwise does so in the picture, also where it is the same at
+        // the frame.
+        QVERIFY(apply(backend, "[" + moves("Fore", "rotation", "[90, 0, 20]", "[90, 0, -20]").mid(2) + "]"));
+        backend.setCurrentFrame(24);
+        tell(live, backend, 0.5);
+        FINISHED(live);
+        QVERIFY(live.blurred());
+        QVERIFY(asNew());
+    }
+
+    // The points at every time are let go of as their trees are made, and the
+    // trees are found by a number alone for as long as they are there.
+    void whatBendsIsHeldOnce() {
+        Backend backend;
+        QVERIFY(apply(backend, room + arm + "]"));
+        backend.setCurrentFrame(24);
+        const LiveMotion motion = motionOf(backend, 0.5);
+        const PathTrace::SceneCopy still = copyOf(backend);
+        PathTrace::SceneCopy moving = still;
+        PathTrace::Eye eye;
+        PathTrace::addMotion(&moving, &eye, motion.stored, motion.camera, motion.frame, motion.shutter);
+        const auto spent = [](const PathTrace::SceneCopy &scene) { return std::any_of(scene.bodies.cbegin(), scene.bodies.cend(), [](const auto &body) { return body.isSpent(); }); };
+        QVERIFY(!spent(moving));
+        PathTrace::SceneCopy given = moving;
+        PathTrace::Session session(4);
+        QVERIFY(session.takeScene(&given, {}));
+        QVERIFY(spent(given));
+        QVERIFY(session.holdsBends(given));
+        const auto picture = [&] {
+            session.look(ahead, {40, 30}, QColor(10, 200, 30));
+            return session.add(8, {}) ? session.picture(false, {}) : QImage();
+        };
+        const QImage first = picture();
+        QVERIFY(session.setScene(given, {}));
+        QCOMPARE(picture(), first);
+        QVERIFY(session.setScene(moving, {}));
+        QCOMPARE(picture(), first);
+        // Standing still takes their place. What is left of them is never drawn wrong.
+        QVERIFY(session.setScene(still, {}));
+        QVERIFY(!session.holdsBends(given));
+        QVERIFY(picture() != first);
+        QVERIFY(!session.setScene(given, {}));
+        QVERIFY(!session.problem().isEmpty());
+        QVERIFY(session.setScene(moving, {}));
+        QCOMPARE(picture(), first);
+    }
+
+    // The most that is held while what bends is made and made again.
+    void aDenseBendIsHeldInLittleMemory() {
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+        QSKIP("A sanitizer holds more than what is measured.");
+#endif
+        Backend backend;
+        QByteArray profile = "[0, -1.5]";
+        for (int i = 0; i < 240; ++i)
+            profile += QString(", [0.3, %1]").arg(-1.499 + 2.998 * i / 239).toUtf8();
+        QVERIFY(apply(backend, room + ", {'op': 'lathe', 'name': 'Arm', 'segments': 512, 'profile': [" + profile + ", [0, 1.5]]}" + arm.mid(arm.indexOf(", {'op': 'skeleton'")) + "]"));
+        backend.setCurrentFrame(24);
+        const auto megabytes = [](const char *which) {
+            QFile file("/proc/self/status");
+            if (!file.open(QIODevice::ReadOnly))
+                return -1;
+            for (const QByteArray &line : file.readAll().split('\n'))
+                if (line.startsWith(which))
+                    return line.mid(int(std::strlen(which))).simplified().split(' ').first().toInt() / 1024;
+            return -1;
+        };
+        LiveTrace live;
+        live.setView(through(backend, {480, 360}));
+        const auto blurred = [&] { tell(live, backend, 0.5); [&] { QTRY_VERIFY_WITH_TIMEOUT(live.blurred(), 120000); }(); };
+        QFile peak("/proc/self/clear_refs");
+        if (!peak.open(QIODevice::WriteOnly) || peak.write("5") != 1 || !peak.flush())
+            QSKIP("The most memory held can't be counted afresh here.");
+        const int before = megabytes("VmRSS:");
+        blurred();
+        for (const char *color : {"#208040", "#804020"}) {
+            QVERIFY(apply(backend, QString("[{'op': 'set', 'object': 'Wall', 'color': '%1'}]").arg(color).toUtf8()));
+            backend.setCurrentFrame(24);
+            blurred();
+        }
+        const int most = megabytes("VmHWM:") - before;
+        qInfo("%d MB at most", most);
+        QVERIFY2(most < 400, qPrintable(QString("%1 MB").arg(most)));
     }
 
     // Shapes that aren't a primitive's own mesh.

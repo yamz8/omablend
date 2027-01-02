@@ -1,8 +1,11 @@
 #include "pathmotion.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <utility>
 
+#include "backendparts.h"
 #include "course.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -11,6 +14,22 @@
 namespace PathTrace {
 
 using namespace Shutter;
+
+// Everything that may bend at once: how finely one is followed goes by the others
+// as well, so either all of it is as it was or none is.
+struct KnownBends {
+    struct One {
+        int hair;
+        PolyMesh mesh; // At the frame.
+        std::shared_ptr<const HairStrands> strands;
+        std::vector<SceneObject> then; // At each of the times, before leaps are held, without what was made of it.
+        quint64 number = 0;            // Of how it bends, 0 where it turned out not to.
+    };
+    qint64 mostBytes = 0;
+    bool coarse = false;
+    std::vector<double> times;
+    std::vector<One> all;
+};
 
 namespace {
 
@@ -40,6 +59,7 @@ QVector<QMatrix4x4> placesOf(QVector<Stand> steps) {
 struct Bender {
     static constexpr int most = 32;
     int row, hair;
+    size_t at = 0; // Its place among all that may bend.
     PolyMesh mesh; // At the frame.
     std::shared_ptr<const HairStrands> strands;
     // Its shape at times so many of `most` after the opening.
@@ -101,19 +121,80 @@ struct Bender {
     }
 };
 
-void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame, double shutter, qint64 mostBytes, const std::function<bool()> &stopped) {
-    ShutterMoments moments(stored, shownScene(stored, frame), frame, shutter, stopped);
+// Whether an object has the same points at two times, or in two scenes, by what
+// they are made of: as evaluatedMesh() tells it, and hairStrands(). What is cut by
+// or joined with another holds that one's mesh, and is never told to be the same.
+bool madeAlike(const SceneObject &a, const SceneObject &b, int hair) {
+    return a.pieces.isEmpty() && backendparts::sameMade(a, b) && a.kind == b.kind && a.mesh == b.mesh
+        && std::equal(a.parts.cbegin(), a.parts.cend(), b.parts.cbegin(), b.parts.cend(), [](const MaterialPart &one, const MaterialPart &other) { return one.name == other.name; })
+        && (hair < 0 || growsAlike(a, b, hair));
+}
+
+// Gives what bends its number where all of it does as is known.
+bool bendsAsKnown(SceneCopy *copy, const KnownBends &known, const std::vector<Bender> &benders, ShutterMoments &moments, qint64 mostBytes, const std::function<bool()> &stopped) {
+    if (known.mostBytes != mostBytes
+        || !std::equal(benders.cbegin(), benders.cend(), known.all.cbegin(), known.all.cend(),
+                       [](const Bender &a, const KnownBends::One &b) { return a.hair == b.hair && a.strands == b.strands && a.mesh == b.mesh; }))
+        return false;
+    for (size_t i = 0; i < known.times.size(); ++i) {
+        if (stopped())
+            return false;
+        const QVector<SceneObject> then = moments.unheld(known.times[i]);
+        for (size_t k = 0; k < benders.size(); ++k)
+            if (!madeAlike(then[benders[k].row], known.all[k].then[i], benders[k].hair))
+                return false;
+    }
+    for (size_t k = 0; k < benders.size(); ++k)
+        for (SceneCopy::Body &body : copy->bodies)
+            if (body.row == benders[k].row && body.hair == benders[k].hair && !body.grains)
+                body.bend = known.all[k].number;
+    copy->coarseBends = known.coarse;
+    return true;
+}
+
+// False where more than is known would have to be worked out, and isn't to be.
+bool addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame, double shutter, qint64 mostBytes, const std::function<bool()> &stopped, BendMemory *memory) {
+    const std::shared_ptr<const KnownBends> before = memory ? std::exchange(memory->known, nullptr) : nullptr;
+    ShutterMoments moments(stored, shownScene(stored, frame), frame, shutter, stopped, ShutterMoments::Later);
     if (stopped())
-        return;
+        return true;
     std::vector<Bender> benders;
     for (const SceneCopy::Body &body : std::as_const(copy->bodies))
         if (!body.grains && moments.mayBend(body.row) && (benders.empty() || benders.back().row != body.row || benders.back().hair != body.hair)) {
             Bender one;
+            one.at = benders.size();
             one.row = body.row, one.hair = body.hair, one.mesh = body.mesh, one.strands = body.strands;
             benders.push_back(std::move(one));
         }
-    if (benders.empty())
-        return;
+    if (benders.empty()) {
+        if (memory)
+            memory->same = true;
+        return true;
+    }
+    if (before && bendsAsKnown(copy, *before, benders, moments, mostBytes, stopped)) {
+        memory->known = before, memory->same = true;
+        return true;
+    }
+    if (memory && memory->onlyKnown)
+        return false;
+    const auto made = std::make_shared<KnownBends>();
+    made->mostBytes = mostBytes;
+    for (const Bender &one : benders)
+        made->all.push_back({one.hair, one.mesh, one.strands, {}, 0});
+    std::vector<int> rows;
+    for (const Bender &one : benders)
+        rows.push_back(one.row);
+    if (memory)
+        moments.told = [&](double time, const QVector<SceneObject> &then) {
+            made->times.push_back(time);
+            for (size_t i = 0; i < rows.size(); ++i) {
+                SceneObject &kept = made->all[i].then.emplace_back(then[rows[i]]);
+                kept.evaluated = kept.refused = nullptr;
+            }
+        };
+    moments.findLeaps(stopped);
+    if (stopped())
+        return true;
     const auto look = [&](int from, int step) {
         for (int time = from; time <= Bender::most && !stopped(); time += step) {
             const QVector<SceneObject> then = moments.at(double(time) / Bender::most);
@@ -134,7 +215,7 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
         stretches /= 2, copy->coarseBends = true;
     look(0, Bender::most / stretches);
     if (stopped())
-        return;
+        return true;
     const auto tidy = [&] {
         benders.erase(std::remove_if(benders.begin(), benders.end(), [&](const Bender &one) { return !one.followed || one.stands(Bender::most / stretches); }), benders.end());
     };
@@ -149,11 +230,13 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
         }
         look(Bender::most / stretches / 2, Bender::most / stretches);
         if (stopped())
-            return;
+            return true;
         stretches *= 2;
         tidy();
     }
+    static std::atomic<quint64> numbers{0};
     for (Bender &one : benders) {
+        const quint64 number = made->all[one.at].number = ++numbers;
         // As few as say the same.
         one.stretches = stretches;
         const double least = one.least();
@@ -170,17 +253,26 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
                 bends << one.places[time];
         for (SceneCopy::Body &body : copy->bodies)
             if (body.row == one.row && body.hair == one.hair && !body.grains)
-                body.bends = bends, body.sways = sways;
+                body.bends = bends, body.sways = sways, body.bend = number;
     }
+    made->coarse = copy->coarseBends;
+    if (memory)
+        memory->known = made;
+    return true;
 }
 
 } // namespace
 
-void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent, const std::function<bool()> &asked) {
-    if (!(shutter > 0) || !(isAnimated(stored) || hairSways(stored)))
+void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent, const std::function<bool()> &asked,
+               BendMemory *memory) {
+    if (!(shutter > 0) || !(isAnimated(stored) || hairSways(stored))) {
+        if (memory)
+            memory->known = nullptr, memory->same = true;
         return;
+    }
     const auto stopped = [&] { return asked && asked(); };
-    addBends(copy, stored, frame, shutter, mostBent, stopped);
+    if (!addBends(copy, stored, frame, shutter, mostBent, stopped, memory))
+        return;
     const QVector<bool> animated = animatedRows(stored);
     const auto mayMove = [&](int row) { return row >= 0 && row < animated.size() && animated[row]; };
     Times times(stored, frame, shutter);

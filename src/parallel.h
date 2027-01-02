@@ -49,38 +49,3 @@ int inRuns(qsizetype count, qsizetype least, const Work &work) {
             std::rethrow_exception(one);
     return runs;
 }
-
-// The same, over and over: work(begin, end, round) for every round, none of
-// them begun before the whole of the one before is done. The threads are made
-// once for all the rounds, as to make them takes longer than a short round. What
-// it does must not throw. Returns how many threads it took beside this one.
-//
-// Each run is done by whichever thread comes first, so that one the system has
-// put aside, as it does when others want the processors, holds nobody up.
-template <typename Work>
-int inRounds(qsizetype count, qsizetype least, int rounds, const Work &work) {
-    const int runs = int(std::clamp<qsizetype>(count / std::max<qsizetype>(least, 1), 1, mostRuns()));
-    const qint64 all = qint64(runs) * rounds;
-    // Of all the runs of all the rounds, one after another.
-    std::atomic<qint64> next{0}, done{0};
-    inRuns(runs, 1, [&](qsizetype, qsizetype, int) {
-        int asked = 0;
-        for (qint64 at = next.load(); at < all;) {
-            const qint64 round = at / runs, run = at % runs;
-            if (done.load(std::memory_order_acquire) < round * runs) {
-                if (++asked > 200)
-                    std::this_thread::yield();
-                at = next.load();
-                continue;
-            }
-            // Another that took it meanwhile leaves the one after it in at.
-            if (!next.compare_exchange_weak(at, at + 1))
-                continue;
-            work(count * run / runs, count * (run + 1) / runs, int(round));
-            done.fetch_add(1, std::memory_order_release);
-            asked = 0;
-            at = next.load();
-        }
-    });
-    return runs - 1;
-}

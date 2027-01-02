@@ -1041,6 +1041,14 @@ bool setHairRate(QVector<SceneObject> *objects, int fps) {
     return news;
 }
 
+bool growsAlike(const SceneObject &a, const SceneObject &b, int which) {
+    if (which >= a.hairs.size() || which >= b.hairs.size())
+        return false;
+    const Hair &hair = a.hairs[which];
+    return hair.sameShape(b.hairs[which]) && restScale(a) == restScale(b) && a.material.shading == b.material.shading && downFor(hair, a) == downFor(hair, b)
+        && airFor(hair, a) == airFor(hair, b);
+}
+
 QMatrix4x4 hairPlace(const SceneObject &object) {
     const QVector3D rest = restScale(object);
     const auto share = [](float now, float then) { return then == 0 ? 0 : now / then; };

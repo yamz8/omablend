@@ -28,9 +28,18 @@ class ShutterMoments {
 public:
     // stored is the scene as it is stored, shown as it shows at the frame.
     // Once stopped, asked while it is made, says true, it is made no further and
-    // of no use.
+    // of no use. Finding the leaps of a shape takes making it many times, and may
+    // be left to findLeaps().
+    enum Leaps { Found, Later };
     ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter,
-                   const std::function<bool()> &stopped = {});
+                   const std::function<bool()> &stopped = {}, Leaps leaps = Found);
+    // To be called before at() where it was left.
+    void findLeaps(const std::function<bool()> &stopped);
+
+    // The scene at a time with no shape held at a leap, and with none worked out.
+    QVector<SceneObject> unheld(double time);
+    // Told of every such scene that what is found out goes by, if it is set.
+    std::function<void(double time, const QVector<SceneObject> &scene)> told;
 
     // The scene at a time from 0, the opening, to 1, the closing.
     QVector<SceneObject> at(double time);
@@ -51,8 +60,6 @@ private:
     struct Span {
         double from = 0, to = 1;
     };
-    void findSpans(const std::function<bool()> &stopped);
-    QVector<SceneObject> unheld(double time);
 
     QVector<SceneObject> m_stored, m_shown;
     double m_frame, m_shutter;
@@ -60,6 +67,10 @@ private:
     std::map<int, Shutter::Course> m_courses; // Of the rows that go anywhere.
     std::map<int, Span> m_spans;              // Of those with a shape that jumps.
     QVector<bool> m_reshaped;                 // Whose shape is another at some time.
+    QVector<int> m_mayLeap;                   // Those of them whose shape may jump.
+    // Scenes with shapes that were worked out to find leaps, until at() is asked
+    // for their times, as it mostly is.
+    std::map<double, QVector<SceneObject>> m_made;
 };
 
 // How many moments make a smear that long look smooth, and 0 for one too short

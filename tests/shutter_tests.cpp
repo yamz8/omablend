@@ -543,6 +543,87 @@ private slots:
         }
     }
 
+    // What bends as it did in the scene before is told so without working out its
+    // shape again, and nothing else is.
+    void whatBendsTheSameIsKnown_data() {
+        QTest::addColumn<QString>("scene");
+        QTest::addColumn<QString>("edit");
+        QTest::addColumn<bool>("known");
+        const QString fur = ", {'op':'hair','object':'Arm','name':'Fur','strands':200,'length':0.4,'wind':[1,0,0]}";
+        const QString furry = room + arm + fur + ball + "]", recipe = room + row.arg("frame", "if(now > 24.1, 5, 3)", "now * 2") + ball + "]";
+        const auto add = [](const char *name, const QString &scene, const QString &edit, bool known) { QTest::newRow(name) << scene << "[" + edit + "]" << known; };
+        add("another's colour", furry, "{'op':'set','object':'Ball','color':'#00ff00'}", true);
+        add("another's place", furry, "{'op':'set','object':'Ball','position':[1,1,0]}", true);
+        add("its own colour", furry, "{'op':'set','object':'Arm','color':'#00ff00'}", true);
+        add("its hair's colour", furry, "{'op':'hair','object':'Arm','name':'Fur','color':'#00ff00'}", true);
+        add("another beside a recipe", recipe, "{'op':'set','object':'Ball','color':'#00ff00'}", true);
+        // It is bent the same at the frame, and otherwise before and after.
+        add("its bone's way", furry, moves("Fore", "rotation", "[90,0,50]", "[90,0,-50]").mid(2), false);
+        add("its hair's length", furry, "{'op':'hair','object':'Arm','name':'Fur','length':0.3}", false);
+        add("its hair's wind", furry, "{'op':'hair','object':'Arm','name':'Fur','wind':[2,0,0]}", false);
+        add("its own place", furry, "{'op':'set','object':'Arm','position':[0.5,0,0]}", false);
+        add("one more that bends", furry, row.arg("frame", "3", "now * 2").mid(2), false);
+        add("its recipe", recipe, "{'op':'remove','object':'Row'}, " + row.arg("frame", "if(now > 24.1, 5, 3)", "now * 3").mid(2), false);
+    }
+    void whatBendsTheSameIsKnown() {
+        QFETCH(QString, scene);
+        QFETCH(QString, edit);
+        QFETCH(bool, known);
+        Backend backend;
+        QString why;
+        QVERIFY2(apply(backend, scene, &why), qPrintable(why));
+        const auto follow = [&](PathTrace::BendMemory *memory) {
+            backend.setCurrentFrame(24);
+            PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(backend.objects(), backend.environment());
+            PathTrace::Eye eye;
+            PathTrace::addMotion(&copy, &eye, backend.storedObjects(), rowOf(backend.objects(), "Eye"), 24, 0.5, PathTrace::mostBent, {}, memory);
+            return copy;
+        };
+        PathTrace::BendMemory memory;
+        const PathTrace::SceneCopy before = follow(&memory);
+        QVERIFY(memory.known && !memory.same);
+        QVERIFY(std::any_of(before.bodies.cbegin(), before.bodies.cend(), [](const auto &one) { return one.bend && !one.isSpent(); }));
+        QVERIFY2(apply(backend, edit, &why), qPrintable(why));
+        PathTrace::BendMemory asked{memory.known, true, false};
+        const PathTrace::SceneCopy after = follow(&asked), anew = follow(nullptr);
+        QCOMPARE(asked.same, known);
+        if (!known) {
+            // It is worked out where it may be, and is then another.
+            asked = {memory.known, false, false};
+            const PathTrace::SceneCopy made = follow(&asked);
+            QVERIFY(!asked.same && asked.known && asked.known != memory.known);
+            for (qsizetype i = 0; i < made.bodies.size(); ++i) {
+                QCOMPARE(made.bodies[i].bends, anew.bodies[i].bends);
+                QVERIFY(!made.bodies[i].isSpent());
+            }
+            return;
+        }
+        // And it is true: worked out again it is the same.
+        QCOMPARE(after.bodies.size(), before.bodies.size());
+        for (qsizetype i = 0; i < after.bodies.size(); ++i) {
+            QCOMPARE(after.bodies[i].bend, before.bodies[i].bend);
+            QVERIFY(!after.bodies[i].bend || after.bodies[i].isSpent());
+            QCOMPARE(after.bodies[i].during, anew.bodies[i].during);
+            QCOMPARE(anew.bodies[i].bends, before.bodies[i].bends);
+            QCOMPARE(anew.bodies[i].sways.size(), before.bodies[i].sways.size());
+            for (qsizetype k = 0; k < anew.bodies[i].sways.size(); ++k)
+                QVERIFY(anew.bodies[i].sways[k]->points == before.bodies[i].sways[k]->points);
+        }
+    }
+
+    // A skin is made at many times to find whether it leaps, and not once more for
+    // what is asked of it then.
+    void aShapeIsMadeOnceForATime() {
+        Backend backend;
+        QVERIFY(apply(backend, room + arm + "]"));
+        backend.setCurrentFrame(24);
+        ShutterMoments moments(backend.storedObjects(), backend.objects(), 24, 0.5);
+        const QVector<SceneObject> then = moments.at(0.25);
+        const SceneObject &bent = then[rowOf(then, "Arm")];
+        QVERIFY(!bent.posed.isEmpty());
+        QVERIFY(bent.evaluated && bent.evaluated->holdsFor(bent));
+    }
+
     // The traced picture of what bends is the mean of traced stills of it, also of
     // its own light, its hair and where it moves meanwhile. Nothing is brighter
     // than a picture shows, or the stills would say less than the light is.

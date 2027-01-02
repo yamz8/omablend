@@ -32,6 +32,11 @@ public:
     // Either way there is no scene until it is called again, which goes on
     // from the trees that were finished.
     bool setScene(const SceneCopy &scene, const Stopped &stopped);
+    // The same, and uses it up: what bends has its number left and no points, so
+    // they aren't held beside the trees they become, whether it was stopped or not.
+    bool takeScene(SceneCopy *scene, const Stopped &stopped);
+    // Whether the trees are here of all that has only its number left.
+    bool holdsBends(const SceneCopy &scene) const;
     // Begins a picture. Needs a scene.
     void look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view = {}, bool halo = false, double haloTimes = 1);
     // Adds so many paths to each pixel. False when it was stopped: the next

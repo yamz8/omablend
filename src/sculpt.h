@@ -94,6 +94,9 @@ public:
     // The first of the surface a ray meets; way is of length 1.
     Hit first(const QVector3D &from, const QVector3D &way) const;
     Hit nearest(const QVector3D &point) const;
+    // The same, for one close to where another was found: the search is over
+    // sooner, as it needn't go farther than that.
+    Hit nearest(const QVector3D &point, const Hit &neighbour) const;
     // A smooth line through these points, in steps short enough for a stroke of
     // this radius, laid on the surface.
     QVector<QVector3D> along(const QVector<QVector3D> &points, float radius) const;
@@ -115,6 +118,8 @@ public:
     // find, stay as they were before the stroke until finish(), which leaves
     // just what apply() of the whole would.
     void begin(const Stroke &stroke);
+    // Makes the copies the first stroke would otherwise have to wait for.
+    void ready();
     // The points that show elsewhere, or are held otherwise, than before.
     std::vector<int> extend(const QVector<QVector3D> &places, const QVector<float> &pressure = {}, const QVector3D &move = {});
     std::vector<int> finish(Result *result = nullptr);
@@ -148,6 +153,7 @@ private:
 
     std::vector<Path> pathsOf(const Stroke &stroke) const;
     std::vector<int> leavesNear(const std::vector<Path> &paths, float radius, size_t fromPiece) const;
+    Hit nearestWithin(const QVector3D &point, float least) const;
     void wake(const std::vector<int> &leaves);
     void orient(Path *path, const Stroke &stroke, size_t from) const;
     float bluntness(const Stroke &stroke) const;

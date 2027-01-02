@@ -28,9 +28,12 @@ bool layoutFits(const PolyMesh &mesh, const QVector<QVector<QVector2D>> &given) 
     return true;
 }
 
-// Many small blocks take longer to draw than a few, and a large one longer to
-// send: this is about the quickest of both.
-constexpr int trianglesInABlock = 40000;
+// Each block is drawn by itself, which takes the graphics driver longer the more
+// there are, and a large one takes longer to send. At two million triangles
+// under a brush a frame took 23 ms with 272 blocks and 11 with 56; eight million
+// went no faster in more. So the grid they are in has at most four cells a side.
+constexpr int trianglesInABlock = 130000;
+constexpr double mostCells = 4;
 
 QVector3D least(const QVector3D &a, const QVector3D &b) { return {qMin(a.x(), b.x()), qMin(a.y(), b.y()), qMin(a.z(), b.z())}; }
 QVector3D most(const QVector3D &a, const QVector3D &b) { return {qMax(a.x(), b.x()), qMax(a.y(), b.y()), qMax(a.z(), b.z())}; }
@@ -74,6 +77,13 @@ void layOutFloats(QQuick3DGeometry *geometry, int plain, bool shaded) {
 // A scale that mirrors turns a surface inside out: its triangles would show
 // their backs, which are lit from the wrong side.
 bool mirrors(const QVector3D &scale) { return scale.x() * scale.y() * scale.z() < 0; }
+
+// One triangle's corners where they are sent from, wound as indexBytes() does.
+void putTriangle(quint32 *to, int a, int b, int c, bool mirrored) {
+    to[0] = quint32(a);
+    to[1] = quint32(mirrored ? c : b);
+    to[2] = quint32(mirrored ? b : c);
+}
 
 // The triangles' corners as they are sent, wound the other way when mirrored.
 QByteArray indexBytes(QVector<quint32> order, bool mirrored) {
@@ -174,10 +184,29 @@ void MeshGeometry::dropBlocks() {
         block.geometry->deleteLater();
 }
 
+// Keeps that a block has a position, and at which place.
+void MeshGeometry::isIn(int number, int position, int place) {
+    m_placeInBlock[size_t(position)] = place;
+    int &of = m_blockOfPosition[size_t(position)];
+    if (of == noBlock) {
+        of = number;
+    } else if (of >= 0 && of != number) {
+        m_shared.push_back({of, number});
+        of = someBlocks + 1 - int(m_shared.size());
+    } else if (of <= someBlocks && !m_shared[size_t(someBlocks - of)].contains(number)) {
+        m_shared[size_t(someBlocks - of)].append(number);
+    }
+}
+
 // Its triangles' corners, numbered within the block.
 void MeshGeometry::fill(int number, const Mesh &surface) {
+    ++m_filled;
     Block &block = m_blocks[size_t(number)];
     QVector<int> &own = block.positions;
+    // One it has no more mustn't be looked for where it was.
+    for (int place : std::as_const(own))
+        if (m_blockOfPosition[size_t(place)] == number)
+            m_blockOfPosition[size_t(place)] = noBlock;
     own.clear();
     m_seen.resize(size_t(surface.positions.size()));
     for (int triangle : std::as_const(block.triangles))
@@ -186,18 +215,11 @@ void MeshGeometry::fill(int number, const Mesh &surface) {
                 own << place;
     std::sort(own.begin(), own.end());
     m_blockOfPosition.resize(size_t(surface.positions.size()), noBlock);
+    m_placeInBlock.resize(size_t(surface.positions.size()));
     // Each one's number within the block, for as long as it takes.
     for (int i = 0; i < own.size(); ++i) {
         m_seen[size_t(own.at(i))] = i;
-        int &of = m_blockOfPosition[size_t(own.at(i))];
-        if (of == noBlock) {
-            of = number;
-        } else if (of >= 0 && of != number) {
-            m_shared.push_back({of, number});
-            of = someBlocks + 1 - int(m_shared.size());
-        } else if (of <= someBlocks && !m_shared[size_t(someBlocks - of)].contains(number)) {
-            m_shared[size_t(someBlocks - of)].append(number);
-        }
+        isIn(number, own.at(i), i);
     }
     QVector<quint32> order;
     order.reserve(block.triangles.size() * 3);
@@ -224,19 +246,86 @@ void MeshGeometry::place(const Block &block, const Mesh &surface) {
     block.geometry->update();
 }
 
+// Which of a block's positions this one is, or -1 for one it hasn't.
+int MeshGeometry::placeIn(int number, int position) const {
+    const int of = size_t(position) < m_blockOfPosition.size() ? m_blockOfPosition[size_t(position)] : noBlock;
+    if (of == number)
+        return m_placeInBlock[size_t(position)];
+    if (of > someBlocks)
+        return -1;
+    const QVector<int> &own = m_blocks[size_t(number)].positions;
+    const auto at = std::lower_bound(own.cbegin(), own.cend(), position);
+    return at != own.cend() && *at == position ? int(at - own.cbegin()) : -1;
+}
+
+// Only these of its triangles, which are all that have other corners. A face
+// that bends is cut along its other diagonal, and has the positions it had, or
+// where it is now creased one that was just made, which goes behind the others.
+// False when one has another position the block hasn't.
+bool MeshGeometry::recut(int number, const std::vector<int> &triangles, const Mesh &surface) {
+    Block &block = m_blocks[size_t(number)];
+    std::vector<int> made;
+    for (int triangle : triangles)
+        for (int k = 0; k < 3; ++k)
+            if (const int position = int(surface.indices.at(qsizetype(triangle) * 3 + k)); placeIn(number, position) < 0)
+                made.push_back(position);
+    if (!made.empty()) {
+        std::sort(made.begin(), made.end());
+        made.erase(std::unique(made.begin(), made.end()), made.end());
+        if (made.front() < block.positions.last())
+            return false;
+        m_blockOfPosition.resize(size_t(surface.positions.size()), noBlock);
+        m_placeInBlock.resize(size_t(surface.positions.size()));
+        QByteArray vertices = block.geometry->vertexData();
+        block.geometry->setVertexData(QByteArray());
+        const qsizetype at = vertices.size();
+        vertices.resize(at + qsizetype(made.size()) * floatsIn(surface) * qsizetype(sizeof(float)));
+        auto *out = reinterpret_cast<float *>(vertices.data() + at);
+        QVector3D low = block.geometry->boundsMin(), high = block.geometry->boundsMax();
+        for (int position : made) {
+            isIn(number, position, int(block.positions.size()));
+            block.positions << position;
+            out = write(out, surface, position);
+            low = least(low, surface.positions.at(position));
+            high = most(high, surface.positions.at(position));
+        }
+        block.geometry->setVertexData(vertices);
+        block.geometry->setBounds(low, high);
+    }
+    std::vector<int> corners;
+    corners.reserve(triangles.size() * 3);
+    for (int triangle : triangles)
+        for (int k = 0; k < 3; ++k)
+            corners.push_back(placeIn(number, int(surface.indices.at(qsizetype(triangle) * 3 + k))));
+    QByteArray indices = block.geometry->indexData();
+    // Given back below: holding the only copy saves making another.
+    block.geometry->setIndexData(QByteArray());
+    auto *all = reinterpret_cast<quint32 *>(indices.data());
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        // A block has its triangles in order.
+        const qsizetype at = std::lower_bound(block.triangles.cbegin(), block.triangles.cend(), triangles[i]) - block.triangles.cbegin();
+        putTriangle(all + at * 3, corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2], mirrors(m_scale));
+    }
+    block.geometry->setIndexData(indices);
+    block.geometry->update();
+    return true;
+}
+
 // Only these of its positions, which are all that changed.
-void MeshGeometry::mend(const Block &block, const std::vector<int> &places, const Mesh &surface) {
+void MeshGeometry::mend(int number, const std::vector<int> &places, const Mesh &surface) {
+    const Block &block = m_blocks[size_t(number)];
     QByteArray vertices = block.geometry->vertexData();
     // Given back below: holding the only copy saves making another.
     block.geometry->setVertexData(QByteArray());
     auto *all = reinterpret_cast<float *>(vertices.data());
+    const int floats = floatsIn(surface);
     QVector3D low = block.geometry->boundsMin(), high = block.geometry->boundsMax();
     for (int i : places) {
         // One that no triangle uses any more is in no block either.
-        const auto at = std::lower_bound(block.positions.cbegin(), block.positions.cend(), i);
-        if (at == block.positions.cend() || *at != i)
+        const int at = placeIn(number, i);
+        if (at < 0)
             continue;
-        write(all + (at - block.positions.cbegin()) * floatsIn(surface), surface, i);
+        write(all + qsizetype(at) * floats, surface, i);
         low = least(low, surface.positions.at(i));
         high = most(high, surface.positions.at(i));
     }
@@ -257,7 +346,7 @@ void MeshGeometry::drawBlocks(const Mesh &surface) {
     // By which cell of a grid over the mesh a triangle is in, as EditBlocks.
     const QVector3D size = high - low;
     const float widest = qMax(size.x(), qMax(size.y(), size.z()));
-    const float cells = float(std::clamp(std::sqrt(double(count) / trianglesInABlock), 2.0, 12.0));
+    const float cells = float(std::clamp(std::sqrt(double(count) / trianglesInABlock), 2.0, mostCells));
     int across[3];
     for (int k = 0; k < 3; ++k)
         across[k] = widest > 0 ? qMax(1, int(std::ceil(cells * size[k] / widest - 1e-4f))) : 1;
@@ -278,7 +367,11 @@ void MeshGeometry::drawBlocks(const Mesh &surface) {
         m_blocks[size_t(block)].triangles << triangle;
         m_blockOf[size_t(triangle)] = block;
     }
-    m_blockOfPosition.assign(size_t(surface.positions.size()), noBlock);
+    const size_t positions = size_t(surface.positions.size()), room = positions + positions / 16;
+    m_blockOfPosition.assign(positions, noBlock);
+    // For those that are made as it changes, so that no step of a brush waits for a copy.
+    for (std::vector<int> *each : {&m_blockOfPosition, &m_placeInBlock, &m_seen})
+        each->reserve(room);
     m_shared.clear();
     for (size_t b = 0; b < m_blocks.size(); ++b)
         fill(int(b), surface);
@@ -289,9 +382,12 @@ void MeshGeometry::drawBlocks(const Mesh &surface) {
 
 // Only the blocks with a triangle or a position the live surface changed.
 void MeshGeometry::followBlocks(const Mesh &surface) {
-    std::vector<char> renumber(m_blocks.size(), 0);
+    std::vector<std::vector<int>> triangles(m_blocks.size());
     for (int triangle : m_live.changedTriangles())
-        renumber[size_t(m_blockOf[size_t(triangle)])] = 1;
+        triangles[size_t(m_blockOf[size_t(triangle)])].push_back(triangle);
+    std::vector<char> renumber(m_blocks.size(), 0);
+    for (size_t b = 0; b < m_blocks.size(); ++b)
+        renumber[b] = !triangles[b].empty() && !recut(int(b), triangles[b], surface);
     std::vector<std::vector<int>> places(m_blocks.size());
     for (int i : m_live.changedPositions()) {
         const int of = size_t(i) < m_blockOfPosition.size() ? m_blockOfPosition[size_t(i)] : noBlock;
@@ -311,7 +407,7 @@ void MeshGeometry::followBlocks(const Mesh &surface) {
         if (renumber[b])
             fill(int(b), surface);
         else if (!places[b].empty())
-            mend(m_blocks[b], places[b], surface);
+            mend(int(b), places[b], surface);
 }
 
 void MeshGeometry::setMesh(const QVariant &value) {
@@ -442,8 +538,16 @@ void MeshGeometry::showChanges(const Mesh &surface, qsizetype before) {
         high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
     }
     setVertexData(vertices);
-    if (m_live.indicesChanged())
-        setIndexData(indexBytes(surface.indices, mirrors(m_scale)));
+    if (m_live.indicesChanged()) {
+        QByteArray indices = indexData();
+        setIndexData(QByteArray());
+        auto *corners = reinterpret_cast<quint32 *>(indices.data());
+        for (int triangle : m_live.changedTriangles()) {
+            const quint32 *from = surface.indices.constData() + qsizetype(triangle) * 3;
+            putTriangle(corners + qsizetype(triangle) * 3, int(from[0]), int(from[1]), int(from[2]), mirrors(m_scale));
+        }
+        setIndexData(indices);
+    }
     // Never drawn in: a little too large does no harm.
     setBounds(low, high);
     update();
@@ -486,6 +590,7 @@ void MeshGeometry::rebuild() {
                 m_uvs += face;
         }
         m_live.update(m_mesh, m_shading, m_uvs);
+        m_live.ready();
         m_isLive = true;
         draw(m_live.drawn());
         return;
