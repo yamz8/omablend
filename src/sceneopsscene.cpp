@@ -104,7 +104,7 @@ bool applyCollection(Run &run, const QJsonObject &op, Outcome *outcome, QString 
                 return false;
             }
     QString up;
-    if (op.value("in").isString() && (up = run.needGroup(op.value("in").toString(), "in", error)).isEmpty())
+    if (op.value("in").isString() && (up = run.groupToFill(op.value("in").toString(), "in", error)).isEmpty())
         return false;
     QVector<int> ids;
     if (op.contains("objects") && !run.resolveAll(op.value("objects").toArray(), "objects", &ids, error))
@@ -121,7 +121,7 @@ bool applyCollection(Run &run, const QJsonObject &op, Outcome *outcome, QString 
     const bool make = key.isEmpty();
     // A path makes its last part, in the one the rest of it names.
     if (const qsizetype slash = name.lastIndexOf('/'); make && slash > 0 && !op.contains("in")) {
-        if ((up = run.needGroup(name.left(slash), "name", error)).isEmpty())
+        if ((up = (removing || op.contains("rename") ? run.needGroup(name.left(slash), "name", error) : run.groupToFill(name.left(slash), "name", error))).isEmpty())
             return false;
         name = name.mid(slash + 1).trimmed();
     }

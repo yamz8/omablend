@@ -745,6 +745,36 @@ private slots:
         QCOMPARE(cloth.position, QVector3D(0, 1.05f, 0));
     }
 
+    // All that hangs over a table's rim pulls at the few threads that go over it. Each keeps its
+    // length, and the cloth comes to rest however fine it is.
+    void drapedClothKeepsItsLength() {
+        constexpr int sides = 32;
+        constexpr double radius = 0.6, under = 0.71, upper = 0.75;
+        std::vector<Vec> corners;
+        for (int i = 0; i < sides; ++i) {
+            const auto at = [&](int k, double y) { return Vec{radius * std::cos(k * 2 * M_PI / sides), y, radius * std::sin(k * 2 * M_PI / sides)}; };
+            for (const Vec &corner : {Vec{0, upper, 0}, at(i + 1, upper), at(i, upper), Vec{0, under, 0}, at(i, under), at(i + 1, under),
+                                      at(i, under), at(i, upper), at(i + 1, upper), at(i, under), at(i + 1, upper), at(i + 1, under)})
+                corners.push_back(corner);
+        }
+        Cloth cloth = sheet(40, 1.6, 0.8);
+        cloth.thickness = 0.008;
+        const Settled settled = settle(cloth, {corners}, {0, -9.81, 0}, 12);
+        QVERIFY(!settled.lost && settled.rests);
+        QCOMPARE(settled.through, 0);
+        QCOMPARE(settled.crossed, 0);
+        double worst = 0, low = 9;
+        for (const auto &thread : cloth.threads) {
+            const double is = length(settled.points[size_t(thread[0])] - settled.points[size_t(thread[1])]);
+            const double was = length(cloth.points[size_t(thread[0])] - cloth.points[size_t(thread[1])]);
+            worst = std::max(worst, std::abs(is / was - 1));
+        }
+        for (const Vec &p : settled.points)
+            low = std::min(low, p.y);
+        QVERIFY2(worst < 0.015, qPrintable(QString("a thread is off its length by %1").arg(worst)));
+        QVERIFY2(low > 0.2 && low < 0.3, qPrintable(QString::number(low)));
+    }
+
     // What slides off an edge whips its corners round: over something of many small faces that
     // was given up as thrown about.
     void slidesOffWhatHasManyFaces() {

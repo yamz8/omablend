@@ -129,7 +129,8 @@ make the file fail to check.
 
 ## Checking a file
 
-`omablend check scene.omablend --json` validates the file and lists
+`omablend check scene.omablend --json` validates the file and lists, after
+`ok` and `warnings` (a field that does nothing, a mesh that is inside out), a line each,
 its objects, each with its transform and colour; a mesh with its vertex and
 face counts and its `metallic`, `roughness`, `emission` and `shading`; a
 light with `light` (`strength`, `shadows`, and a spot's `angle`); a camera

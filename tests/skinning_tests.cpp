@@ -162,6 +162,16 @@ private slots:
         QCOMPARE(weightOf(result.weights, rings * around, 1), 1.0f);
     }
 
+    // A heel is as near to where the shin ends as to where the foot begins. It is the foot's.
+    void aHeelGoesWithTheFoot() {
+        const int around = 16, rings = 26;
+        const PolyMesh mesh = tube(0.1f, -0.1f, 1, around, rings);
+        const WeightResult result = automaticWeights(mesh, {{{0, 1, 0}, {0, 0, 0}}, {{0, 0, 0}, {0, -0.02f, 0.09f}}});
+        for (qsizetype p = 0; p < mesh.vertices.size(); ++p)
+            if (mesh.vertices[p].y() < -0.05f)
+                QVERIFY2(weightOf(result.weights, int(p), 1) > 0.7f, qPrintable(QString("%1 %2: %3").arg(mesh.vertices[p].y()).arg(mesh.vertices[p].z()).arg(weightOf(result.weights, int(p), 1))));
+    }
+
     // On an endless tube the warmth is w'' = 4 (w - p) / r^2, whose answer is
     // 1 - exp(-2 y / r) / 2 above the joint.
     void theWarmthIsWhatTheEquationSays() {

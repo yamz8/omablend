@@ -259,6 +259,34 @@ private slots:
         QCOMPARE(backend.collections().size(), 2);
     }
 
+    // What is to go in a collection there isn't one of has it made, and says so. A name that is
+    // likely a slip for another is refused, and one told apart by its number is no slip.
+    void oneThatIsNamedIsMade() {
+        Backend backend;
+        QJsonArray results;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Table', 'collection': 'House / Kitchen'},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Chair', 'collection': 'Kitchen'},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Seat 1', 'collection': 'Front row 1'},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Seat 2', 'collection': 'Front row 2'},"
+                              "{'op': 'collection', 'name': 'Shed', 'in': 'Garden'}]", &results), QString());
+        const QVector<SceneObject> &objects = backend.storedObjects();
+        QCOMPARE(collectionPath(backend.collections(), objects[0].collection), "House / Kitchen");
+        QCOMPARE(objects[1].collection, objects[0].collection);
+        QCOMPARE(collectionPath(backend.collections(), objects[3].collection), "Front row 2");
+        QCOMPARE(backend.collections().size(), 6);
+        const QJsonArray said = results[0].toObject().value("said").toArray();
+        QCOMPARE(said.size(), 2);
+        QVERIFY(said[1].toString().contains("House / Kitchen"));
+        QVERIFY(!results[1].toObject().contains("said"));
+        const QString slip = run(backend, "[{'op': 'set', 'object': 'Chair', 'collection': 'Kichen'}]");
+        QVERIFY2(slip.contains("Did you mean \"Kitchen\"?"), qPrintable(slip));
+        QCOMPARE(run(backend, "[{'op': 'set', 'object': 'Chair', 'collection': 'Attic'}]"), QString());
+        // What only reads one still needs it to be there, and so does a lasting id.
+        QVERIFY(!run(backend, "[{'op': 'set', 'objects': [{'collection': 'Cellar'}], 'color': '#ff0000'}]").isEmpty());
+        QVERIFY(!run(backend, "[{'op': 'set', 'object': 'Chair', 'collection': '#nosuch'}]").isEmpty());
+        QCOMPARE(backend.collections().size(), 7);
+    }
+
     // One collection is exported alone, still moved by what is outside it.
     void oneIsExportedAlone() {
         Backend backend;
