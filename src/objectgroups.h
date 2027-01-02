@@ -49,6 +49,9 @@ public:
     int count() const { return m_count; }
     const Entry &at(int i) const { return reinterpret_cast<const Entry *>(m_data.constData())[i]; }
     void put(const std::vector<Entry> &entries);
+    // The same of entries that lie in the bytes as they would in a list, which
+    // needn't be copied, as very many of them are best not.
+    void put(const QByteArray &entries);
 
 signals:
     void countChanged();

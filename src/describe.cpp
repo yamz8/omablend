@@ -356,6 +356,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     QVector<int> every(count);
     std::iota(every.begin(), every.end(), 0);
     const QVector<Shape> shapes = shapesOf(shown, every);
+    ParticlesDrawn particlesDrawn;
 
     QHash<QString, int> meshUsers, materialUsers;
     for (const SceneObject &object : stored)
@@ -565,7 +566,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (!object.hairs.isEmpty())
             entry.insert("hair", hairJson(object));
         if (!object.particles.isEmpty())
-            entry.insert("particles", particlesJson(stored, row, timing, frame));
+            entry.insert("particles", particlesJson(stored, shown, row, timing, frame, &particlesDrawn));
         if (shape.mesh) {
             QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                  {"metallic", typed(object.material.metallic)},

@@ -125,7 +125,8 @@ constexpr int maxParticleSets = 8;           // On one object.
 constexpr int maxParticles = 1000000;        // Of one set alive at once, those born of them included.
 constexpr int maxBornAtEach = 1000;         // Of a splash or a burst.
 constexpr double maxTrailRate = 10000;       // A second, behind each.
-constexpr int maxShownParticles = 200000;    // Of one set, in the window and the plain render.
+constexpr int maxShownParticles = 200000;    // Of one set, in the window, which draws them again at each move.
+constexpr int maxDrawnParticles = 4000000;   // Of a whole scene, in the plain render.
 constexpr int maxTracedCopies = 1000000;
 
 // As the file and the operation have it: only what isn't as it starts.

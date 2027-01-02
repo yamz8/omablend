@@ -72,7 +72,9 @@ public:
     // Whether it can be for this cloud with nothing made anew.
     bool isFor(const ParticleCloud &cloud) const { return m_shape == shapeOf(cloud.look.look); }
     // ahead is how many seconds each has gone straight on since.
-    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles, double ahead = 0);
+    // Of more than most, about so many stand for all: as much is covered by
+    // them, and hidden behind them where they are smoke.
+    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype most, double ahead = 0);
     static QString shapeOf(Particles::Look look);
 
 signals:
@@ -84,6 +86,7 @@ private:
     InstanceTable *m_table;
     ParticleCloud m_cloud;
     double m_ahead = 0;
+    qsizetype m_most = 0;
     QVariantMap m_object;
     QVariantList m_softBox;
     bool m_rough = false;
@@ -114,13 +117,19 @@ public:
     bool working() const { return m_working; }
     QList<QObject *> groups() const { return QList<QObject *>(m_groups.cbegin(), m_groups.cend()); }
 
-    // A sentence where a scene has more at its frame than are drawn, or none.
-    static QString notAllDrawn(const Backend &backend);
+    // A sentence where a scene has more at its frame than a plain render draws,
+    // or none, and how many more.
+    static QString notAllDrawn(const Backend &backend, qint64 *leftOut = nullptr);
+    // How many of each of a scene's clouds are drawn at most, in the window or
+    // in a plain render.
+    static std::vector<qsizetype> mostDrawn(const std::vector<ParticleCloud> &clouds, const QVector<SceneObject> &shown, bool window);
 
     // Milliseconds at a time.
     static constexpr int slice = 25;
     // About as many triangles as a graphics card of its time turns at ease.
     static constexpr qsizetype mostTriangles = 24000000;
+    // And in a render, which may take some seconds.
+    static constexpr qsizetype mostTrianglesDrawn = 96000000;
 
 signals:
     void sceneChanged();

@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -757,14 +758,157 @@ private slots:
         }
     }
 
-    // There may be more than a graphics card draws at ease, which is said.
+    // A plain render draws very many of them. Where there are more than it does,
+    // as of a thing with many triangles, that is said.
     void moreThanAreDrawnIsSaid() {
         Backend backend;
-        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'count': 200000, 'gravity': 0}]"));
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'count': 1000000, 'gravity': 0}]"));
         backend.setCurrentFrame(2);
         QCOMPARE(ShownParticles::notAllDrawn(backend), QString());
-        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'count': 300000}]"));
-        QCOMPARE(ShownParticles::notAllDrawn(backend), QString("Particles: only about 200000 of the 300000 of \"Box\" are drawn here. --traced has them all."));
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Bead', 'visible': false}, {'op': 'divide', 'object': 'Bead', 'across': 8, 'up': 8},"
+                               "{'op': 'particles', 'object': 'Box', 'count': 150000, 'copies': 'Bead', 'size': 0.01}]"));
+        qsizetype triangles = 0;
+        for (const Face &face : named(backend, "Bead").mesh.faces)
+            triangles += face.size() - 2;
+        QVERIFY(triangles > 700);
+        const qsizetype most = ShownParticles::mostTrianglesDrawn / triangles;
+        qint64 leftOut = 0;
+        QCOMPARE(ShownParticles::notAllDrawn(backend, &leftOut), QString("Particles: only about %1 of the 150000 of \"Box\" are drawn here. --traced has them all.").arg(most));
+        QCOMPARE(leftOut, 150000 - most);
+    }
+
+    // And so it is by describe, of the window too, which draws fewer.
+    void describeSaysHowManyAreDrawn() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'count': 300000, 'gravity': 0}]"));
+        const auto now = [&] {
+            const QJsonObject said = describeScene(backend.storedObjects(), backend.timing(), 2, "x");
+            return said["objects"].toArray()[rowOf(backend, "Box")].toObject()["particles"].toArray()[0].toObject()["now"].toObject();
+        };
+        QCOMPARE(now()["alive"].toInteger(), 300000);
+        QCOMPARE(now()["drawnInWindow"].toInteger(), qint64(maxShownParticles));
+        QVERIFY(!now().contains("drawnInRender"));
+        const QString text = describeText(describeScene(backend.storedObjects(), backend.timing(), 2, "x"));
+        QVERIFY2(text.contains("about 200000 drawn in the window"), qPrintable(text));
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'count': 200000}]"));
+        QVERIFY(!now().contains("drawnInWindow"));
+    }
+
+    // Some that stand for all cover as much as all do, and hide as much where
+    // they are smoke.
+    void someStandForAll() {
+        for (const QString look : {"'look': 'ball', 'sizeSpread': 0.3", "'look': 'puff', 'opacity': 0.1, 'opacityOverLife': [1, 0.2]", "'look': 'puff', 'opacity': 0.7"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'rate': 40000, 'life': 1, 'gravity': 0, " + look + "}]"));
+            const ParticleCloud cloud = cloudsAt(backend, 60).at(0);
+            const auto alive = qsizetype(cloud.grains().size());
+            QVERIFY(alive > 30000);
+            // By the area of each, and how much of it a puff hides: the mean
+            // over its disc of what puffs.frag has.
+            const auto covered = [](const InstanceTable &table, bool puffs) {
+                double sum = 0;
+                for (int i = 0; i < table.count(); ++i) {
+                    const InstanceTable::Entry &one = table.at(i);
+                    double hides = puffs ? 0 : 1;
+                    for (int ring = 0; puffs && ring < 50; ++ring) {
+                        const double inside = (ring + 0.5) / 50;
+                        hides += (1 - std::pow(1 - double(one.instanceData.y()), std::pow(inside, 1.5))) / 50;
+                    }
+                    sum += double(one.row0.x()) * double(one.row0.x()) * hides;
+                }
+                return sum;
+            };
+            GrainGroup group(nullptr);
+            group.show(cloud, {}, alive);
+            QCOMPARE(group.table()->count(), int(alive));
+            const double all = covered(*group.table(), look.contains("puff"));
+            for (const int share : {2, 3, 10}) {
+                group.show(cloud, {}, alive / share);
+                const int drawn = group.table()->count();
+                // A few more, that are on their way out.
+                QVERIFY2(drawn > alive / share && drawn < alive / share * 27 / 25, qPrintable(QString("%1 of %2").arg(drawn).arg(alive)));
+                const double some = covered(*group.table(), look.contains("puff"));
+                QVERIFY2(std::abs(some / all - 1) < 0.03, qPrintable(QString("%1: a %2th covers %3 of what all do").arg(look).arg(share).arg(some / all)));
+            }
+        }
+    }
+
+    // Which are drawn stays the same as their number goes up and down, as that
+    // of a stream does all the time, and none comes or goes at once.
+    void thoseDrawnDoNotFlicker() {
+        // By where each is, as nothing moves: those there are in both.
+        const auto sizes = [](int count) {
+            Backend backend;
+            std::map<std::array<float, 3>, float> sizes;
+            if (!apply(backend, "[" + box + QString(", {'op': 'particles', 'object': 'Box', 'count': %1, 'gravity': 0, 'speed': 0, 'sizeSpread': 0}]").arg(count)))
+                return sizes;
+            const ParticleCloud cloud = cloudsAt(backend, 2).at(0);
+            GrainGroup group(nullptr);
+            group.show(cloud, {}, maxShownParticles);
+            for (const Grain &grain : cloud.grains())
+                sizes[{grain.place[0], grain.place[1], grain.place[2]}] = 0;
+            for (int i = 0; i < group.table()->count(); ++i) {
+                const InstanceTable::Entry &one = group.table()->at(i);
+                sizes[{one.row0.w(), one.row1.w(), one.row2.w()}] = one.row0.x();
+            }
+            return sizes;
+        };
+        // Just past as many as can be drawn, and well past.
+        for (const int count : {199900, 260000}) {
+            const auto before = sizes(count), after = sizes(count + 400);
+            QVERIFY(before.size() > size_t(count) - 100 && after.size() > before.size());
+            float largest = 0, change = 0;
+            for (const auto &[place, size] : before) {
+                largest = std::max(largest, size);
+                change = std::max(change, std::abs(size - after.at(place)));
+            }
+            QVERIFY2(change > 0 && change < 0.15f * largest, qPrintable(QString("%1 of %2 at %3").arg(change).arg(largest).arg(count)));
+        }
+    }
+
+    // What each is born with is kept from frame to frame: a stream asked for
+    // here and there is what it is when asked for once, with room for that or
+    // without, from something that moves too.
+    void aStreamIsTheSameWithItsBirthsKept() {
+        for (const bool moves : {false, true}) {
+            Setup setup = dropped(3, 0.01, 0);
+            setup.over.clear();
+            setup.emitFrom = particlesim::Emit::Surface;
+            setup.rate = 240 * 3000.0 / 20, setup.count = 0, setup.lasting = -1;
+            setup.moves = moves;
+            if (moves) {
+                setup.things[0].goes = Thing::Moves;
+                setup.at = [](int frame) {
+                    auto stances = std::make_shared<Stances>(2);
+                    (*stances)[0].place.at = {0.1 * frame, 3, 0};
+                    return stances;
+                };
+            }
+            particlesim::Way &way = setup.ways[particlesim::Own];
+            way.life = 0.1, way.lifeSpread = 0.5, way.speed = 1, way.cone = 0.5, way.drag = 0.5;
+            Sim kept(setup), without(setup, 1);
+            QVERIFY(kept.direct());
+            for (const int frame : {10, 11, 12, 60, 61, 13, 200, 59}) {
+                Sim once(setup);
+                const auto wanted = once.at(frame);
+                QVERIFY(wanted->grains[particlesim::Own].size() > 800);
+                QVERIFY2(same(*kept.at(frame), *wanted) && same(*without.at(frame), *wanted), qPrintable(QString("frame %1").arg(frame)));
+            }
+            QVERIFY(kept.bytes() > without.bytes());
+        }
+    }
+
+    // What some processors work out four at a time is the same as one by one,
+    // so that a scene goes alike on all of them.
+    void aSwirlIsTheSameOnEveryProcessor() {
+        for (int i = 0; i < 20000; ++i) {
+            const auto at = [i](int axis) { return (particlesim::chance(5, std::uint32_t(i), std::uint32_t(axis)) - 0.5) * (i % 3 ? 20 : 2e6); };
+            Vec p{at(0), at(1), at(2)};
+            if (i % 5 == 0)
+                p = {std::floor(p.x), std::floor(p.y), i % 2 ? std::floor(p.z) : p.z};
+            const Vec one = particlesim::swirl(p), other = particlesim::swirlOneByOne(p);
+            QVERIFY2(std::memcmp(&one, &other, sizeof one) == 0, qPrintable(QString("at %1, %2, %3").arg(p.x).arg(p.y).arg(p.z)));
+        }
     }
 
     // A small scene with a lamp that casts shadows is drawn larger, its eye

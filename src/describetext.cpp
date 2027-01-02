@@ -464,6 +464,10 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             for (const char *what : {"hits", "resting", "splash", "burst", "trail"})
                 if (now.contains(QLatin1String(what)))
                     says << QString("%1 %2").arg(QLatin1String(what)).arg(now[QLatin1String(what)].toInteger());
+            if (now.contains("drawnInRender"))
+                says << QString("about %1 drawn in a plain render").arg(now["drawnInRender"].toInteger());
+            if (now.contains("drawnInWindow"))
+                says << QString("about %1 drawn in the window").arg(now["drawnInWindow"].toInteger());
             detail << QString("particles \"%1\" %2").arg(one["name"].toString(), says.join(", "));
         }
         if (parts.size() > 1 || o.contains("partsTruncated")) {
