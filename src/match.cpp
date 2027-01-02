@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 
+#include "matchshade.h"
 #include "parallel.h"
 
 namespace Match {
@@ -771,6 +772,7 @@ ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, 
     }
     std::vector<Pull> together(size_t(seen.edges.size()));
     place(picture, seen.edges, every, reach, &match.all, &together);
+    shade(scene, view, picture, seen, objects, &match);
     Laid still;
     match.on = shareFound(picture, seen.edges, every, still, near, &match.onByChance);
 
@@ -881,6 +883,16 @@ QJsonObject toJson(const ViewMatch &match) {
                 shadow.insert("off", tidy(object.shadowOff, 2)), shadow.insert("lay", laidJson(object.shadow));
             json.insert("shadow", shadow);
         }
+        if (object.shading.tells) {
+            QJsonArray places;
+            for (const Shading::Place &place : object.shading.places) {
+                QJsonObject where{{"at", QJsonArray{place.at.x(), place.at.y()}}, {"lighter", tidy(place.lighter, 3)}};
+                if (!place.parts.isEmpty())
+                    where.insert("parts", QJsonArray::fromStringList(place.parts));
+                places << where;
+            }
+            json.insert("shading", QJsonObject{{"explained", tidy(object.shading.told, 3)}, {"places", places}});
+        }
         objects << json;
     }
     QJsonObject json{{"picture", match.picture}, {"size", QJsonArray{match.whole.width(), match.whole.height()}}, {"matchedAt", QJsonArray{match.size.width(), match.size.height()}}, {"camera", match.camera}, {"objects", objects}, {"all", one(match.all)},
@@ -959,6 +971,13 @@ QStringList toText(const ViewMatch &match, bool all) {
                 line += "; its shadow: " + text;
         }
         lines << line;
+        if (object->shading.tells) {
+            QStringList where;
+            for (const Shading::Place &place : object->shading.places)
+                where << QString("%1% too %2 at %3,%4").arg(std::abs(place.lighter) * 100, 0, 'f', 0).arg(place.lighter > 0 ? "light" : "dark").arg(place.at.x()).arg(place.at.y())
+                             + (place.parts.isEmpty() ? QString() : " (" + place.parts.join(", ") + ")");
+            lines << QString("    its form explains %1 of its light and dark").arg(percent(object->shading.told)) + (where.isEmpty() ? QString() : "; it is " + where.join(", "));
+        }
     }
     if (untold)
         lines << QString("  and %1 more (--all lists each)").arg(untold);

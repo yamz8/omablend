@@ -519,6 +519,90 @@ private slots:
         NEAR(outcome, "out", 0.27, 0.006);
     }
 
+    // A bump that faces the eye has no outline, and all that tells how far it stands out is
+    // its light and dark. That is said of the scene as it is as well, with where and by which part.
+    void aFormIsFoundByItsShade() {
+        const auto head = [](double out, double soft) {
+            return QString("[{'op': 'blend', 'name': 'Head', 'soft': 0.05, 'detail': 0.03, 'color': '#a08060', 'shading': 'smooth', 'parts': [{'name': 'skull', 'ball': [0.5, 0.5, 0.5]},"
+                           "{'name': 'cheek', 'ball': [0.22, 0.2, 0.15], 'at': [0.08, -0.05, %1], 'soft': %2}]},"
+                           "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-35, 50, 0], 'shadows': false},"
+                           "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 18}]").arg(out).arg(soft).toUtf8();
+        };
+        Backend real, scene;
+        QVERIFY(apply(real, head(0.44, 0.1)) && apply(scene, head(0.34, 0.16)));
+        const QImage photo = traced(real, {480, 480}, true);
+        const auto shading = [&](const Backend &backend, QString *text) {
+            const QVector<SceneObject> objects = backend.objects();
+            Match::Sight sight = sightOf(photo);
+            Match::Shapes shapes;
+            const Match::Scene copy(PathTrace::SceneCopy::of(objects, backend.environment()), shapes);
+            Match::View view;
+            QString error;
+            if (!sight.resolve(objects, copy, &view, &error))
+                return Match::Shading();
+            const Match::ViewMatch match = Match::compare(copy, view, sight.picture, Match::named(objects));
+            *text = Match::toText(match, true).join('\n') + QJsonDocument(Match::toJson(match)).toJson(QJsonDocument::Compact);
+            return match.objects.value(0).shading;
+        };
+        QString text;
+        const Match::Shading right = shading(real, &text);
+        QVERIFY2(right.tells && right.told > 0.97 && right.places.isEmpty(), qPrintable(text));
+        const Match::Shading wrong = shading(scene, &text);
+        QVERIFY2(wrong.tells && wrong.told < right.told && !wrong.places.isEmpty(), qPrintable(text));
+        QVERIFY2(wrong.places.first().parts.contains("cheek"), qPrintable(text));
+        QVERIFY2(text.contains("its form explains") && text.contains("cheek)") && text.contains("\"parts\":["), qPrintable(text));
+
+        const Outcome outcome = fitted(scene, "[{'op': 'blend', 'object': 'Head', 'part': 'cheek', 'at': [0.08, -0.05, {'fit': 0.15, 'name': 'out'}], 'soft': {'fit': [0.02, 0.3], 'name': 'soft'}}]", photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        NEAR(outcome, "out", 0.44, 0.02);
+        NEAR(outcome, "soft", 0.1, 0.03);
+        QVERIFY2(!outcome.text().contains("UNDETERMINED"), outcome.text().constData());
+        // By the slopes at each step alone it takes three times as many.
+        QVERIFY2(outcome.fitted.rounds < 14, qPrintable(QString("%1 rounds").arg(outcome.fitted.rounds)));
+    }
+
+    // Three sides of a box may be as light as they like: no form is told by that.
+    void aBoxHasNoShadeToGoBy() {
+        for (const bool round : {false, true}) {
+            Backend scene;
+            QVERIFY(apply(scene, QByteArray("[{'op': 'add', 'kind': '") + (round ? "sphere" : "cube") + "', 'name': 'Thing', 'color': '#a08060'},"
+                                 "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 20, 0], 'shadows': false},"
+                                 "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [2, 1.6, 2.6], 'lookAt': [0, 0, 0], 'fov': 30}]"));
+            const Match::ViewMatch match = compared(scene, traced(scene, {320, 320}, true));
+            QCOMPARE(of(match, "Thing").shading.tells, round);
+        }
+    }
+
+    // What the picture hardly tells of a blend stays about as it was written down. By itself
+    // it would go a long way for some hundredths of a pixel.
+    void whatHardlyShowsStaysAsItWas() {
+        const auto bird = [](double long_, double high) {
+            return QString("[{'op': 'blend', 'name': 'Bird', 'soft': 0.1, 'detail': 0.03, 'color': '#a08060', 'parts': [{'name': 'body', 'ball': [%1, 0.33, 0.3], 'at': [0, 0.5, 0], 'rotation': [0, 0, 15]},"
+                           "{'name': 'chest', 'ball': [0.28, 0.3, 0.26], 'at': [0.2, 0.58, 0]}, {'name': 'neck', 'from': [0.2, 0.6, 0], 'to': [0.42, 0.95, 0], 'radius': [0.2, 0.1]},"
+                           "{'name': 'head', 'ball': 0.17, 'at': [0.45, %2, 0]}]},"
+                           "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0.6, 5], 'rotation': [0, 0, 0], 'fov': 20}]").arg(long_).arg(high).toUtf8();
+        };
+        Backend real, scene;
+        QVERIFY(apply(real, bird(0.54, 1.02)) && apply(scene, bird(0.5, 0.99)));
+        // All of one colour, so that its shade tells nothing.
+        QImage photo = traced(real, {480, 480}, true).convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < photo.height(); ++y)
+            for (int x = 0; x < photo.width(); ++x)
+                photo.setPixel(x, y, qRgba(120, 90, 60, qAlpha(photo.pixel(x, y))));
+        const Outcome outcome = fitted(scene, "[{'op': 'blend', 'object': 'Bird', 'part': 'body', 'ball': [{'fit': 0.2, 'name': 'long'}, 0.33, 0.3]},"
+                                              "{'op': 'blend', 'object': 'Bird', 'part': 'chest', 'ball': [{'fit': 0.2, 'name': 'wide'}, {'fit': 0.2, 'name': 'tall'}, 0.26], 'at': [{'fit': 0.2, 'name': 'ahead'}, {'fit': 0.2, 'name': 'up'}, 0], 'soft': {'fit': [0, 0.5], 'from': 0.1, 'name': 'soft'}},"
+                                              "{'op': 'blend', 'object': 'Bird', 'part': 'neck', 'from': [{'fit': 0.2, 'name': 'x'}, {'fit': 0.2, 'name': 'y'}, 0], 'radius': [{'fit': 0.15, 'name': 'thick'}, 0.1], 'soft': {'fit': [0, 0.5], 'from': 0.1, 'name': 'flow'}},"
+                                              "{'op': 'blend', 'object': 'Bird', 'part': 'head', 'at': [0.45, {'fit': 0.2, 'name': 'high'}, 0]}]", photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        NEAR(outcome, "long", 0.54, 0.01);
+        NEAR(outcome, "high", 1.02, 0.01);
+        NEAR(outcome, "x", 0.2, 0.05);
+        NEAR(outcome, "y", 0.6, 0.05);
+        NEAR(outcome, "thick", 0.2, 0.05);
+        NEAR(outcome, "soft", 0.1, 0.08);
+        NEAR(outcome, "flow", 0.1, 0.08);
+    }
+
     // Numbers a scene is made from, seen only by what follows them; and an
     // object with a point in its name.
     void numbersThatOthersFollowAreFound() {
@@ -768,14 +852,18 @@ private slots:
                              "{'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, 0.7, 0], [0.5, 0.9, 0.1], [0.9, 0.6, 0.2]], 'radius': 0.05, 'color': '#b04030'},"
                              "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0]},"
                              "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.8, 1.4, 2.8], 'lookAt': [0, 0.35, 0], 'fov': 38}]"));
-        const QImage photo = traced(scene);
+        // By the grain the picture happens to have, the first try comes to lie half on the pipe
+        // and half on nothing, now a little more and now a little less of it.
+        const QImage photos[] = {traced(scene), traced(scene, {640, 480}, false, 28)};
         QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [1, 1.5, 2.6], 'lookAt': [0, 0.35, 0], 'fov': 41}]"));
-        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, {'fit': [0.4, 0.9]}, 0],"
-                                              "[{'fit': [0.3, 0.7]}, {'fit': [0.7, 1.1], 'from': 0.8}, 0.1], [{'fit': [0.7, 1.1], 'from': 1}, {'fit': [0.4, 0.8], 'from': 0.7}, 0.2]],"
-                                              "'radius': {'fit': [0.03, 0.08]}, 'color': '#b04030'}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.4}, 'lookAt': [0, {'fit': [0.1, 0.6]}, 0], 'fov': {'fit': 8}}]", photo);
-        NEAR(outcome, "Pipe.path[1][1]", 0.7, 0.01);
-        NEAR(outcome, "Pipe.path[2][0]", 0.5, 0.01);
-        NEAR(outcome, "Pipe.path[2][1]", 0.9, 0.01);
+        for (const QImage &photo : photos) {
+            const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, {'fit': [0.4, 0.9]}, 0],"
+                                                  "[{'fit': [0.3, 0.7]}, {'fit': [0.7, 1.1], 'from': 0.8}, 0.1], [{'fit': [0.7, 1.1], 'from': 1}, {'fit': [0.4, 0.8], 'from': 0.7}, 0.2]],"
+                                                  "'radius': {'fit': [0.03, 0.08]}, 'color': '#b04030'}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.4}, 'lookAt': [0, {'fit': [0.1, 0.6]}, 0], 'fov': {'fit': 8}}]", photo);
+            NEAR(outcome, "Pipe.path[1][1]", 0.7, 0.01);
+            NEAR(outcome, "Pipe.path[2][0]", 0.5, 0.01);
+            NEAR(outcome, "Pipe.path[2][1]", 0.9, 0.01);
+        }
     }
 
     // The foot of a bottle turns from edge to edge, so no few of them run alike: it is
@@ -885,7 +973,10 @@ private slots:
             *count = good && sight.resolve(made.objects(), copy, &view, &error) ? 0 : -1;
             double rays = 0;
             Match::EndPull pull;
-            for (const Match::Scene::End &end : copy.ends(view, 0, copy.look(view, 0, 2, 200), &rays))
+            QSet<int> every;
+            for (int row = 0; row < int(made.objects().size()); ++row)
+                every.insert(row);
+            for (const Match::Scene::End &end : copy.ends(view, 0, copy.look(view, 0, 2, 200), every, &rays))
                 if (made.objects().at(end.row).name == "Pipe" && end.outY < -0.9)
                     ++*count, pull = Match::seekEnd(sight.picture, end, 60);
             return pull;

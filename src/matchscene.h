@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QVector>
@@ -142,6 +143,8 @@ public:
     // What a ray meets first, no farther off than so many times its way.
     Hit meets(V3 start, V3 way, float nearest, float farthest) const;
 
+    // The place in the copy the scene was made of, of a body that was hit.
+    int numberOf(int body) const;
     // What a point that was hit is a point of.
     struct Spot {
         int body = -1;       // Its place in the copy the scene was made of.
@@ -194,11 +197,13 @@ public:
         };
         Flank flanks[2];
     };
-    // The ends of what was looked at, but for those that something is before or that the
-    // picture cuts off. How many rays it took is added to *rays.
-    QVector<End> ends(const View &view, int number, const Seen &seen, double *rays) const;
+    // The ends of these objects, of those that were looked at, but for those that something is
+    // before or that the picture cuts off. How many rays it took is added to *rays.
+    QVector<End> ends(const View &view, int number, const Seen &seen, const QSet<int> &of, double *rays) const;
 
 private:
+    QVector<End> endsOf(const View &view, int number, const std::vector<const Seen::Corner *> &corners, const std::vector<const Edge *> &edges, double *rays) const;
+
     struct Inside;
     std::unique_ptr<Inside> m;
 };

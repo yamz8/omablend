@@ -665,7 +665,7 @@ bool Fitter::wander(Values *values, int most) {
     return best < first - 0.01;
 }
 
-bool Fitter::shake(Values *values, const Values &first, const std::vector<char> &which, bool far) {
+bool Fitter::shake(Values *values, const Values &first, const std::vector<char> &which, bool far, bool badly) {
     Part part = everything();
     std::vector<size_t> own;
     for (size_t k = 0; k < values->size(); ++k)
@@ -689,9 +689,11 @@ bool Fitter::shake(Values *values, const Values &first, const std::vector<char> 
     // From all about where they were first, and then only some pixels from the
     // best of that, for the hollows right beside the right one: an edge lies
     // as well on the inner side of a board as on the outer.
-    for (const bool wide : {true, false}) {
-        if (wide && !far)
-            continue;
+    // What lies only half on the picture, and on no more of it from right beside,
+    // may be in a hollow that is farther from its own, and is looked for from all about too.
+    for (const bool wide : far ? std::vector<bool>{true, false} : badly ? std::vector<bool>{false, true} : std::vector<bool>{false}) {
+        if (wide && !far && *values != was)
+            break;
         const Values from = wide ? first : *values;
         std::vector<Values> those;
         for (int i = 0; i < (wide ? 30 : 24); ++i) {
