@@ -36,6 +36,10 @@ std::shared_ptr<const TriangleTree> Ground::treeOf(const SceneObject &object, co
             for (const std::array<int, 3> &t : faceTriangles(mesh, f))
                 corners << t[0] << t[1] << t[2];
     }
+    // Mirrored, its triangles go round the other way, and its top would be an underside.
+    if (place.determinant() < 0)
+        for (qsizetype t = 0; t < corners.size(); t += 3)
+            std::swap(corners[t + 1], corners[t + 2]);
     if (!areas.empty()) {
         QVector<int> near;
         for (qsizetype t = 0; t < corners.size(); t += 3) {
@@ -94,13 +98,23 @@ std::vector<double> Ground::floors(double x, double z, double room) const {
     std::vector<double> all;
     if (isEmpty())
         return all;
-    const double top = over(), hair = 2e-5 * double(m_still ? std::max(m_size, m_still->m_size) : m_size);
-    Spot last;
-    for (Spot spot = lookDown(x, z, top); spot.found(); spot = lookDown(x, z, spot.height - hair)) {
-        if (!last.found() || (last.under && !spot.under && last.height - spot.height >= room))
-            all.push_back(spot.height);
-        last = spot;
+    // Far up a float has no steps as small as that, and the same would be met for ever.
+    const double size = double(m_still ? std::max(m_size, m_still->m_size) : m_size), hair = std::max(2e-5 * size, 5e-7 * (std::abs(over()) + size));
+    std::vector<Spot> met;
+    double from = over();
+    for (Spot spot = lookDown(x, z, from); spot.found(); spot = lookDown(x, z, from)) {
+        from = std::min(from, spot.height) - std::max(hair, 5e-7 * std::abs(spot.height));
+        met.push_back(spot);
     }
+    // A sheet has no underside, and is its own: a top with none of the same object next
+    // below it.
+    const auto sheet = [&](size_t i) {
+        const auto next = std::find_if(met.cbegin() + std::ptrdiff_t(i) + 1, met.cend(), [&](const Spot &one) { return one.row == met[i].row; });
+        return !met[i].under && (next == met.cend() || !next->under);
+    };
+    for (size_t i = 0; i < met.size(); ++i)
+        if (i == 0 || (!met[i].under && met[i - 1].height - met[i].height >= room && (met[i - 1].under || sheet(i - 1))))
+            all.push_back(met[i].height);
     return all;
 }
 
@@ -125,8 +139,8 @@ Ground::Spot Ground::lookDown(double x, double z, double height) const {
             spot.row = one.row;
             const V corner = one.corner(hit.triangle, 0);
             const V normal = one.carried ? V::normal(one.corner(hit.triangle, 1) - corner, one.corner(hit.triangle, 2) - corner) : one.tree->normal(hit.triangle);
-            spot.under = normal.y() < 0;
-            spot.normal = spot.under ? -normal : normal;
+            spot.under = (normal.y() < 0) != (one.carried && one.place.determinant() < 0);
+            spot.normal = normal.y() < 0 ? -normal : normal;
             // By the triangle's plane rather than the ray, which is far off and rounded.
             spot.height = spot.normal.y() > 1e-4f ? double(corner.y()) - (double(spot.normal.x()) * (px - double(corner.x())) + double(spot.normal.z()) * (pz - double(corner.z()))) / double(spot.normal.y())
                                                   : double(from.y() - nearest);

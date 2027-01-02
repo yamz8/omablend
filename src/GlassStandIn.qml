@@ -35,7 +35,9 @@ Q3D.Node {
         }
     }
     Q3D.Model {
-        visible: standIn.shown && (!standIn.worn || standIn.worn.shades)
+        // Scaled to nothing, its shader couldn't tell the eye from a light.
+        readonly property bool flat: !(Math.min(Math.abs(sceneScale.x), Math.abs(sceneScale.y), Math.abs(sceneScale.z)) > 1e-6)
+        visible: standIn.shown && !flat && (!standIn.worn || standIn.worn.shades)
         layers: visible ? standIn.behind.before(standIn.level) | standIn.behind.after(standIn.level) : 0
         geometry: visible ? standIn.geometry : null
         materials: Q3D.CustomMaterial {

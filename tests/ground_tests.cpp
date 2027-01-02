@@ -639,6 +639,17 @@ private slots:
             return !made && other.error.contains(why);
         };
         QVERIFY(refused("[{'op': 'walk', 'object': 'Hips'}]", "points"));
+        // Each is told at once, and not after every step of it.
+        QVERIFY(refused("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 100000]]}]", "the last there is"));
+        QVERIFY(refused("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 3]], 'speed': 0.0001}]", "the last there is"));
+        {
+            Scene lying;
+            QVERIFY2(lying.apply("[{'op': 'skeleton', 'mirror': true, 'bones': [{'name': 'Hips', 'head': [0, 0.2, 0], 'tail': [0, 0.2, -0.5]}, {'name': 'Thigh.L', 'parent': 'Hips', 'head': [0.18, 0.2, 0], 'tail': [0.18, 0.2, 0.4]},"
+                "{'name': 'Shin.L', 'parent': 'Thigh.L', 'tail': [0.18, 0.2, 0.8]}, {'name': 'Foot.L', 'parent': 'Shin.L', 'tail': [0.18, 0.2, 1]}, {'name': 'Step.L', 'head': [0.18, 0.2, 0.8], 'tail': [0.18, 0.2, 1]}]},"
+                "{'op': 'reach', 'object': 'Foot.L', 'target': 'Step.L'}, {'op': 'reach', 'object': 'Foot.R', 'target': 'Step.R'}]"), qPrintable(lying.error));
+            QVERIFY(!lying.apply("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 3]]}]"));
+            QVERIFY2(lying.error.contains("lie flat"), qPrintable(lying.error));
+        }
         QVERIFY(refused("[{'op': 'walk', 'object': 'Hips', 'points': [[0, 2]], 'gait': 'hop'}]", "trot"));
         QVERIFY(refused("[{'op': 'walk', 'object': 'Yard', 'points': [[0, 2]]}]", "reaches for"));
         QVERIFY(refused("[{'op': 'set', 'object': 'Step.L', 'parent': 'Hips'}, {'op': 'walk', 'object': 'Hips', 'points': [[0, 2]]}]", "Step.L"));
@@ -1468,6 +1479,31 @@ private slots:
                 QVERIFY(over.at(name, frame).position.y() > 2.59f);
             }
         QVERIFY2(kinds(under).isEmpty(), said(under));
+        // So it is where the bridge is mirrored, or a sheet with no underside.
+        for (const char *deck : {"{'op': 'set', 'object': 'Bridge', 'scale': [-3, 0.2, 1.5]}", "{'op': 'remove', 'object': 'Bridge'}, {'op': 'add', 'kind': 'plane', 'name': 'Bridge', 'position': [0, 2.5, 2.25], 'scale': [3, 1, 1.5]}"}) {
+            Scene scene;
+            QVERIFY2(scene.apply(walkOn(4) + bridge(1.5, 3) + ops("[" + QString(deck) + "]")) && scene.apply("[" + feet + "'on': ['Land', 'Bridge']}]"), qPrintable(scene.error));
+            for (const char *name : {"Step.L", "Step.R"})
+                for (int frame = 1; frame <= 97; ++frame)
+                    QVERIFY2(scene.at(name, frame).position.y() < 0.15f, qPrintable(QString("%1 at %2, %3").arg(name).arg(frame).arg(deck)));
+        }
+    }
+
+    void floorsOfWhatIsMirroredMovedOrFarUp() {
+        Scene scene;
+        QVERIFY(scene.apply("[{'op': 'add', 'kind': 'cube', 'name': 'Low', 'scale': [4, 1, 4]}, {'op': 'add', 'kind': 'cube', 'name': 'High', 'position': [0, 3, 0], 'scale': [-2, 1, 2]}, {'op': 'add', 'kind': 'cube', 'name': 'Buried', 'position': [0, -0.1, 0], 'scale': [1, 0.2, 1]},"
+            "{'op': 'add', 'kind': 'plane', 'name': 'Sheet', 'position': [0, 6, 0], 'scale': [2, 1, 2]}, {'op': 'add', 'kind': 'plane', 'name': 'Peak', 'position': [0, 3000, 0], 'scale': [4, 1, 5]}]"));
+        const QVector<SceneObject> objects = scene.backend.storedObjects();
+        QCOMPARE(Ground(objects, {0, 1}).floors(0.1, 0.2, 1.9), (std::vector<double>{3.5, 0.5}));
+        QCOMPARE(Ground(objects, {0, 3}).floors(0.1, 0.2, 1.9), (std::vector<double>{6, 0.5}));
+        // What is within something solid is no floor.
+        QCOMPARE(Ground(objects, {0, 2}).floors(0.1, 0.2, 0.1), std::vector<double>{0.5});
+        QCOMPARE(Ground(objects, {4}).floors(0.1, 0.2, 1), std::vector<double>{3000});
+        // One that moves is mirrored as it is carried.
+        QVERIFY(scene.apply("[{'op': 'key', 'object': 'High', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 3, 0]}, {'frame': 10, 'value': [0, 4, 0]}]}]"));
+        MovingGround moving(scene.backend.storedObjects(), {0, 1}, {}, 1);
+        moving.addFrame(shownPoses(scene.backend.storedObjects(), 1), {});
+        QCOMPARE(moving.at(0)->floors(0.1, 0.2, 1.9), (std::vector<double>{3.5, 0.5}));
     }
 
     void floorsOverEachOther() {

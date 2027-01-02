@@ -47,6 +47,9 @@ public:
         if (!findFeet() || !check() || !findWay())
             return false;
         setPace();
+        // Before any step is taken, as there may be no end of them.
+        if (m_from + m_last > Timing::maxFrame)
+            return tooLong(m_from + m_last);
         takeSteps();
         for (Foot &foot : m_feet)
             keyFoot(&foot);
@@ -58,6 +61,9 @@ private:
     bool fail(const QString &why) {
         *m_error = why;
         return false;
+    }
+    bool tooLong(double end) {
+        return fail(QString("the walk would end at frame %1, and %2 is the last there is: walk faster, or not so far").arg(end, 0, 'f', 0).arg(Timing::maxFrame));
     }
     const QVector<SceneObject> &scene() const { return m_run.stored(); }
     const SceneObject &body() const { return scene()[m_row]; }
@@ -96,6 +102,8 @@ private:
             foot.rest = scene()[foot.row].position - m_middle;
             m_high += double(scene()[foot.starts.first()].position.y() - scene()[foot.end].position.y()) / double(m_feet.size());
         }
+        if (!(m_high > 0.05 * longest))
+            return fail(QString("the legs of %1 lie flat, or go up from the feet: a walk takes a figure that stands, with its feet under it").arg(nameOf(body())));
         return true;
     }
 
@@ -376,7 +384,7 @@ private:
     bool write() {
         const int end = m_from + int(m_end), id = body().id;
         if (end > Timing::maxFrame)
-            return fail(QString("the walk would end at frame %1, and %2 is the last there is: walk faster, or not so far").arg(end).arg(Timing::maxFrame));
+            return tooLong(end);
         const auto keyed = [&](int row, const QVector<Track> &made) {
             m_outcome->ids << scene()[row].id;
             m_run.backend.editRigs({scene()[row].id}, [&](SceneObject &object) {
