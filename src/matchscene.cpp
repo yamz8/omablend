@@ -1,8 +1,10 @@
 #include "matchscene.h"
 
 #include <QHash>
+#include <QMap>
 #include <QSet>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <optional>
@@ -375,6 +377,8 @@ Hit Scene::hit(const View &view, double x, double y, int shadows) const { return
 
 Hit Scene::meets(V3 start, V3 way, float nearest, float farthest) const { return m->hit(start, way, nearest, farthest, 0); }
 
+int Scene::numberOf(int body) const { return m->bodies[size_t(body)].number; }
+
 Scene::Spot Scene::spot(const Hit &hit) const {
     Spot spot;
     if (hit.nothing())
@@ -705,7 +709,30 @@ Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool
     return seen;
 }
 
-QVector<Scene::End> Scene::ends(const View &view, int number, const Seen &seen, double *rays) const {
+QVector<Scene::End> Scene::ends(const View &view, int number, const Seen &seen, const QSet<int> &of, double *rays) const {
+    // Each object's by themselves, on a thread of their own.
+    QMap<int, std::pair<std::vector<const Seen::Corner *>, std::vector<const Edge *>>> each;
+    for (const Seen::Corner &corner : seen.corners)
+        if (of.contains(corner.owner))
+            each[corner.owner].first.push_back(&corner);
+    for (const Edge &edge : seen.edges)
+        if (edge.kind == Edge::Outline && of.contains(edge.owner))
+            each[edge.owner].second.push_back(&edge);
+    const QList<std::pair<std::vector<const Seen::Corner *>, std::vector<const Edge *>>> parts = each.values();
+    std::vector<QVector<End>> found(size_t(parts.size()));
+    std::vector<double> took(found.size(), 0);
+    std::atomic<size_t> next{0};
+    ::inRuns(parts.size(), 1, [&](qsizetype, qsizetype, int) {
+        for (size_t i = next++; i < found.size(); i = next++)
+            found[i] = endsOf(view, number, parts.at(qsizetype(i)).first, parts.at(qsizetype(i)).second, &took[i]);
+    });
+    QVector<End> ends;
+    for (size_t i = 0; i < found.size(); ++i)
+        ends << found[i], *rays += took[i];
+    return ends;
+}
+
+QVector<Scene::End> Scene::endsOf(const View &view, int number, const std::vector<const Seen::Corner *> &corners, const std::vector<const Edge *> &edges, double *rays) const {
     // An outline is gone along in steps of a pixel or so, as an end may be no wider than a few.
     constexpr double stride = 1.5;
     struct Point {
@@ -860,7 +887,8 @@ QVector<Scene::End> Scene::ends(const View &view, int number, const Seen &seen, 
         if (end.edges.size() >= 2 && hidden * 4 <= count)
             ends << end;
     };
-    for (const Seen::Corner &corner : seen.corners) {
+    for (const Seen::Corner *one : corners) {
+        const Seen::Corner &corner = *one;
         // Which ways are out of it, seen from close by: an end and the two beside it.
         constexpr int ways = 16;
         bool in[ways];
@@ -870,9 +898,8 @@ QVector<Scene::End> Scene::ends(const View &view, int number, const Seen &seen, 
             if (in[(k + ways / 2) % ways] && !in[k])
                 from(corner.owner, corner.x, corner.y, std::cos(2 * M_PI * k / ways), std::sin(2 * M_PI * k / ways));
     }
-    for (const Edge &edge : seen.edges)
-        if (edge.kind == Edge::Outline)
-            from(edge.owner, double(edge.x), double(edge.y), double(edge.nx), double(edge.ny));
+    for (const Edge *edge : edges)
+        from(edge->owner, double(edge->x), double(edge->y), double(edge->nx), double(edge->ny));
     return ends;
 }
 
@@ -890,11 +917,12 @@ bool Scene::bounds(V3 *, V3 *) const { return false; }
 bool Scene::within(const View &, int) const { return false; }
 Hit Scene::hit(const View &, double, double, int) const { return {}; }
 Hit Scene::meets(V3, V3, float, float) const { return {}; }
+int Scene::numberOf(int) const { return -1; }
 Scene::Spot Scene::spot(const Hit &) const { return {}; }
 bool Scene::hasFaces(int, const PolyMesh &) const { return false; }
 bool Scene::follow(const View &, const Edge &, double, double, int, double *) const { return false; }
 Scene::Seen Scene::look(const View &, int, int, int, bool, bool) const { return {}; }
-QVector<Scene::End> Scene::ends(const View &, int, const Seen &, double *) const { return {}; }
+QVector<Scene::End> Scene::ends(const View &, int, const Seen &, const QSet<int> &, double *) const { return {}; }
 
 #endif
 

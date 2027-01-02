@@ -7,6 +7,7 @@
 
 #include "agentcommands.h"
 #include "backend.h"
+#include "picking.h"
 
 namespace Match {
 namespace {
@@ -171,7 +172,7 @@ void Sight::fillWhenCovered(const Scene &scene, const View &view) {
 QVector<Named> named(const QVector<SceneObject> &objects) {
     QVector<Named> list;
     for (const SceneObject &object : objects)
-        list << (object.hasMesh() && object.visible ? Named{object.name.isNull() ? QString("") : object.name, object.key} : Named{});
+        list << (object.hasMesh() && object.visible ? Named{object.name.isNull() ? QString("") : object.name, object.key, object.mesh.blend, objectTransform(object).inverted()} : Named{});
     return list;
 }
 

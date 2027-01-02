@@ -10,8 +10,10 @@
 #include <vector>
 
 #include "backend.h"
+#include "blend.h"
 #include "matchfit.h"
 #include "matchmoves.h"
+#include "matchshade.h"
 
 // The insides of a fit (see matchfit.h): one scene in many sets of numbers, how
 // far the edges of each are from the pictures', and the ways from one set to a
@@ -52,6 +54,7 @@ struct Part {
     // about where it should be says nothing, but of where the light is.
     bool farShadows = false;
     bool slips = false; // Whether sides that lie on one another's lines are led on (settleClaims).
+    bool shade = false; // Whether light and dark within the outlines have a say, where the pictures tell by them.
 };
 
 // The scene with one set of numbers.
@@ -59,6 +62,15 @@ struct Try {
     bool good = false;
     std::shared_ptr<const Scene> scene;
     std::vector<View> views;
+    std::shared_ptr<const Surfaces> surfaces; // For who asks for shade.
+};
+
+// Where the brightness of the pictures is compared with the scene's, and what each point says.
+struct Shaded {
+    Shade shade;
+    std::shared_ptr<const Surfaces> surfaces;
+    std::vector<Surfaces::Spot> spots;
+    std::vector<double> off; // How much brighter the picture is, in Shade::unit, or NAN.
 };
 
 // The edges of a scene, where the picture has each, and what it counts for.
@@ -74,6 +86,11 @@ struct Asked {
     std::vector<char> lost;      // Whether it is of a side that is mostly not found.
     std::vector<char> astray;    // Whether all of that side is elsewhere together.
     std::vector<double> scale;   // From about here on an edge counts for less, by how far off its own object is.
+    // After the edges come the points of these, of which the same is known, in
+    // Shade::unit where an edge has pixels.
+    std::shared_ptr<Shaded> shaded;
+    // How much of it is still to be mended: 0 to 1 of the edges, and as much of the brightness.
+    double left() const;
     double cost(size_t i, double off) const {
         const double squared = off * off;
         return trusted[i] * scale[i] * squared / (squared + scale[i] * scale[i]);
@@ -110,6 +127,7 @@ public:
     // The picture a pin is in.
     const Picture &pinnedIn(qsizetype pin) const { return m_sights[size_t(m_pinned[pin])].picture; }
     QVector<double> ownOf(const Values &values) const { return {values.cbegin(), values.cbegin() + own()}; }
+    bool isSkin(int k) const { return !m_does[size_t(k)].empty(); } // Whether it is one of a blend's.
     const QVector<Named> &named() const { return m_named; }
 
     // The first look: that everything can be made, and where the sides that
@@ -169,6 +187,11 @@ public:
     // making the scene again, with steps such that things move a pixel or so,
     // which are kept for the next time.
     std::vector<float> slopes(const Try &now, const Values &values, const Asked &asked, bool bothWays, const Part &part);
+    // Adds the rows of the points of brightness after the edges'.
+    void shadeSlopes(const Try &now, const Values &values, const Asked &asked, const Part &part, std::vector<float> *rows);
+    std::vector<Surfaces::Spot> spotsOf(const Try &made, const Shade &shade);
+    // Adds to what is asked the points where the pictures tell forms by light and dark.
+    void askShade(const Try &now, const std::vector<Scene::Seen> &seen, const Part &part, Asked *asked);
     // Those of these numbers alone, all of them by making the scene again.
     void madeSlopes(const Values &values, const Asked &asked, bool bothWays, std::vector<char> done, std::vector<float> *rows);
 
@@ -219,8 +242,9 @@ public:
     // Numbers that lie in a hollow no small step leads out of, begun anew from
     // several places about where they were first, when `far` is set, and some
     // pixels from the best of that. Of many such places the ones that look best
-    // from far are followed.
-    bool shake(Values *values, const Values &first, const std::vector<char> &which, bool far);
+    // from far are followed. `badly`: from about the first as well where no place
+    // beside the best was any better.
+    bool shake(Values *values, const Values &first, const std::vector<char> &which, bool far, bool badly);
 
     // A light that was only guessed throws shadows that the picture hasn't, and those lead
     // the eye astray. Shadows not found may also be so because it isn't there yet: what
@@ -253,6 +277,9 @@ private:
 
     // Says of each number what it changes, by changing it.
     void sort(const Values &start);
+    // What one of each number that changes a blend's skin and nothing else does to
+    // that blend's own numbers. With that the blend it makes is known without the operations.
+    void sortSkins(const Values &start);
 
     struct Side {
         View view;
@@ -282,11 +309,15 @@ private:
     std::vector<double> m_steps;
     QVector<PolyMesh> m_held; // The shapes the scene had when the fit began,
     QSet<const void *> m_there; // and where their points are.
+    Values m_home; // What the numbers were written down as.
     bool m_bends = false; // Whether lenses bend their pictures.
+    bool m_shades = false; // Whether what is made is asked which way its surfaces face.
     double m_work = 0, m_said = -1, m_on = -1, m_onFirst = -1;
     QElapsedTimer m_since;
     std::vector<Of> m_of;
     std::vector<char> m_skins; // Whether it changes the skin of a blend and nothing else.
+    std::vector<std::vector<std::pair<int, double>>> m_does; // Of such a one, by the places in blendNumbers(), or none.
+    KeptSkins m_keptSkins;
     QVector<int> m_pinned; // The view of each pin.
     QSet<int> m_changing; // Objects that some number changes.
     std::vector<QSet<int>> m_changes; // The same for each number.

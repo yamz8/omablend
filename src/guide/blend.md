@@ -58,8 +58,9 @@ object with the `parent` set.
 
 ## After a picture
 
-Every number moves the surface smoothly, so `match --fit` finds them, fifty at
-once if need be. Rough parts first, about where they go; then open what isn't
+Every number moves the surface smoothly, so `match --fit` finds them, a hundred
+at once if need be, `soft` too: of a plain thing it goes by the light and dark
+between the outlines as well. Rough parts first, about where they go; then open what isn't
 known, seen from two sides or more:
 
 ```sh

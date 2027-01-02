@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -553,7 +554,7 @@ class Mesher {
 public:
     Mesher(const Field &field, double detail) : m_field(field), m_detail(detail) {}
 
-    PolyMesh made(QVector<int> *seen, QString *why) {
+    PolyMesh made(QVector<int> *seen, QString *why, bool quick = false) {
         double from, to;
         if (!lay(&from, &to)) {
             const double off = std::max(std::abs(from), std::abs(to));
@@ -580,7 +581,7 @@ public:
             return float(node[size_t(axis)]) + ((a < 0) != (b < 0) ? std::clamp(a / (a - b), 0.001f, 0.999f) : 0.5f);
         });
         if (!mesh.isEmpty())
-            settle(&mesh, seen);
+            settle(&mesh, seen, quick);
         return mesh;
     }
 
@@ -933,7 +934,7 @@ private:
 
     // Puts the points on the surface itself, evenly spread, each asked only of
     // the parts that its block knows of, near which it stays.
-    void settle(PolyMesh *mesh, QVector<int> *seen) const {
+    void settle(PolyMesh *mesh, QVector<int> *seen, bool quick) const {
         const qsizetype count = mesh->vertices.size();
         std::vector<int> block(static_cast<size_t>(count));
         QVector3D *points = mesh->vertices.data();
@@ -956,7 +957,7 @@ private:
             return p;
         };
         const auto from = [](const QVector3D &v) { return V3(double(v.x()), double(v.y()), double(v.z())); };
-        for (int pass = 0; pass < 4; ++pass)
+        for (int pass = quick ? 3 : 0; pass < 4; ++pass)
             easeQuads(mesh, 0.5f, [&](qsizetype i, const QVector3D &was, const QVector3D &to) {
                 const int own = block[size_t(i)];
                 if (own < 0)
@@ -964,7 +965,8 @@ private:
                 const V3 there = onto(m_found[size_t(own)].asked, from(to), pass == 3 ? 8 : 1);
                 return length(there - from(was)) < m_detail ? vector(there) : vector(onto(m_found[size_t(own)].asked, from(was), 8));
             });
-        const std::vector<Entry> none;
+        if (quick)
+            return;
         std::vector<std::vector<int>> on(static_cast<size_t>(mostRuns()), std::vector<int>(m_field.parts.size()));
         const PolyMesh &read = *mesh;
         inRuns(count, 200, [&](qsizetype begin, qsizetype end, int run) {
@@ -1073,18 +1075,40 @@ bool blendRefused(const Blend &blend, QString *why) {
     return false;
 }
 
+struct KeptSkins::Inside {
+    struct Skin {
+        Blend blend;
+        double cell;
+        PolyMesh mesh;
+    };
+    std::deque<Skin> skins; // The latest first.
+    static constexpr size_t most = 6;
+};
+namespace {
+thread_local KeptSkins *keptSkins = nullptr;
+}
+KeptSkins::KeptSkins() : m(std::make_unique<Inside>()), m_before(std::exchange(keptSkins, this)) {}
+KeptSkins::~KeptSkins() { keptSkins = m_before; }
+
 PolyMesh blendMesh(const Blend &blend, QString *why) {
     QString unheard;
     QString *said = why ? why : &unheard;
     if (blendRefused(blend, said))
         return {};
+    const double rough = roughness > 1 ? std::max(blend.detail, std::min(blend.detail * roughness, thinnest(blend) / 1.5)) : blend.detail;
+    std::deque<KeptSkins::Inside::Skin> *kept = keptSkins ? &keptSkins->m->skins : nullptr;
+    if (kept)
+        for (const auto &skin : *kept)
+            if (skin.cell == rough && skin.blend == blend)
+                return skin.mesh;
     const Field field(blend);
-    auto kept = std::make_shared<Blend>(blend);
+    auto own = std::make_shared<Blend>(blend);
+    own->seen.clear();
     PolyMesh mesh;
-    if (const double rough = std::min(blend.detail * roughness, thinnest(blend) / 1.5); roughness > 1 && rough > blend.detail)
-        mesh = Mesher(field, rough).made(&kept->seen, said);
+    if (rough > blend.detail)
+        mesh = Mesher(field, rough).made(&own->seen, said, kept);
     if (mesh.isEmpty())
-        said->clear(), mesh = Mesher(field, blend.detail).made(&kept->seen, said);
+        said->clear(), mesh = Mesher(field, blend.detail).made(&own->seen, said, kept);
     if (mesh.isEmpty()) {
         if (said->isEmpty())
             *said = std::any_of(blend.parts.cbegin(), blend.parts.cend(), [](const BlendPart &part) { return part.cut; })
@@ -1092,8 +1116,35 @@ PolyMesh blendMesh(const Blend &blend, QString *why) {
                 : QString("all of it is thinner than the detail of %1: give a smaller detail").arg(numberText(blend.detail));
         return {};
     }
-    mesh.blend = kept;
+    mesh.blend = own;
+    if (kept) {
+        kept->push_front({blend, rough, mesh});
+        if (kept->size() > KeptSkins::Inside::most)
+            kept->pop_back();
+    }
     return mesh;
+}
+
+std::vector<double *> blendNumbers(Blend *blend) {
+    std::vector<double *> numbers{&blend->soft, &blend->detail};
+    const auto all = [&](auto &list) {
+        for (double &one : list)
+            numbers.push_back(&one);
+    };
+    for (BlendPart &part : blend->parts) {
+        all(part.size), all(part.at), all(part.rotation), all(part.radii);
+        for (BlendVector &point : part.points)
+            all(point);
+        numbers.push_back(&part.round), numbers.push_back(&part.soft);
+    }
+    return numbers;
+}
+
+QString blendShape(const Blend &blend) {
+    QString shape;
+    for (const BlendPart &part : blend.parts)
+        shape += QString("%1,%2,%3,%4,%5,%6;").arg(int(part.shape)).arg(part.points.size()).arg(part.radii.size()).arg(int(part.flat)).arg(int(part.cut)).arg(part.mirror);
+    return shape;
 }
 
 qint64 blendAtMost(const Blend &blend) {

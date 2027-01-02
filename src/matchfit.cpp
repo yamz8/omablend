@@ -109,7 +109,9 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
         // were they to have a say together with the rest, a light could run to
         // where it throws none that disagree.
         talk("all of it");
-        fitted->rounds += fitter.settle(values, fitter.only({Fitter::Eyes, Fitter::Things}), 0.04);
+        Part both = fitter.only({Fitter::Eyes, Fitter::Things});
+        both.shade = true;
+        fitted->rounds += fitter.settle(values, both, 0.04);
         light(false);
     };
 
@@ -129,15 +131,18 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
 
     // Where that went astray, from elsewhere: all the numbers when most of the
     // picture isn't met, or those of the objects that aren't.
-    QSet<int> astray, partly;
+    QSet<int> astray, partly, badly;
     for (const ViewMatch &match : std::as_const(fitted->after))
         for (const ObjectMatch &object : match.objects)
             if (object.verdict != ObjectMatch::Fits && object.verdict != ObjectMatch::Little)
                 astray.insert(object.row);
             // One that fits but for a part of it may lie on edges beside its
             // own, as a board's outer edge on its inner one.
-            else if (object.verdict == ObjectMatch::Fits && object.found < 0.9)
+            else if (object.verdict == ObjectMatch::Fits && object.found < 0.9) {
                 partly.insert(object.row);
+                if (object.found < 0.75)
+                    badly.insert(object.row);
+            }
     // What covers the picture's things is where it belongs, however much of it
     // is still to be formed.
     const bool covers = coveredBy(fitted->after) > 0.9, all = !isFound(on, fitted->byChance) && !covers;
@@ -159,8 +164,9 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
                         about.insert(object.row);
         std::vector<char> which;
         for (int k = 0; k < int(fitter.numbers().size()); ++k)
-            which.push_back(fitter.isThing(k) && about.intersects(fitter.changedBy(k)));
-        elsewhere = fitter.shake(&other, led, which, far);
+            // A blend that covers what it should has no other hollow to come to lie in.
+            which.push_back(fitter.isThing(k) && about.intersects(fitter.changedBy(k)) && !(covers && fitter.isSkin(k)));
+        elsewhere = fitter.shake(&other, led, which, far, !covers && badly.intersects(fitter.changing()));
         if (elsewhere)
             fitted->rounds += fitter.settle(&other, fitter.only({Fitter::Eyes, Fitter::Things}), 0.04);
     }

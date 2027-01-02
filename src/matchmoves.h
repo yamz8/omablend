@@ -32,6 +32,9 @@ struct Laying {
     Laying(const QVector<SceneObject> &objects, PathTrace::SceneCopy copy, std::vector<View> views);
 };
 
+// Which parts of a blend are others than they were in one of as many parts.
+std::vector<char> partsChanged(const Blend &before, const Blend &after);
+
 class Moves {
 public:
     // `edges` are the scene's as it was looked at, those with no `trusted` left out.

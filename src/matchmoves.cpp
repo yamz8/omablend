@@ -69,6 +69,17 @@ Laying::Laying(const QVector<SceneObject> &objects, PathTrace::SceneCopy from, s
     }
 }
 
+std::vector<char> partsChanged(const Blend &before, const Blend &after) {
+    std::vector<char> parts(size_t(after.parts.size()));
+    // How soft a part is joined also says how those before it are.
+    bool softer = before.soft != after.soft;
+    for (qsizetype i = after.parts.size(); i-- > 0;) {
+        softer = softer || before.parts[i].soft != after.parts[i].soft;
+        parts[size_t(i)] = softer || !(before.parts[i] == after.parts[i]);
+    }
+    return parts;
+}
+
 // What another laying does to each body.
 struct Moves::Change {
     enum How { Still, Points, Skin };
@@ -364,12 +375,7 @@ bool Moves::to(const Laying &from, const Laying &other, float *off) const {
             body.field = std::make_unique<const BlendField>(*after);
             if (!body.field->isLike(*m_fields[size_t(b)]))
                 return false;
-            // How soft a part is joined also says how those before it are.
-            bool softer = before->soft != after->soft;
-            for (qsizetype i = after->parts.size(); i-- > 0;) {
-                softer = softer || before->parts[i].soft != after->parts[i].soft;
-                body.parts.insert(body.parts.begin(), softer || !(before->parts[i] == after->parts[i]));
-            }
+            body.parts = partsChanged(*before, *after);
         } else if (was.mesh.vertices.constData() != is.mesh.vertices.constData() && was.mesh.vertices != is.mesh.vertices) {
             if (!m_alike[size_t(b)] || was.mesh.vertices.size() != is.mesh.vertices.size() || !(was.mesh.faces == is.mesh.faces))
                 return false;

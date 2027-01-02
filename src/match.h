@@ -2,13 +2,16 @@
 
 #include <QImage>
 #include <QJsonObject>
+#include <QMatrix4x4>
 #include <QRect>
 #include <QSet>
 #include <QString>
 #include <QVector>
 #include <cmath>
+#include <memory>
 #include <vector>
 
+#include "blend.h"
 #include "matchpicture.h"
 #include "matchscene.h"
 
@@ -99,6 +102,20 @@ struct EndPull {
 };
 EndPull seekEnd(const Picture &picture, const Scene::End &end, double reach);
 
+// How the light and dark on an object in the picture goes with the way its surface
+// faces, where it does at all: not with a pattern on it, or in one even light.
+struct Shading {
+    bool tells = false;
+    double told = 0; // How much of what differs from place to place its form explains, 0 to 1.
+    // Where the surface faces another way than the picture has it, the worst first.
+    struct Place {
+        QPoint at;
+        double lighter = 0; // How much lighter the scene's is there, of 1 from black to white, or darker below 0.
+        QStringList parts;  // Of a blend, the part that is nearest, and the one it flows into there.
+    };
+    QVector<Place> places;
+};
+
 struct ObjectMatch {
     enum Verdict {
         Fits,    // On the picture's edges, to a pixel and a half or so.
@@ -124,6 +141,7 @@ struct ObjectMatch {
     int shadowEdges = 0;
     double shadowFound = 0, shadowOff = 0;
     Laid shadow;
+    Shading shading;
 };
 
 // Lays one object's edges on the picture, near or far off as it must, and says
@@ -165,6 +183,8 @@ void eigen(std::vector<double> matrix, size_t n, std::vector<double> *values, st
 // What the scene is known by, beside its shapes.
 struct Named {
     QString name, key;
+    std::shared_ptr<const Blend> blend; // Where it is made of one, and the way into its own space.
+    QMatrix4x4 inward;
 };
 
 ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, const QVector<Named> &objects);
