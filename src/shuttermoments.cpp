@@ -122,12 +122,15 @@ int momentsFor(double pixels) {
 
 bool momentsLimited(double pixels) { return pixels / apart > mostMoments; }
 
-ShutterMoments::ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter)
+ShutterMoments::ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter,
+                               const std::function<bool()> &stopped)
     : m_stored(stored), m_shown(shown), m_frame(frame), m_shutter(shutter), m_times(stored, frame, shutter), m_reshaped(stored.size(), false) {
     const QVector<bool> animated = animatedRows(m_stored);
     for (int row = 0; row < m_stored.size(); ++row) {
         if (!animated[row])
             continue;
+        if (stopped && stopped())
+            return;
         const SceneObject &object = std::as_const(m_shown)[row];
         // What has no size of its own is judged by how far it goes.
         const double reach = object.hasMesh() ? reachOf(drawnMesh(object), object.scale) : 0.01;
@@ -135,7 +138,7 @@ ShutterMoments::ShutterMoments(const QVector<SceneObject> &stored, const QVector
         if (course.moves())
             m_courses.emplace(row, course);
     }
-    findSpans();
+    findSpans(stopped);
 }
 
 QVector<SceneObject> ShutterMoments::unheld(double time) {
@@ -176,7 +179,7 @@ QVector<SceneObject> ShutterMoments::at(double time) {
 // Which shapes change, and where one that does leaps rather than goes: into one
 // with other points, or as far within a very short while as it does in a long
 // one.
-void ShutterMoments::findSpans() {
+void ShutterMoments::findSpans(const std::function<bool()> &stopped) {
     constexpr int coarse = 8;
     const QVector<SceneObject> early = unheld(0), late = unheld(1), middle = unheld(0.27);
     QVector<int> rows;
@@ -203,6 +206,8 @@ void ShutterMoments::findSpans() {
         return drawnMesh(std::as_const(found->second)[row]);
     };
     for (const int row : std::as_const(rows)) {
+        if (stopped && stopped())
+            return;
         PolyMesh meshes[coarse + 1];
         double ways[coarse];
         for (int i = 0; i <= coarse; ++i)

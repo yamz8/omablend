@@ -964,6 +964,10 @@ public:
         const auto found = m_numbers.constFind(of);
         return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
     }
+    bool anyBent() const { return !m_bent.isEmpty(); }
+    // What bends is another at every change and never found here again, so once
+    // all is numbered its points at every time needn't be held.
+    void forgetBent() { m_bent.clear(); }
     int find(const SceneCopy::Body &body) const {
         if (body.grains && body.grains->shape != Grains::Copies)
             return -1;
@@ -1069,8 +1073,12 @@ public:
                 addBody(scene.bodies[i], i);
         }
         // What was finished is of use even to one that comes after a stop.
-        if (kept)
+        // A scene with what bends comes after the same one standing still, and the
+        // next will stand still first as well: that one's shapes stay.
+        if (kept && !m_like.anyBent())
             kept->like = m_like, kept->forms = m_forms;
+        if (kept)
+            m_like.forgetBent();
         if (stopped || (m_air && !commit(m_embree.device, m_air->scene, settings.stopped)) || !commit(m_embree.device, m_embree.scene, settings.stopped)) {
             stopped = true;
             return;

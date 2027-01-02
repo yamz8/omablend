@@ -156,7 +156,10 @@ does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
   that anything goes, and adds up their light; `--json` has the number in
   `motionBlur`, the text a line. Each costs a drawing of the scene, and a frame where nothing
   moves is drawn once. Beyond 192 pixels it says that the smear may show as
-  steps. `look` never blurs, nor does the window's view, traced or not.
+  steps. `look` never blurs. The window's traced view blurs what moves as a traced
+  render does, when it looks through the scene's camera and all is at rest: the first
+  picture is sharp, and the blurred one follows. Looking around freely, while a value
+  is dragged, and in every other view, it is sharp.
 - Traced, it takes more samples to be as clean where much is smeared: give
   `--samples 256` or more. With `--passes`, light, albedo and normal are blurred;
   `depth`, `position` and the ids are those of the frame itself, which the smear

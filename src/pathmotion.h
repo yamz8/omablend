@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QVector>
+#include <functional>
 
 #include "pathscene.h"
 
@@ -40,7 +41,9 @@ constexpr qint64 mostBent = qint64(1) << 29;
 // Writes into a copy of the scene as shown at the frame, and into the eye on
 // it, what moves. The objects are as stored, in the order of those the copy
 // was made of; camera is the row of the one the eye is. With a shutter of 0,
-// or where nothing moves, both stay exactly as they were.
-void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent = PathTrace::mostBent);
+// or where nothing moves, both stay exactly as they were. stopped is asked as it
+// goes, and once it says true this soon ends, with what was written of no use.
+void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent = PathTrace::mostBent,
+               const std::function<bool()> &stopped = {});
 
 } // namespace PathTrace

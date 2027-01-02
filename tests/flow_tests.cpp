@@ -10,6 +10,7 @@
 // and the window's part is only to hand them the pointer and the keys.
 
 #include "flow.h"
+#include "sceneops.h"
 
 class FlowTests : public QObject {
     Q_OBJECT
@@ -3033,6 +3034,49 @@ private slots:
         w.key(Qt::Key_Z);
         QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
         QVERIFY(!traced->on() && !traced->shown() && !clear());
+        QVERIFY(w.clean());
+    }
+
+    // The blur of what moves is the camera's: seen through it, at rest.
+    void theTracedViewIsBlurredThroughTheCamera() {
+        if (!LiveTrace::available())
+            QSKIP("Built without Embree.");
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const auto apply = [&](QByteArray ops) {
+            QJsonArray results;
+            QString why;
+            int failedAt = -1;
+            return applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &why, &failedAt);
+        };
+        QVERIFY(apply("[{'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0.5, 6], 'active': true}, {'op': 'scene', 'shutter': 0.5},"
+                                        "{'op': 'key', 'object': 0, 'channel': 'position', 'keys': [{'frame': 1, 'value': [-3, 0.5, 0], 'ease': 'linear'}, {'frame': 5, 'value': [3, 0.5, 0]}]}]"));
+        w.backend.setCurrentFrame(3);
+        auto *traced = w.viewport()->findChild<TracedView *>("tracedView");
+        auto *orbit = w.viewport()->findChild<OrbitCamera *>("orbit");
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
+        const auto full = [&] { return traced->shown() && traced->samples() >= 16; };
+        // The free view is sharp, however long it is left alone.
+        QVERIFY(!orbit->lookingThrough());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
+        w.key(Qt::Key_0);
+        QVERIFY(orbit->lookingThrough());
+        QVERIFY(!traced->shown());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->blurred(), 60000);
+        // A value being dragged out is shown sharp until it is let go of.
+        w.backend.previewMaterial({cube}, "roughness", 0.9);
+        QVERIFY(w.backend.dragging());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
+        w.backend.commitMaterial();
+        QVERIFY(!w.backend.dragging());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->blurred(), 60000);
+        QVERIFY(apply("[{'op': 'scene', 'shutter': 0}]"));
+        QVERIFY(!traced->shown());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
         QVERIFY(w.clean());
     }
 

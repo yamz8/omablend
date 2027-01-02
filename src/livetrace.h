@@ -11,10 +11,10 @@
 #include <functional>
 #include <memory>
 
+#include "backend.h"
 #include "pictureview.h"
 
 struct Environment;
-struct SceneObject;
 
 // From where the live picture is taken, and how large it is.
 struct LiveView {
@@ -25,6 +25,9 @@ struct LiveView {
     // The lens, as a camera has it (see depthoffield.h): 0 for the free view,
     // which is sharp all over. A focus of 0 is on what is in the middle.
     float blur = 0, focus = 0;
+    // How many times the camera's picture is seen from top to bottom, where there
+    // is a margin round it.
+    float around = 1;
     QSize size; // In real pixels.
     // What is seen past the scene, where the environment isn't shown behind
     // it. It may be clear, for the picture to be laid over something.
@@ -34,9 +37,21 @@ struct LiveView {
 
     bool operator==(const LiveView &other) const {
         return position == other.position && rotation == other.rotation && fieldOfView == other.fieldOfView && parallelHeight == other.parallelHeight && blur == other.blur
-            && focus == other.focus && size == other.size && background == other.background && picture == other.picture && halo == other.halo;
+            && focus == other.focus && around == other.around && size == other.size && background == other.background && picture == other.picture && halo == other.halo;
     }
     bool operator!=(const LiveView &other) const { return !(*this == other); }
+};
+
+// What it takes to know how things go while the shutter is open (pathmotion.h).
+struct LiveMotion {
+    QVector<SceneObject> stored; // In the order of those shown, and empty for no blur.
+    int camera = -1;             // The row of the one looked through.
+    double frame = 0, shutter = 0;
+
+    bool isSet() const { return shutter > 0 && !stored.isEmpty(); }
+    bool operator==(const LiveMotion &other) const {
+        return frame == other.frame && shutter == other.shutter && camera == other.camera && stored == other.stored;
+    }
 };
 
 namespace PathTrace {
@@ -48,7 +63,8 @@ struct SceneCopy;
 //
 // Everything here is called and signalled on one thread, the window's, and
 // nothing here waits for the tracing, which other threads do at the lowest
-// priority: at most four, and none once the picture is done. The one call
+// priority: at most four, besides what finds out how things move, and none once
+// the picture is done. The one call
 // that may take a while is setScene(), which finishes the mesh of an object
 // whose modifiers haven't been worked out yet; the window has mostly drawn
 // it by then, which works it out.
@@ -67,6 +83,16 @@ struct SceneCopy;
 //
 // So the window shows picture() whenever it isn't null, stretched over the
 // view, and the material preview whenever it is.
+//
+// ## What moves
+//
+// Given a LiveMotion, the picture is blurred as a render's is. How things go may
+// take long to find out, for a character that bends as long as some frames of it,
+// so unless that is known at once the first picture is of the frame standing still.
+// A thread beside the tracing finds out meanwhile, and the sharp picture clears
+// up until it has, and until it is as large as the view where that took long:
+// then the blurred one takes its place, with fewer samples at first. A change or a hold stops that as it stops the tracing. A new view
+// of the same scene is blurred from its first picture on.
 //
 // ## The picture
 //
@@ -112,8 +138,10 @@ public:
     // and what a drag previews. The hidden are left out here. Nothing of the
     // list is kept, only a copy that no other thread can harm.
     // particles, if any, are written into the copy by whoever has them
-    // (pathgrains.h), as they go by more than what is shown.
-    void setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles = {});
+    // (pathgrains.h), as they go by more than what is shown. With a motion, what
+    // moves and the camera are blurred along their way.
+    void setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles = {},
+                  LiveMotion motion = {});
     // One the same as before changes nothing.
     void setView(const LiveView &view);
     // These two set a mark and return; the threads see it by themselves.
@@ -130,6 +158,9 @@ public:
     // small first one too.
     int samples() const;
     int wanted() const;
+    // Whether picture() has the motion's blur: not yet, or not at all where
+    // nothing moves.
+    bool blurred() const;
     State state() const;
     // In English, as pathtrace.h gives it; empty unless state() is Failed.
     QString problem() const;
@@ -141,7 +172,7 @@ signals:
 private:
     struct Shared;
     void restart(bool changed);
-    void take(quint64 turn, const QImage &picture, int samples, const QString &problem);
+    void take(quint64 turn, const QImage &picture, int samples, bool blurred, const QString &problem);
     void update();
 
     std::shared_ptr<Shared> m_shared;
@@ -149,6 +180,6 @@ private:
     QImage m_picture;
     QString m_problem;
     int m_samples = 0;
-    bool m_hasScene = false, m_held = false;
+    bool m_hasScene = false, m_held = false, m_blurred = false;
     State m_state = Off;
 };
