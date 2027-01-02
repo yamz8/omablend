@@ -546,6 +546,17 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("sharesMeshWith", others);
         if (const int others = materialUsers.value(object.materialId) - 1; others > 0)
             entry.insert("sharesMaterialWith", others);
+        // Of a mesh someone gave or cut, whether it is a solid, and how much it holds.
+        if (const Form *form = shape.cast ? shape.cast->form.get() : nullptr; form && form->measured && form->used > 0) {
+            const Soundness sound = soundnessOf(*form);
+            entry.insert("closed", sound.looseEdges == 0);
+            if (sound.looseEdges > 0)
+                entry.insert("looseEdges", sound.looseEdges);
+            else
+                entry.insert("volume", clean(std::abs(sound.volume * double(shape.cast->scale.x()) * double(shape.cast->scale.y()) * double(shape.cast->scale.z()))));
+            if (sound.insideOut > 0)
+                entry.insert("insideOut", sound.insideOut);
+        }
         if (object.mesh.curve)
             entry.insert("curve", curveReport(*object.mesh.curve));
         if (object.mesh.text)
@@ -852,6 +863,10 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             }
         }
     }
+    for (int row = 0; row < count; ++row)
+        if (shapes[row].mesh && shapes[row].cast)
+            if (const QString text = insideOutText(refPlain(stored, row), soundnessOf(*shapes[row].cast->form)); !text.isEmpty())
+                warnings << warning("inside-out", text, QJsonArray{ref(stored, row)});
     // Faces painted with a material the object hasn't got.
     for (int row : std::as_const(meshRows)) {
         const int most = highestPart(stored[row].mesh);

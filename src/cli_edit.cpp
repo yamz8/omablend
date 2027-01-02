@@ -63,10 +63,11 @@ QStringList retimeText(const QJsonObject &retimed) {
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
 QString help() {
-    return "Usage: omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--picture <out.png>] [--json]\n\n"
+    return "Usage: omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new | --replace] [--dry-run] [--picture <out.png>] [--json]\n\n"
            "Change a scene by a JSON array of operations, read from --ops (or stdin for - or when left out),\n"
            "all or none: the first that can't be done stops the batch and nothing is written. The scene is\n"
            "saved over itself, or to --out. --new starts an empty scene, for a file that doesn't exist yet;\n"
+           "--replace (or --force) does too where there is one, which is lost: for building again from a script;\n"
            "--dry-run reports the batch without saving the scene. --picture draws the scene before and\n"
            "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
            "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
@@ -112,6 +113,8 @@ int editCommand(const QStringList &arguments) {
         const QString text = parts.isEmpty() ? opsReference() : opsReference(parts, &error);
         if (!text.isEmpty())
             print(stdout, text);
+        // Before the error, which else lands in the middle of it where both go to one place.
+        fflush(stdout);
         if (!error.isEmpty())
             print(stderr, error);
         return error.isEmpty() ? 0 : 1;
@@ -120,6 +123,7 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"ops", "The operations, a JSON array: a file, or - for stdin (the default)", "file"});
     parser.addOption({"out", "Save to this file and leave the scene as it was", "file"});
     parser.addOption({"new", "Start from an empty scene; the file must not exist yet"});
+    parser.addOption({{"replace", "force"}, "Start from an empty scene, and write it over the file when there is one"});
     parser.addOption({"dry-run", "Apply and report without saving the scene"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.addOption({"ops-help", "Say what operations there are, or all that those named after it take"});
@@ -287,7 +291,7 @@ int editCommand(const QStringList &arguments) {
         return failWith(QString("Edit one scene at a time; %1 is extra. Operations go in --ops, or on stdin.").arg(positional[1]));
     const QString path = positional[0];
     const QString file = QFileInfo(path).absoluteFilePath();
-    const bool fresh = parser.isSet("new");
+    const bool replace = parser.isSet("replace"), fresh = parser.isSet("new") || replace;
     if (parser.isSet("picture")) {
         const QString picture = parser.value("picture");
         if (sameSceneFile(picture, path) || (parser.isSet("out") && sameSceneFile(picture, parser.value("out"))))
@@ -301,8 +305,8 @@ int editCommand(const QStringList &arguments) {
     Backend backend;
     backend.keepNoHistory();
     if (fresh) {
-        if (QFileInfo::exists(path))
-            return failWith(QString("%1 exists already; leave out --new to edit it.").arg(path), {{"file", file}});
+        if (QFileInfo::exists(path) && !replace)
+            return failWith(existsAlready(path), {{"file", file}});
         backend.newScene();
         // Image paths in the operations are relative to where the scene goes.
         backend.setImageFolder(QFileInfo(file).absolutePath());
@@ -343,7 +347,7 @@ int editCommand(const QStringList &arguments) {
     Backend old;
     EditJob job;
     job.path = path, job.out = parser.isSet("out") ? parser.value("out") : QString();
-    job.fresh = fresh, job.write = !parser.isSet("dry-run"), job.inWindow = inWindow;
+    job.fresh = fresh, job.replace = replace, job.write = !parser.isSet("dry-run"), job.inWindow = inWindow;
     job.before = [&](const Backend &scene) {
         if (parser.isSet("picture"))
             old.startFrom(scene);

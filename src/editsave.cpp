@@ -10,6 +10,10 @@
 #include "scenelock.h"
 #include "sceneops.h"
 
+QString existsAlready(const QString &path) {
+    return QString("%1 exists already; leave out --new to edit it, or give --replace to start it over from nothing.").arg(path);
+}
+
 bool editAndSave(Backend &backend, EditJob &job, const QJsonArray &ops, QJsonObject *result, QString *error, QJsonObject *extra) {
     const QString file = QFileInfo(job.path).absoluteFilePath();
     const auto failWith = [&](const QString &message, const QJsonObject &more = {}) {
@@ -55,8 +59,13 @@ bool editAndSave(Backend &backend, EditJob &job, const QJsonArray &ops, QJsonObj
     const SceneLock lock(job.target, job.write ? 30000 : 0);
     if (job.write && !lock.held())
         return failWith(QString("Another program has been changing %1 for 30 seconds; try again.").arg(job.target), {{"file", file}});
-    if (job.fresh && job.write && QFileInfo::exists(job.target))
-        return failWith(QString("%1 exists already; leave out --new to edit it.").arg(job.target), {{"file", file}});
+    if (job.fresh && QFileInfo::exists(job.target)) {
+        if (!job.replace && job.write)
+            return failWith(existsAlready(job.target), {{"file", file}});
+        // A person's work is changed in steps they can undo, and never started over.
+        if (job.replace && askWindow(job.target, {{"do", "scene"}}).status != LiveAnswer::NoWindow)
+            return failWith(QString("%1 is open in the person's window, so it can't be started over. Leave out --replace to change what is there.").arg(job.target), {{"file", file}});
+    }
     if (!job.fresh && job.inPlace && (job.inWindow || backend.changedOnDisk()) && !backend.open(job.path))
         return failWith(backend.error(), {{"file", file}});
 

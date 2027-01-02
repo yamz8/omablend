@@ -109,6 +109,37 @@ QString didYouMean(const QString &typed, const QStringList &candidates) {
     return best.isEmpty() ? QString() : QString(" Did you mean \"%1\"?").arg(best);
 }
 
+QString slipFor(const QString &typed, const QStringList &candidates) {
+    const auto plain = [](const QString &name) {
+        QString left;
+        for (QChar c : name)
+            if (c.isLetter())
+                left += c.toLower();
+        return left;
+    };
+    const auto digits = [](const QString &name) {
+        QString left;
+        for (QChar c : name)
+            if (c.isDigit())
+                left += c;
+        return left;
+    };
+    const QString word = plain(typed);
+    QString best;
+    int bestDistance = std::max(1, int(word.size()) / 4) + 1;
+    for (const QString &candidate : candidates) {
+        // Names told apart by their numbers, or by one letter as "Row A" and "Row B" are, are meant to be.
+        if (digits(candidate) != digits(typed) || std::min(word.size(), plain(candidate).size()) < 4)
+            continue;
+        const QString last = typed.section(' ', -1), other = candidate.section(' ', -1);
+        if (typed != last && candidate != other && last.size() == 1 && other.size() == 1 && last.toLower() != other.toLower())
+            continue;
+        if (const int d = distance(word, plain(candidate)); d < bestDistance)
+            best = candidate, bestDistance = d;
+    }
+    return best;
+}
+
 QString findCollection(const Collections &collections, const QString &reference, QString *error) {
     error->clear();
     const QString text = reference.trimmed();

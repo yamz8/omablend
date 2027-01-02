@@ -16,7 +16,9 @@ accepted.
     [ ...operations... ]
     EOF
 
-- `--new` starts an empty scene (the file must not exist).
+- `--new` starts an empty scene (the file must not exist). `--replace` does too, and
+  writes it over the one that is there: for building your own scene again from a
+  changed script. It refuses one the person has open.
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
 - `--dry-run` checks and reports without saving the scene. You can still
@@ -178,7 +180,9 @@ positions in scene units, Y up; angles in degrees):
   children.
 - `collection`: makes a collection, or changes the one of that `name`: what is
   in it, whether it shows, where it is. Where two have one name, say
-  which by its path: `"House / Kitchen"`. Group anything over a dozen
+  which by its path: `"House / Kitchen"`. A `collection` on `add`, `set` and the like
+  makes the one it names when there is none, and says so; a name one letter off
+  another's is refused. Group anything over a dozen
   objects: the person finds their way in the list, and you can then change,
   hide, look at and export a part of the scene by its name.
 - `rule`: has the scene keep a promise, saved with it and checked after every

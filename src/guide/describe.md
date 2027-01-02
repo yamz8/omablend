@@ -40,7 +40,13 @@ Run it after every change and read it before rendering:
   boolean's own input, as the ground stones lie on. That is meant.
 - Arrays and mirrors show as parts, with each part's size and centre: four
   legs from one object read as `4 parts`.
-- To frame a shot, read `sees` (full or partial, with the screen box) and
+- A mesh reads "closed, volume 0.53" (`closed`, `volume` in the JSON), in cubic units,
+  less its hollows and with pieces that overlap counted twice; or "open, 12 loose
+  edges" (`looseEdges`): those with no face on the other side. One that is closed and
+  has its faces wound the wrong way is warned of as inside out (`insideOut`, how many
+  of its pieces), and gives a boolean its inside for its outside.
+- To frame a shot, read `sees` (full or partial, with the screen box; of more than
+  six, those all in the picture are told together, and `--list view` has each) and
   `misses`. This is the camera's frustum only, not what hides what.
 
 A scene that would take over 80 lines is told in short: how large it is, what

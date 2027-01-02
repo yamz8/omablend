@@ -274,7 +274,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     const bool rest = op.value("rest").toBool();
 
     QString group;
-    if (op.value("collection").isString() && (group = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+    if (op.value("collection").isString() && (group = run.groupToFill(op.value("collection").toString(), "collection", error)).isEmpty())
         return false;
     int parentId = 0;
     if (op.contains("parent") && !op.value("parent").isNull() && (parentId = run.resolve(op.value("parent"), "parent", error)) < 0)
@@ -913,7 +913,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         if (op.contains("parent") && parent < 0)
             return false;
         QString group;
-        if (op.contains("collection") && (group = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+        if (op.contains("collection") && (group = run.groupToFill(op.value("collection").toString(), "collection", error)).isEmpty())
             return false;
         QStringList leftOut;
         if (!importInto(backend, op, &outcome->ids, &leftOut, error))

@@ -71,6 +71,11 @@ struct DescribeOptions {
 QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,
                           const DescribeOptions &options = {});
 
+// A sentence for each object that is inside out: closed, or some piece of it, with
+// its faces wound so that they look inward. What is open has no inside, a
+// hollow's wall looks into the hollow rightly, and a mirrored object is as it is drawn.
+QStringList insideOutMeshes(const QVector<SceneObject> &stored);
+
 // The options that have a scene described as it is rendered.
 DescribeOptions describeOptions(const Backend &backend);
 

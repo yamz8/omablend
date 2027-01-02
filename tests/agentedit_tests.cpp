@@ -933,7 +933,22 @@ private slots:
 
         result = run({"edit", scene, "--new"}, "[]");
         QCOMPARE(result.code, 1);
-        QVERIFY2(result.err.contains("exists already"), result.err.constData());
+        QVERIFY2(result.err.contains("exists already") && result.err.contains("--replace"), result.err.constData());
+        // Said in so many words it is started over, whether or not it is there, and nothing of it is left.
+        for (const char *option : {"--replace", "--force"}) {
+            const QString again = path("again.omablend");
+            for (int round = 0; round < 2; ++round) {
+                result = run({"edit", again, "--new", option}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Box'}]"));
+                QVERIFY2(result.code == 0, result.err.constData());
+                Backend started;
+                QVERIFY(started.open(again));
+                QCOMPARE(started.count(), 1);
+            }
+            // One that fails leaves what was there.
+            const QByteArray was = read(again);
+            QCOMPARE(run({"edit", again, option}, bytes("[{'op': 'remove', 'object': 'Box'}]")).code, 1);
+            QCOMPARE(read(again), was);
+        }
 
         // From a file, in text.
         QVERIFY(write(path("ops.json"), bytes("[{'op': 'set', 'object': 'Box', 'move': [0, 1, 0]}, {'op': 'add', 'kind': 'sun', 'name': 'Key'}]")));
@@ -1019,8 +1034,9 @@ private slots:
         QCOMPARE(some.code, 1);
         QVERIFY(some.err.contains("nonsense") && !some.err.contains("delete"));
         QVERIFY(some.out.contains("lathe: ") && some.out.contains("this is for remove") && some.out.contains("remove: "));
+        QVERIFY(run({"edit", "--ops-help", "bake"}).out.contains("omablend bake --help"));
         // Each of those names leads to an operation there is.
-        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "flag", "render", "path", "formula", "revolve"}) {
+        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "flag", "render", "path", "formula", "revolve", "channel", "uv", "merge", "profile", "vary", "shading"}) {
             const Result led = run({"edit", "--ops-help", name});
             QVERIFY2(led.code == 0 && led.out.contains("this is for "), name);
         }
