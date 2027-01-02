@@ -117,6 +117,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - Materials are fields of `add` and `set`: `color`, `metallic`, `roughness`,
   `emission`, `transmission` (1 is glass), `clearcoat`, `texture`
   (`{"image": "builtin:wood"}`).
+- Anything that walks, on two legs, four or more, and up stairs: bones, then `walk`
+  and `ground`, which plan every step (guide `characters`). Don't work steps out yourself.
 - Movement: `key`. `ease` is `linear` for what turns evenly, `through` to pass keys
   without stopping; left out, it stops at each. Or four numbers, as a curve in CSS:
   `[0.7, 0, 0.1, 1]` (guide `animation`).

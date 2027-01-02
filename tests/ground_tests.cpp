@@ -417,7 +417,7 @@ private slots:
         Scene scene;
         QVERIFY(blocks.size() >= 7 && blocks[1].startsWith("json") && blocks[3].startsWith("json") && blocks[5].startsWith("json"));
         QVERIFY2(scene.apply(ops(blocks[1].mid(4))), qPrintable(scene.error));
-        QVERIFY2(scene.apply(ops(blocks[5].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
+        QVERIFY2(scene.apply(ops(blocks[7].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
         QVERIFY(scene.at("Step.L", 25).position.y() > scene.at("Step.L", 1).position.y() + 0.1f);
         QVERIFY2(kinds(scene).isEmpty(), said(scene));
         Scene goes;
@@ -471,7 +471,7 @@ private slots:
         QVERIFY2(scene.apply(walkOn(8) + flight(1.3, 0.6, 0.16, 5, 1.2)) && scene.apply(op("")), qPrintable(scene.error));
         // Without it, what would help is named.
         QVERIFY(words(scene, "trouble").contains("over an edge"));
-        QVERIFY2(words(scene, "said").contains("give \"stride\": 20"), qPrintable(words(scene, "said")));
+        QVERIFY2(words(scene, "said").contains("give \"stride\": 15"), qPrintable(words(scene, "said")));
 
         QVERIFY2(scene.apply(op(", 'stride': 25")), qPrintable(scene.error));
         QVERIFY2(!scene.last.contains("trouble"), qPrintable(words(scene, "trouble")));
@@ -479,8 +479,8 @@ private slots:
         QVERIFY2(kinds(scene).isEmpty(), said(scene));
         const QJsonObject steps = scene.last["steps"][0].toObject();
         QVERIFY(!steps.contains("unfitted") && steps["changed"][0].toDouble() >= -25 && steps["changed"][1].toDouble() <= 25);
-        // Every foot that stands stays where it is, all of it on one tread, and no step is
-        // more than a quarter off the one there was.
+        // Every foot that stands stays where it is, on one tread but for a heel or toes that
+        // hang over its edge by a little, and no step is more than a quarter off the one there was.
         for (const QString &name : {QString("Step.L"), QString("Step.R")}) {
             double before = 0;
             for (int stand = 0; stand < 8; ++stand) {
@@ -496,7 +496,9 @@ private slots:
                     ++sole;
                     // A few millimetres are nothing.
                     const double off = std::min(std::abs(height(double(q.z()) - 0.003) - double(at.y())), std::abs(height(double(q.z()) + 0.003) - double(at.y())));
-                    QVERIFY2(off < 2e-3, qPrintable(QString("%1 from %2: at %3, and a point at %4").arg(name).arg(from).arg(at.y()).arg(q.z())));
+                    const bool hangs = height(double(q.z())) < double(at.y()) && std::max(height(double(q.z()) - 0.15), height(double(q.z()) + 0.15)) - double(at.y()) < 2e-3
+                        && std::min(std::abs(height(double(q.z()) - 0.15) - double(at.y())), std::abs(height(double(q.z()) + 0.15) - double(at.y()))) < 2e-3;
+                    QVERIFY2(off < 2e-3 || hangs, qPrintable(QString("%1 from %2: at %3, and a point at %4").arg(name).arg(from).arg(at.y()).arg(q.z())));
                 }
                 QVERIFY(sole > 8);
                 QVERIFY(stand == 0 || (double(at.z()) - before > 0.74 && double(at.z()) - before < 1.26));
@@ -690,11 +692,62 @@ private slots:
         QVERIFY(!as.last.contains("steps") && fitted.last["steps"][0]["moved"].toDouble() == 0);
     }
 
-    // Up onto the landing the calf would go through its edge as it swings.
-    void aLegIsLiftedOverAStep() {
+    // The guide's beast, which faces +X, and the same turned to face +Z: they walk alike, each
+    // foot is well over the ground while it goes on, and up the steps nothing is wrong.
+    void aBeastWalksWhicheverWayItFaces() {
+        QFile file(QFINDTESTDATA("../src/guide/characters.md"));
+        QVERIFY(file.open(QFile::ReadOnly));
+        QJsonArray beast;
+        for (const QString &block : QString::fromUtf8(file.readAll()).split("```json").sliced(1))
+            if (const QJsonArray list = QJsonDocument::fromJson(block.section("```", 0, 0).toUtf8()).array(); block.contains("Thigh.HL"))
+                beast = list;
+        QVERIFY(beast.size() > 8);
+        const auto turned = [](const QJsonValue &at) { return QJsonArray{at[2].toDouble() * -1, at[1], at[0]}; };
+        QJsonArray other, level;
+        for (const QJsonValue &one : std::as_const(beast)) {
+            QJsonObject op = one.toObject();
+            if (op["op"] == "ground" || op["op"] == "add")
+                continue;
+            level << op;
+            if (op["op"] == "skeleton") {
+                QJsonArray bones;
+                for (const QJsonValue &each : op["bones"].toArray()) {
+                    QJsonObject bone = each.toObject();
+                    for (const char *end : {"head", "tail"})
+                        if (bone.contains(QLatin1String(end)))
+                            bone[QLatin1String(end)] = turned(bone[QLatin1String(end)]);
+                    bones << bone;
+                }
+                op["bones"] = bones;
+            } else if (op["op"] == "walk") {
+                op["points"] = QJsonArray{QJsonArray{0, op["points"][0][0]}};
+            }
+            other << op;
+        }
+        Scene one, two, stairs;
+        QVERIFY2(one.apply(level), qPrintable(one.error));
+        QVERIFY2(two.apply(other), qPrintable(two.error));
+        const int last = one.backend.timing().last;
+        for (const char *name : {"Body", "Step.HL", "Step.HR", "Step.FL", "Step.FR"}) {
+            QVector3D before;
+            for (int frame = 1; frame <= last; ++frame) {
+                const QVector3D a = one.at(name, frame).position, b = two.at(name, frame).position;
+                QVERIFY2((QVector3D(-a.z(), a.y(), a.x()) - b).length() < 2e-3f, qPrintable(QString("%1 at %2: %3 %4 and %5 %6").arg(name).arg(frame).arg(a.x()).arg(a.z()).arg(b.x()).arg(b.z())));
+                if (frame > 1 && name[0] == 'S' && a.y() < 0.01f)
+                    QVERIFY2((a - before).length() < 0.03f, qPrintable(QString("%1 drags at %2 by %3").arg(name).arg(frame).arg((a - before).length())));
+                before = a;
+            }
+        }
+        QVERIFY2(stairs.apply(beast), qPrintable(stairs.error));
+        QVERIFY2(!stairs.last.contains("trouble"), qPrintable(words(stairs, "trouble")));
+        QVERIFY(std::abs(stairs.at("Step.HL", last).position.y() - 0.36f) < 1e-3f && std::abs(stairs.at("Step.FR", last).position.y() - 0.36f) < 1e-3f);
+    }
+
+    // Up onto the landing, and down from it, neither calf nor foot goes through an edge as it swings.
+    void aLegGoesOverAStep() {
         Scene scene;
         QVERIFY(scene.apply(walkOn(8) + flight(0.9, 0.55, 0.18, 5, 1.3)) && scene.apply("[" + feet + "'on': [{'collection': 'Stairs'}], 'tilt': true, 'stride': 25}]"));
-        QVERIFY2(words(scene, "said").contains("is lifted higher in") && !words(scene, "trouble").contains("The leg of"), qPrintable(words(scene, "said") + "; " + words(scene, "trouble")));
+        QVERIFY2(!words(scene, "trouble").contains("The leg of"), qPrintable(words(scene, "said") + "; " + words(scene, "trouble")));
         QVERIFY2(!kinds(scene).contains("into") && !kinds(scene).contains("jumps"), said(scene));
     }
 

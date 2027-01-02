@@ -24,7 +24,7 @@ struct Foot {
     int row = -1, end = -1; // What it reaches for, and the bone that does.
     QVector<int> starts;    // The uppermost bones of its legs; most have one.
     double length = 0;      // Of the leg.
-    V rest;                 // From the middle of the body, seen from above.
+    V rest;                 // From the middle of the body, seen from above, with what is ahead along +Z.
     double phase = 0;       // When in a round it is set down.
     double rolls = 0;       // How far its heel has come up as it is lifted, in degrees.
     struct Stand {
@@ -98,13 +98,53 @@ private:
         for (const Foot &foot : m_feet)
             m_middle += scene()[foot.starts.first()].position / float(m_feet.size());
         m_middle.setY(0);
+        findFacing(parents);
         for (Foot &foot : m_feet) {
-            foot.rest = scene()[foot.row].position - m_middle;
+            foot.rest = heading(-m_facing).rotatedVector(scene()[foot.row].position - m_middle);
             m_high += double(scene()[foot.starts.first()].position.y() - scene()[foot.end].position.y()) / double(m_feet.size());
         }
         if (!(m_high > 0.05 * longest))
             return fail(QString("the legs of %1 lie flat, or go up from the feet: a walk takes a figure that stands, with its feet under it").arg(nameOf(body())));
         return true;
+    }
+
+    // Which way it faces at rest: as is said, or as its toes point, one side's with the other's.
+    // Of four legs or more whose feet point nowhere, along the way they stand in, with what is
+    // highest in front.
+    void findFacing(const QVector<int> &parents) {
+        if (m_op.contains("facing")) {
+            m_facing = m_op.value("facing").toDouble();
+            return;
+        }
+        V toes, low(1e9f, 0, 1e9f), high(-1e9f, 0, -1e9f);
+        for (const Foot &foot : m_feet) {
+            const SceneObject &bone = scene()[foot.end];
+            if (bone.isBone())
+                toes += QQuaternion::fromEulerAngles(bone.rotation).rotatedVector(V(0, 1, 0)) / float(m_feet.size());
+            const V at = scene()[foot.row].position;
+            low = V(std::min(low.x(), at.x()), 0, std::min(low.z(), at.z())), high = V(std::max(high.x(), at.x()), 0, std::max(high.z(), at.z()));
+        }
+        // To a quarter turn, as feet that point a little aside don't have it walk so.
+        if (std::hypot(toes.x(), toes.z()) > 0.5f) {
+            m_facing = 90 * std::round(qRadiansToDegrees(std::atan2(double(toes.x()), double(toes.z()))) / 90);
+            return;
+        }
+        if (m_feet.size() < 4 || high.x() - low.x() < 1.3f * (high.z() - low.z()))
+            return;
+        float top = -std::numeric_limits<float>::infinity(), ahead = 0;
+        for (int row = 0; row < scene().size(); ++row) {
+            int up = row;
+            for (int steps = 0; up >= 0 && up != m_row && steps < scene().size(); ++steps)
+                up = parents[up];
+            const SceneObject &object = scene()[row];
+            if (up != m_row || !object.isBone())
+                continue;
+            const V tip = object.position + QQuaternion::fromEulerAngles(object.rotation).rotatedVector(V(0, object.length, 0));
+            if (tip.y() > top)
+                top = tip.y(), ahead = tip.x() - m_middle.x();
+        }
+        m_facing = ahead < 0 ? -90 : 90;
+        m_said << QString("%1 is taken to face %2X by how its legs stand: \"facing\" says otherwise, in degrees from +Z towards +X").arg(nameOf(body()), ahead < 0 ? "-" : "+");
     }
 
     bool check() {
@@ -152,7 +192,7 @@ private:
         } else {
             // From where it stands, the way it faces.
             const QQuaternion turned = QQuaternion::fromEulerAngles(m_shown[m_row].rotation) * QQuaternion::fromEulerAngles(body().rotation).inverted();
-            const V ahead = turned.rotatedVector(V(0, 0, 1)), at = m_shown[m_row].position + turned.rotatedVector(m_middle - body().position);
+            const V ahead = (turned * heading(m_facing)).rotatedVector(V(0, 0, 1)), at = m_shown[m_row].position + turned.rotatedVector(m_middle - body().position);
             CurvePoint first;
             first.at = V(at.x(), 0, at.z());
             way.points << first;
@@ -182,7 +222,7 @@ private:
         V place;
         double turned = 0;
         placeAt(0, &place, &turned);
-        const double off = double(m_shown[m_row].rotation.y() - body().rotation.y()) - turned;
+        const double off = double(m_shown[m_row].rotation.y() - body().rotation.y()) + m_facing - turned;
         m_turns = 360 * std::round(off / 360);
         // And from just the way it faces, as the first piece of a bend is a little off that.
         if (std::abs(off - m_turns) < 10)
@@ -205,11 +245,13 @@ private:
             // Four walk one foot after the other, each forefoot after the hind foot of its
             // side; they trot, and six walk, with every other foot at once.
             foot.phase = four && !trots ? 0.25 * row + 0.5 * right : 0.5 * ((row + right) % 2);
-            if (scene()[foot.end].rig.reach.turn && std::abs(std::sin(qDegreesToRadians(double(scene()[foot.row].rotation.y())))) < 1e-3) {
+            const V turned = scene()[foot.row].rotation;
+            const double aside = qDegreesToRadians(m_facing - double(turned.y()));
+            if (scene()[foot.end].rig.reach.turn && (std::abs(std::sin(aside)) < 1e-3 || (std::abs(std::cos(aside)) < 1e-3 && std::abs(turned.x()) < 1e-3f))) {
                 // It rolls about what it reaches for, where that is under its toes.
                 const SceneObject &bone = scene()[foot.end];
-                const V tip = QQuaternion::fromEulerAngles(bone.rotation).rotatedVector(V(0, bone.length, 0));
-                const double before = double(bone.position.z() + tip.z() - scene()[foot.row].position.z());
+                const V tip = (heading(-m_facing) * QQuaternion::fromEulerAngles(bone.rotation)).rotatedVector(V(0, bone.length, 0));
+                const double before = double(heading(-m_facing).rotatedVector(bone.position - scene()[foot.row].position).z() + tip.z());
                 foot.rolls = tip.z() > 0 && before < 0.3 * double(tip.z()) ? (two ? 25 : 15) : 0;
             }
         }
@@ -263,7 +305,8 @@ private:
         pose.position = place + heading(turned).rotatedVector(foot.rest) + V(0, float(high), 0);
         // Heel up, and then round with the way: added to the angles it has, as a bone that
         // lies along the ground can say one turn by many.
-        pose.rotation = object.rotation + V(float(steep * std::cos(qDegreesToRadians(double(object.rotation.y())))), float(turned), 0);
+        const double aside = qDegreesToRadians(m_facing - double(object.rotation.y()));
+        pose.rotation = object.rotation + V(float(steep * std::cos(aside)), float(turned - m_facing), float(-steep * std::sin(aside)));
         return pose;
     }
 
@@ -282,8 +325,8 @@ private:
         m_end = std::ceil(m_end);
     }
 
-    // Two keys where it stands, and one between as its heel begins to come up, and one in
-    // the middle of its swing.
+    // Two keys where it stands, and one between as its heel begins to come up, and three
+    // as it swings, or one where there is no time for more.
     void keyFoot(Foot *foot) const {
         int last = -1;
         const auto add = [&](double frame, double along, double high, double steep) {
@@ -308,7 +351,14 @@ private:
             if (rolls > 0)
                 add(stand.from + 0.6 * (stand.to - stand.from), stand.along, 0, 0);
             add(stand.to, stand.along, 0, rolls);
+            // It goes up before it goes on, and is over its place before it comes down: a foot that
+            // does both at once drags along the ground as it leaves it and as it lands.
+            const double swing = next.from - stand.to, far = next.along - stand.along;
+            if (swing >= 8)
+                add(stand.to + 0.2 * swing, stand.along + 0.08 * far, 0.08 * m_high, 0.9 * rolls);
             add((stand.to + next.from) / 2, (stand.along + next.along) / 2, 0.12 * m_high, 0.5 * rolls);
+            if (swing >= 8)
+                add(next.from - 0.2 * swing, next.along - 0.08 * far, 0.08 * m_high, 0.1 * rolls);
         }
     }
 
@@ -317,8 +367,8 @@ private:
         double turned = 0;
         placeAt(alongAt(frame), &place, &turned);
         Pose pose = restPose(body());
-        pose.position = place + heading(turned).rotatedVector(pose.position - m_middle) - V(0, float(low), 0);
-        pose.rotation = body().rotation + V(0, float(turned), 0);
+        pose.position = place + heading(turned - m_facing).rotatedVector(pose.position - m_middle) - V(0, float(low), 0);
+        pose.rotation = body().rotation + V(0, float(turned - m_facing), 0);
         return pose;
     }
 
@@ -431,6 +481,7 @@ private:
     QVector<Pose> m_shown;
     std::vector<Foot> m_feet;
     V m_middle;        // Of the body over its feet, seen from above.
+    double m_facing = 0; // At rest, in degrees from +Z towards +X.
     double m_high = 0; // From where a foot bends to where its leg begins.
     std::optional<RigPath> m_way;
     double m_turns = 0, m_first = 0; // Degrees added to all headings, and to the first.

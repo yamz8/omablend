@@ -112,8 +112,9 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
 ```
 
 - `object` is the bone that carries the legs. Its feet are found by what they
-  `reach` for, those of hands left out, and it has to face +Z at rest. Their
-  targets hang from nothing that goes along.
+  `reach` for, those of hands left out. Their targets hang from
+  nothing that goes along. It may face any way at rest: as its toes point, or four
+  legs stand, or as `facing` says in degrees, 90 for +X.
 - It sets off from where it stands through the `points`, or goes along a `path`,
   a curve, from its start. It begins and ends standing. `"gait": "trot"` is
   faster, and on two legs a jog. Four walk one foot after the other and trot with
@@ -123,6 +124,46 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   there. The result says what `frames` it takes and where it `ends`.
 - They are ordinary keys on the targets and on that bone: change them, and key
   arms, a tail and the head yourself. Have `ground` do the rest.
+
+A beast is no more work. This one has its legs at x = 0 and 0.9, faces +X, and
+goes up three steps; put your mesh round the bones, and a `skin` on it before the
+walk:
+
+```json
+[{"op": "skeleton", "bones": [
+   {"name": "Body", "head": [0, 0.9, 0], "tail": [0.9, 0.9, 0]},
+   {"name": "Head", "parent": "Body", "head": [1.1, 1.1, 0], "tail": [1.5, 1.3, 0]},
+   {"name": "Thigh.HL", "parent": "Body", "head": [0, 0.76, -0.2], "tail": [-0.01, 0.42, -0.2]},
+   {"name": "Shin.HL", "parent": "Thigh.HL", "tail": [0, 0.1, -0.2]},
+   {"name": "Foot.HL", "parent": "Shin.HL", "tail": [0.12, 0.05, -0.2]},
+   {"name": "Step.HL", "head": [0, 0, -0.2], "tail": [0.1, 0, -0.2]},
+   {"name": "Thigh.HR", "parent": "Body", "head": [0, 0.76, 0.2], "tail": [-0.01, 0.42, 0.2]},
+   {"name": "Shin.HR", "parent": "Thigh.HR", "tail": [0, 0.1, 0.2]},
+   {"name": "Foot.HR", "parent": "Shin.HR", "tail": [0.12, 0.05, 0.2]},
+   {"name": "Step.HR", "head": [0, 0, 0.2], "tail": [0.1, 0, 0.2]},
+   {"name": "Thigh.FL", "parent": "Body", "head": [0.9, 0.76, -0.2], "tail": [0.91, 0.42, -0.2]},
+   {"name": "Shin.FL", "parent": "Thigh.FL", "tail": [0.9, 0.1, -0.2]},
+   {"name": "Foot.FL", "parent": "Shin.FL", "tail": [1.02, 0.05, -0.2]},
+   {"name": "Step.FL", "head": [0.9, 0, -0.2], "tail": [1, 0, -0.2]},
+   {"name": "Thigh.FR", "parent": "Body", "head": [0.9, 0.76, 0.2], "tail": [0.91, 0.42, 0.2]},
+   {"name": "Shin.FR", "parent": "Thigh.FR", "tail": [0.9, 0.1, 0.2]},
+   {"name": "Foot.FR", "parent": "Shin.FR", "tail": [1.02, 0.05, 0.2]},
+   {"name": "Step.FR", "head": [0.9, 0, 0.2], "tail": [1, 0, 0.2]}]},
+ {"op": "reach", "object": "Foot.HL", "target": "Step.HL", "turn": true},
+ {"op": "reach", "object": "Foot.HR", "target": "Step.HR", "turn": true},
+ {"op": "reach", "object": "Foot.FL", "target": "Step.FL", "turn": true},
+ {"op": "reach", "object": "Foot.FR", "target": "Step.FR", "turn": true},
+ {"op": "add", "kind": "cube", "name": "Step 1", "position": [1.65, 0.06, 0], "scale": [0.5, 0.12, 1.6]},
+ {"op": "add", "kind": "cube", "name": "Step 2", "position": [2.15, 0.12, 0], "scale": [0.5, 0.24, 1.6]},
+ {"op": "add", "kind": "cube", "name": "Step 3", "position": [3.4, 0.18, 0], "scale": [2, 0.36, 1.6]},
+ {"op": "add", "kind": "plane", "name": "Floor", "scale": [12, 1, 8]},
+ {"op": "scene", "first": 1, "last": 192},
+ {"op": "walk", "object": "Body", "points": [[3.1, 0]], "speed": 0.45, "stride": 1},
+ {"op": "ground", "objects": ["Step.HL", "Step.HR", "Step.FL", "Step.FR"], "on": ["Step 1", "Step 2", "Step 3", "Floor"], "stride": 10}]
+```
+
+A knee bends the way it is bent a little at rest. The stride is two treads, as the
+steps are 0.5 deep.
 
 ## Over hills, stairs and rubble
 
@@ -139,7 +180,8 @@ the walker above, a hill it goes up:
   what hangs from it counts as its underside.
 - What stands is raised by the ground under it and stays where it was put, to a
   hair; what rolls or slides follows the ground at every frame; in the air it
-  goes from the one height to the next in an arch that clears what is between.
+  goes from the one height to the next in an arch that clears what is between. A heel
+  or toes may hang over the edge of a stair a little, as anyone's do.
   A foot right before a stair waits a few frames while it is lifted.
 - `on` is one mesh, several or a collection, as drawn at each frame, moving or
   not. The highest of them at a place counts, but feet stay on the floor they are
