@@ -19,6 +19,10 @@
 // mode draws lie over the picture as they do over the material preview. While
 // there is none, as during a change and a moment after, the 3D view draws the
 // material preview, and nothing here shows.
+//
+// Looked at through the scene's camera it has the blur a render has, of the lens
+// and of what moves while the shutter is open. The free view is there to work in
+// and has neither: it is sharp all over, and nothing is worked out for it.
 class TracedView : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(Backend *scene READ scene WRITE setScene NOTIFY sceneChanged)
@@ -56,6 +60,11 @@ public:
     bool shown() const { return m_on && !m_stale && !m_trace.picture().isNull(); }
     int samples() const { return shown() ? m_trace.samples() : 0; }
     int wanted() const { return m_trace.wanted(); }
+    // What is shown, or none.
+    QImage picture() const { return shown() ? m_trace.picture() : QImage(); }
+    // Whether what moves is blurred in it, besides particles, which always are
+    // through the camera where the shutter is open.
+    bool blurred() const { return shown() && m_trace.blurred(); }
     bool failed() const { return m_on && !m_stale && m_trace.state() == LiveTrace::Failed; }
 
 signals:
@@ -72,14 +81,22 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &data) override;
 
 private:
-    struct ParticlesAt {
+    // What the picture goes by besides the objects as shown: for particles, and
+    // for how things go while the shutter is open.
+    struct Behind {
         int frame = 0;
         Timing timing;
         QVector<SceneObject> stored;
-        bool operator==(const ParticlesAt &other) const { return frame == other.frame && timing == other.timing && stored == other.stored; }
+        double shutter = 0;
+        int camera = -1; // The row of the one looked through.
+        bool operator==(const Behind &other) const {
+            return frame == other.frame && timing == other.timing && shutter == other.shutter && camera == other.camera && stored == other.stored;
+        }
     };
-    ParticlesAt particlesNow() const;
-    ParticlesAt m_particles;
+    Behind behindNow() const;
+    Behind m_behind;
+    // The row of the camera looked through, or -1 in the free view.
+    int cameraRow() const;
     // The view as it is now, looked through a camera or not.
     LiveView viewNow() const;
     // Something may have changed. If it did, the picture is of what was, and

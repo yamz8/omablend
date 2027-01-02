@@ -4,16 +4,19 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <new>
 #include <thread>
 
 #ifdef Q_OS_LINUX
 #include <sys/resource.h>
 #endif
 
+#include "pathmotion.h"
 #include "pathscene.h"
 #include "pathsession.h"
 #include "pathtrace.h"
@@ -35,6 +38,22 @@ struct Step {
 };
 constexpr Step steps[] = {{4, 4}, {2, 4}, {1, 4}, {1, 16}, {1, 64}, {1, wantedSamples}};
 constexpr int stepCount = int(std::size(steps));
+// So many of them are made of what stands still while it isn't known yet how it
+// moves: more would only be thrown away. Blurred ones begin with the step at the
+// view's own size, if there is one of that size already.
+constexpr int mostSharp = stepCount - 1, fullSize = 2;
+// How things go is taken up at once where it was found out in so many
+// milliseconds: then tracing them takes about as long as without. But the first
+// picture is broken off for it only as soon after it was begun. Where it took
+// longer there is a sharp picture of the view's own size first, as soon as if
+// nothing moved.
+constexpr std::chrono::milliseconds quickly{100}, soon{20};
+
+// A scene as the window told of it.
+struct Given {
+    PathTrace::SceneCopy scene;
+    LiveMotion motion;
+};
 } // namespace
 
 // What the window's thread and the tracing one both see. The mutex is only
@@ -42,7 +61,7 @@ constexpr int stepCount = int(std::size(steps));
 struct LiveTrace::Shared {
     std::mutex mutex;
     std::condition_variable changed;
-    std::shared_ptr<const PathTrace::SceneCopy> scene;
+    std::shared_ptr<const Given> scene;
     LiveView view;
     bool run = false, quit = false;
     // Goes up with every change, hold and stop, which is how what is being
@@ -50,16 +69,57 @@ struct LiveTrace::Shared {
     std::atomic<quint64> turn{0};
     std::thread thread;
 
-    using Tell = std::function<void(quint64 turn, const QImage &picture, int samples, const QString &problem)>;
+    using Tell = std::function<void(quint64 turn, const QImage &picture, int samples, bool blurred, const QString &problem)>;
     void work(const Tell &tell);
 };
 
 namespace {
+// Finds out how the things of a scene go while the shutter is open, on a thread
+// of its own. It has its own list of the objects, as they keep what is worked
+// out of them, and its end is told through finished.
+struct Following {
+    std::shared_ptr<const Given> of;
+    PathTrace::SceneCopy scene;
+    PathTrace::Eye eye;
+    std::chrono::steady_clock::duration took{};
+    bool whole = false; // And not stopped on the way, or out of memory.
+    std::atomic<bool> done{false};
+    std::thread thread;
+
+    Following(std::shared_ptr<const Given> given, const std::function<bool()> &stopped, const std::function<void()> &finished) : of(std::move(given)), scene(of->scene) {
+        thread = std::thread([this, stopped, finished] {
+            const auto begun = std::chrono::steady_clock::now();
+            try {
+                const LiveMotion &motion = of->motion;
+                PathTrace::addMotion(&scene, &eye, motion.stored, motion.camera, motion.frame, motion.shutter, PathTrace::mostBent, stopped);
+                whole = !stopped();
+            } catch (const std::bad_alloc &) {
+                scene = of->scene, eye = {};
+                whole = true;
+            }
+            took = std::chrono::steady_clock::now() - begun;
+            done = true;
+            finished();
+        });
+    }
+    ~Following() { thread.join(); }
+    bool movesThings() const {
+        return std::any_of(scene.bodies.cbegin(), scene.bodies.cend(), [](const auto &body) { return !body.during.isEmpty() || !body.bends.isEmpty() || !body.sways.isEmpty(); })
+            || std::any_of(scene.lamps.cbegin(), scene.lamps.cend(), [](const auto &lamp) { return !lamp.during.isEmpty(); });
+    }
+};
+
 // The picture being worked on: which scene and view it is of, and how far it
 // has come. It outlives a hold, and goes on if they are still the same.
 struct Progress {
-    std::shared_ptr<const PathTrace::SceneCopy> scene;
+    std::shared_ptr<const Given> scene;
     LiveView view;
+    // How its things go is known, and is in the session if any do; and the
+    // camera at times while the shutter is open, with its own field of view.
+    bool followed = false, moves = false;
+    QVector<PathTrace::Eye> during;
+    std::unique_ptr<Following> following;
+    std::chrono::steady_clock::time_point begun; // When it got the scene.
     int made = 0; // So many of the steps.
     // Whether the session looks from the view at the size of the next step.
     bool looking = false;
@@ -68,19 +128,87 @@ struct Progress {
     QImage picture;
     PathTrace::Session session{mostThreads};
 
-    bool done() const { return made == stepCount; }
+    bool done() const { return followed && made == stepCount; }
+    bool waits() const { return !followed && made >= mostSharp; }
+    bool heard() const { return following && following->done; }
+    // Whether what is being traced is to be broken off for it.
+    bool breaksOff() const {
+        if (!heard())
+            return false;
+        if (made > fullSize || !following->whole || following->of != scene)
+            return true;
+        return following->took < quickly && (made > 0 || std::chrono::steady_clock::now() - begun < soon);
+    }
     void startOver() {
         made = 0;
         looking = false;
         picture = QImage();
+    }
+    PathTrace::Eye eye() const {
+        PathTrace::Eye eye{view.position, view.rotation, view.fieldOfView, view.parallelHeight, view.blur, view.focus};
+        eye.during = during;
+        constexpr float half = float(M_PI) / 360;
+        for (PathTrace::Eye &then : eye.during) {
+            then.fieldOfView = std::atan(std::tan(then.fieldOfView * half) * view.around) / half;
+            then.parallelHeight *= view.around;
+        }
+        return eye;
+    }
+    // Takes the session to a scene, standing still. False when stopped, or when
+    // it can't be traced.
+    bool begin(const std::shared_ptr<const Given> &next, const PathTrace::Session::Stopped &stopped) {
+        scene.reset();
+        startOver();
+        followed = !next->motion.isSet(), moves = false;
+        during.clear();
+        if (!session.setScene(next->scene, stopped))
+            return false;
+        scene = next;
+        begun = std::chrono::steady_clock::now();
+        return true;
+    }
+    // Takes what was found out about how the scene's things go, or has it found
+    // out: only ever one at a time, so what was stopped ends first. False when
+    // stopped, or when the scene can't be traced any more.
+    bool follow(const PathTrace::Session::Stopped &stopped, const std::function<void()> &finished) {
+        if (followed || (following && !following->done))
+            return true;
+        std::unique_ptr<Following> found = std::move(following);
+        if (!found || !found->whole || found->of != scene) {
+            following = std::make_unique<Following>(scene, stopped, finished);
+            return true;
+        }
+        followed = true;
+        const bool things = found->movesThings();
+        if (!things && found->eye.during.isEmpty())
+            return true;
+        const std::shared_ptr<const Given> of = scene;
+        // The points at every time are the session's from here on, and gone
+        // from here with what was found.
+        if (things && !session.setScene(found->scene, stopped)) {
+            scene.reset();
+            if (stopped()) {
+                following = std::move(found); // For the same scene from another place.
+                return false;
+            }
+            if (!begin(of, stopped))
+                return false;
+            followed = true; // There is no memory for more than the frame.
+            return true;
+        }
+        during = found->eye.during;
+        moves = true;
+        const int from = std::min(made, fullSize);
+        startOver();
+        made = from;
+        return true;
     }
     // Traces up to the next picture. False when stopped.
     bool next(const PathTrace::Session::Stopped &stopped) {
         const Step &step = steps[made];
         if (!looking) {
             const auto side = [&](int pixels) { return (pixels + step.smaller - 1) / step.smaller; };
-            session.look({view.position, view.rotation, view.fieldOfView, view.parallelHeight, view.blur, view.focus},
-                         {side(view.size.width()), side(view.size.height())}, view.background, view.picture, view.halo, 1.0 / step.smaller);
+            session.look(eye(), {side(view.size.width()), side(view.size.height())}, view.background, view.picture, view.halo, 1.0 / step.smaller);
             looking = true;
         }
         while (session.samples() < step.paths)
@@ -129,24 +257,41 @@ void LiveTrace::Shared::work(const Tell &tell) {
         if (!progress)
             progress = std::make_unique<Progress>();
         if (progress->scene != wanted) {
-            progress->scene.reset();
-            progress->startOver();
-            if (progress->session.setScene(*wanted, stale))
-                progress->scene = wanted;
-            else if (!stale())
-                tell(now, {}, 0, progress->session.problem());
+            if (!progress->begin(wanted, stale) && !stale())
+                tell(now, {}, 0, false, progress->session.problem());
         }
         if (progress->scene) {
             if (progress->view != from) {
                 progress->startOver();
                 progress->view = from;
             }
-            const auto show = [&] { tell(now, progress->picture, steps[progress->made - 1].samples(), {}); };
+            const auto show = [&] { tell(now, progress->picture, steps[progress->made - 1].samples(), progress->moves, {}); };
             if (!progress->picture.isNull())
                 show();
-            while (!stale() && !progress->done())
-                if (progress->next(stale))
+            while (!stale() && !progress->done()) {
+                const auto finished = [this] {
+                    // Taken so that it can't fall between the look and the wait.
+                    { std::lock_guard heard(mutex); }
+                    changed.notify_all();
+                };
+                if (progress->heard() && !progress->breaksOff()) {
+                    if (progress->next(stale))
+                        show();
+                    continue;
+                }
+                if (!progress->follow([this, now] { return turn != now; }, finished)) {
+                    if (!stale())
+                        tell(now, {}, 0, false, progress->session.problem());
+                    break;
+                }
+                if (progress->waits()) {
+                    lock.lock();
+                    changed.wait(lock, [&] { return stale() || progress->heard(); });
+                    lock.unlock();
+                } else if (!progress->done() && progress->next([&] { return stale() || progress->breaksOff(); })) {
                     show();
+                }
+            }
             if (progress->done())
                 progress->session.rest();
         }
@@ -170,14 +315,17 @@ LiveTrace::~LiveTrace() {
 
 bool LiveTrace::available() { return PathTrace::available(); }
 
-void LiveTrace::setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles) {
+void LiveTrace::setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles, LiveMotion motion) {
     PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, environment);
     if (particles)
         particles(&copy);
-    auto scene = std::make_shared<const PathTrace::SceneCopy>(std::move(copy));
+    if (!motion.isSet())
+        motion = {};
+    motion.stored.detach(); // An object keeps its mesh as it is made, with no lock.
+    auto scene = std::make_shared<const Given>(Given{std::move(copy), std::move(motion)});
     // What the window tells of may be only a new name. The scene is changed
     // on this thread alone, so it can be read here with no lock.
-    if (m_hasScene && m_problem.isEmpty() && m_shared->scene->looksLike(*scene))
+    if (m_hasScene && m_problem.isEmpty() && m_shared->scene->scene.looksLike(scene->scene) && m_shared->scene->motion == scene->motion)
         return;
     {
         std::lock_guard lock(m_shared->mutex);
@@ -225,6 +373,7 @@ void LiveTrace::restart(bool changed) {
     if (changed) {
         m_picture = QImage();
         m_samples = 0;
+        m_blurred = false;
         m_problem.clear();
     }
     const bool run = available() && m_hasScene && !m_held && !m_view.size.isEmpty() && m_problem.isEmpty() && m_samples < wantedSamples;
@@ -238,8 +387,8 @@ void LiveTrace::restart(bool changed) {
     if (run && !m_shared->thread.joinable())
         m_shared->thread = std::thread([this] {
             // This is there for as long as the thread is: see ~LiveTrace().
-            m_shared->work([this](quint64 turn, const QImage &picture, int samples, const QString &problem) {
-                QMetaObject::invokeMethod(this, [this, turn, picture, samples, problem] { take(turn, picture, samples, problem); }, Qt::QueuedConnection);
+            m_shared->work([this](quint64 turn, const QImage &picture, int samples, bool blurred, const QString &problem) {
+                QMetaObject::invokeMethod(this, [this, turn, picture, samples, blurred, problem] { take(turn, picture, samples, blurred, problem); }, Qt::QueuedConnection);
             });
         });
     if (changed && had)
@@ -248,14 +397,16 @@ void LiveTrace::restart(bool changed) {
 }
 
 // A picture has come. One of a scene or view from before is dropped, and so
-// is one no better than what is there, after a hold with no change.
-void LiveTrace::take(quint64 turn, const QImage &picture, int samples, const QString &problem) {
+// is one no better than what is there, after a hold with no change. A blurred
+// one is better than any sharp one.
+void LiveTrace::take(quint64 turn, const QImage &picture, int samples, bool blurred, const QString &problem) {
     if (turn != m_shared->turn)
         return;
     m_problem = problem;
-    if (!picture.isNull() && (m_picture.isNull() || samples > m_samples || picture.width() > m_picture.width())) {
+    if (!picture.isNull() && (m_picture.isNull() || (blurred != m_blurred ? blurred : samples > m_samples || picture.width() > m_picture.width()))) {
         m_picture = picture;
         m_samples = samples;
+        m_blurred = blurred;
         emit pictureChanged();
     }
     update();
@@ -277,5 +428,6 @@ void LiveTrace::update() {
 QImage LiveTrace::picture() const { return m_picture; }
 int LiveTrace::samples() const { return m_samples; }
 int LiveTrace::wanted() const { return wantedSamples; }
+bool LiveTrace::blurred() const { return m_blurred; }
 LiveTrace::State LiveTrace::state() const { return m_state; }
 QString LiveTrace::problem() const { return m_problem; }

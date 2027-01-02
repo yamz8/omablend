@@ -10,6 +10,7 @@
 // and the window's part is only to hand them the pointer and the keys.
 
 #include "flow.h"
+#include "sceneops.h"
 
 class FlowTests : public QObject {
     Q_OBJECT
@@ -3033,6 +3034,94 @@ private slots:
         w.key(Qt::Key_Z);
         QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
         QVERIFY(!traced->on() && !traced->shown() && !clear());
+        QVERIFY(w.clean());
+    }
+
+    // The blur of what moves is the camera's: seen through it, at rest.
+    void theTracedViewIsBlurredThroughTheCamera() {
+        if (!LiveTrace::available())
+            QSKIP("Built without Embree.");
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const auto apply = [&](QByteArray ops) {
+            QJsonArray results;
+            QString why;
+            int failedAt = -1;
+            return applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &why, &failedAt);
+        };
+        QVERIFY(apply("[{'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0.5, 6], 'active': true}, {'op': 'scene', 'shutter': 0.5},"
+                                        "{'op': 'key', 'object': 0, 'channel': 'position', 'keys': [{'frame': 1, 'value': [-3, 0.5, 0], 'ease': 'linear'}, {'frame': 5, 'value': [3, 0.5, 0]}]}]"));
+        w.backend.setCurrentFrame(3);
+        auto *traced = w.viewport()->findChild<TracedView *>("tracedView");
+        auto *orbit = w.viewport()->findChild<OrbitCamera *>("orbit");
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
+        const auto full = [&] { return traced->shown() && traced->samples() >= 16; };
+        // The free view is sharp, however long it is left alone.
+        QVERIFY(!orbit->lookingThrough());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
+        w.key(Qt::Key_0);
+        QVERIFY(orbit->lookingThrough());
+        QVERIFY(!traced->shown());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->blurred(), 60000);
+        // A value being dragged out is shown sharp until it is let go of.
+        w.backend.previewMaterial({cube}, "roughness", 0.9);
+        QVERIFY(w.backend.dragging());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
+        w.backend.commitMaterial();
+        QVERIFY(!w.backend.dragging());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->blurred(), 60000);
+        w.backend.setShutter(0);
+        QVERIFY(!traced->shown());
+        QTRY_VERIFY_WITH_TIMEOUT(full(), 60000);
+        QVERIFY(!traced->blurred());
+        QVERIFY(w.clean());
+    }
+
+    // Particles are too, by the shutter alone: the frame stays as it is, which
+    // running ops would not leave it.
+    void particlesInTheTracedViewAreBlurredThroughTheCamera() {
+        if (!LiveTrace::available())
+            QSKIP("Built without Embree.");
+        Flow w;
+        QVERIFY(w.load());
+        const auto apply = [&](QByteArray ops) {
+            QJsonArray results;
+            QString why;
+            int failedAt = -1;
+            return applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &why, &failedAt);
+        };
+        QVERIFY(apply("[{'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 6], 'active': true},"
+                      "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, -1.5, 0], 'scale': [0.3, 0.3, 0.3]},"
+                      "{'op': 'particles', 'object': 'Box', 'rate': 60, 'life': 2, 'speed': 30, 'cone': 20, 'size': 0.3, 'color': '#ffd040'}]"));
+        w.backend.setCurrentFrame(24);
+        auto *traced = w.viewport()->findChild<TracedView *>("tracedView");
+        w.key(Qt::Key_0);
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
+        const auto seen = [&] {
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(traced->shown() && traced->samples() >= 4, 60000); }();
+            return traced->picture().scaled(160, 120, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        };
+        // How many of them look quite otherwise.
+        const auto apart = [](const QImage &a, const QImage &b) {
+            int count = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    count += std::abs(qRed(a.pixel(x, y)) - qRed(b.pixel(x, y))) > 30;
+            return count;
+        };
+        const QImage still = seen();
+        w.backend.setShutter(1);
+        QVERIFY(!traced->shown());
+        const QImage blurred = seen();
+        QVERIFY2(apart(still, blurred) > 100, qPrintable(QString::number(apart(still, blurred))));
+        w.backend.setShutter(0);
+        QVERIFY(!traced->shown());
+        const QImage again = seen();
+        QCOMPARE(w.backend.currentFrame(), 24);
+        QVERIFY2(apart(still, again) < 10, qPrintable(QString("%1, and %2 blurred").arg(apart(still, again)).arg(apart(still, blurred))));
         QVERIFY(w.clean());
     }
 

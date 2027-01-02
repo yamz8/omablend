@@ -5,6 +5,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -26,7 +27,10 @@
 class ShutterMoments {
 public:
     // stored is the scene as it is stored, shown as it shows at the frame.
-    ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter);
+    // Once stopped, asked while it is made, says true, it is made no further and
+    // of no use.
+    ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter,
+                   const std::function<bool()> &stopped = {});
 
     // The scene at a time from 0, the opening, to 1, the closing.
     QVector<SceneObject> at(double time);
@@ -47,7 +51,7 @@ private:
     struct Span {
         double from = 0, to = 1;
     };
-    void findSpans();
+    void findSpans(const std::function<bool()> &stopped);
     QVector<SceneObject> unheld(double time);
 
     QVector<SceneObject> m_stored, m_shown;

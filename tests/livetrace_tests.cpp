@@ -8,12 +8,16 @@
 #include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTest>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <thread>
 
 #include "backend.h"
 #include "livetrace.h"
+#include "particlescene.h"
+#include "pathmotion.h"
 #include "pathsession.h"
 #include "pathtrace.h"
 #include "sceneops.h"
@@ -63,6 +67,52 @@ const PathTrace::Eye ahead{{0, 0, 4}, {}, 50, 0, 0};
 const QByteArray stillLife = "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [-0.6, 0, 0], 'subsurface': 0.5, 'clearcoat': 1},"
                              "{'op': 'add', 'kind': 'cube', 'name': 'Block', 'position': [0.7, 0, 0], 'rotation': [0, 30, 0], 'color': '#4060c0'},"
                              "{'op': 'add', 'kind': 'cube', 'name': 'Twin', 'position': [0.7, 1.1, 0], 'transmission': 0.8, 'color': '#c0ffc0'}, " + sun + "]";
+// Everything here goes from one side to the other over the frames 23 to 25.
+const QByteArray room = "[{'op': 'scene', 'first': 1, 'last': 48, 'environment': {'kind': 'studio', 'strength': 0.6, 'key': 'on'}},"
+                        " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'fov': 40, 'active': true},"
+                        " {'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -2], 'scale': [12, 9, 0.1], 'color': '#7080a0'}";
+const QByteArray ball = ", {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'color': '#d03020'}";
+QByteArray moves(const char *object, const char *channel, const char *from, const char *to) {
+    return QString(", {'op': 'key', 'object': '%1', 'channel': '%2', 'keys': [{'frame': 23, 'value': %3, 'ease': 'linear'}, {'frame': 25, 'value': %4}]}")
+        .arg(object, channel, from, to).toUtf8();
+}
+const QByteArray arm = ", {'op': 'lathe', 'name': 'Arm', 'profile': [[0, -1.5], [0.25, -1.5], [0.25, -1], [0.25, -0.5], [0.25, -0.1], [0.25, 0.1], [0.25, 0.5], [0.25, 1], [0.25, 1.5], [0, 1.5]], 'color': '#d08a50'}"
+                       ", {'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, -1.5, 0], 'tail': [0, 0, 0]}, {'name': 'Fore', 'parent': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1.5, 0]}]}"
+                       ", {'op': 'skin', 'object': 'Arm', 'root': 'Upper'}" + moves("Fore", "rotation", "[90, 0, 60]", "[90, 0, -60]");
+LiveMotion motionOf(const Backend &backend, double shutter) {
+    int camera = 0;
+    while (!backend.objects()[camera].isCamera())
+        ++camera;
+    return {backend.storedObjects(), camera, double(backend.currentFrame()), shutter};
+}
+void tell(LiveTrace &live, const Backend &backend, double shutter) {
+    live.setScene(backend.objects(), backend.environment(), [&](PathTrace::SceneCopy *copy) {
+        PathTrace::addParticles(copy, backend.storedObjects(), backend.objects(), backend.timing(), backend.currentFrame(), shutter);
+    }, motionOf(backend, shutter));
+}
+// The scene's own camera, as the window looks through it, with a margin round
+// its picture that makes the whole so many times as high.
+LiveView through(const Backend &backend, const QSize &size, float around = 1) {
+    const SceneObject &camera = backend.objects()[motionOf(backend, 0).camera];
+    LiveView view;
+    view.position = camera.position, view.rotation = QQuaternion::fromEulerAngles(camera.rotation);
+    view.fieldOfView = float(qRadiansToDegrees(2 * std::atan(around * std::tan(qDegreesToRadians(camera.fieldOfView / 2)))));
+    view.parallelHeight = float(camera.parallelHeight) * around;
+    view.blur = float(camera.blur), view.focus = float(camera.focus), view.around = around;
+    view.size = size, view.background = QColor(10, 200, 30);
+    return view;
+}
+// What `omablend render --traced` makes of it.
+QImage rendered(const Backend &backend, const QSize &size, double shutter) {
+    const LiveMotion motion = motionOf(backend, shutter);
+    PathTrace::SceneCopy copy = copyOf(backend);
+    PathTrace::Eye eye = PathTrace::Eye::of(backend.objects()[motion.camera], backend.objects());
+    PathTrace::addMotion(&copy, &eye, motion.stored, motion.camera, motion.frame, shutter);
+    PathTrace::addParticles(&copy, motion.stored, backend.objects(), backend.timing(), motion.frame, shutter);
+    PathTrace::Settings settings;
+    settings.size = size, settings.samples = 256, settings.background = QColor(10, 200, 30);
+    return PathTrace::render(copy, eye, settings).image;
+}
 #define FINISHED(live) QTRY_COMPARE_WITH_TIMEOUT((live).state(), LiveTrace::Done, 60000)
 } // namespace
 
@@ -101,6 +151,121 @@ private slots:
         const QImage render = PathTrace::render(PathTrace::SceneCopy::of(backend.objects(), backend.environment()),
                                                 {view.position, view.rotation, view.fieldOfView, 0, 0}, settings).image;
         QCOMPARE(live.picture(), render.convertToFormat(QImage::Format_RGBA8888_Premultiplied));
+    }
+
+    void whatMovesIsBlurredAsInARender_data() {
+        QTest::addColumn<QByteArray>("scene");
+        QTest::addColumn<bool>("follows"); // Or is blurred from the start, as particles are.
+        QTest::newRow("object") << room + ball + moves("Ball", "position", "[-4, -1, 0]", "[4, 1, 0]") << true;
+        QTest::newRow("camera") << room + ball + moves("Eye", "rotation", "[0, -15, 0]", "[0, 15, 0]") << true;
+        QTest::newRow("camera that zooms, with a lens") << room + ball + ", {'op': 'set', 'object': 'Eye', 'focus': 3, 'blur': 0.4}" + moves("Eye", "fov", "15", "65") << true;
+        QTest::newRow("camera without perspective") << room + ball + moves("Eye", "height", "1", "9") + moves("Eye", "position", "[-2, 0, 6]", "[2, 0, 6]") << true;
+        QTest::newRow("lamp") << room + ball + ", {'op': 'scene', 'environment': {'kind': 'studio', 'strength': 0}}, {'op': 'add', 'kind': 'point', 'name': 'Lamp', 'strength': 2}"
+                                     + moves("Lamp", "position", "[-9, 1, 1]", "[9, 1, 1]") << true;
+        QTest::newRow("bending") << room + arm << true;
+        QTest::newRow("hair") << room + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 600, 'length': 0.5, 'thickness': 0.03, 'color': '#f0c060'}"
+                                     + moves("Ball", "rotation", "[0, 0, -90]", "[0, 0, 90]") << true;
+        QTest::newRow("particles") << room + ", {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, -1.5, 0], 'scale': [0.3, 0.3, 0.3]},"
+                                             "{'op': 'particles', 'object': 'Box', 'rate': 60, 'life': 2, 'speed': 30, 'cone': 20, 'size': 0.25, 'color': '#ffd040'}" << false;
+    }
+    void whatMovesIsBlurredAsInARender() {
+        QFETCH(QByteArray, scene);
+        QFETCH(bool, follows);
+        Backend backend;
+        QVERIFY(apply(backend, scene + "]"));
+        backend.setCurrentFrame(24);
+        LiveTrace live;
+        QVector<bool> blurs;
+        connect(&live, &LiveTrace::pictureChanged, this, [&] { blurs << live.blurred(); });
+        live.setView(through(backend, {48, 36}));
+        tell(live, backend, 1);
+        FINISHED(live);
+        QCOMPARE(live.samples(), live.wanted());
+        QCOMPARE(live.blurred(), follows);
+        // Once blurred it stays that.
+        QVERIFY(std::is_sorted(blurs.cbegin(), blurs.cend()));
+        const double off = difference(live.picture(), rendered(backend, {48, 36}, 1)).second, still = difference(live.picture(), rendered(backend, {48, 36}, 0)).second;
+        qInfo("%.2f from the render, %.2f from one with no blur", off, still);
+        QVERIFY2(off < 0.3 && still > 0.5 && still > 5 * off, qPrintable(QString("%1 and %2").arg(off).arg(still)));
+
+        // From another place, the first picture is blurred already.
+        blurs.clear();
+        LiveView aside = through(backend, {48, 36});
+        aside.position += QVector3D(0.1f, 0, 0);
+        live.setView(aside);
+        QVERIFY(live.picture().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(!live.picture().isNull(), 60000);
+        QCOMPARE(live.blurred(), follows);
+    }
+
+    // The window shows more than the camera's picture, and a camera that zooms is
+    // as much wider at every time.
+    void theMarginZoomsWithTheCamera() {
+        Backend backend;
+        QVERIFY(apply(backend, room + ball + moves("Eye", "fov", "10", "70") + "]"));
+        backend.setCurrentFrame(24);
+        LiveTrace live;
+        live.setView(through(backend, {120, 90}, 1.25f));
+        tell(live, backend, 1);
+        FINISHED(live);
+        QVERIFY(live.blurred());
+        // The grain of the two differs, so it is taken together in blocks.
+        const auto blocks = [](const QImage &picture) { return picture.scaled(12, 9, Qt::IgnoreAspectRatio, Qt::SmoothTransformation); };
+        const QImage seen = blocks(live.picture().copy(12, 9, 96, 72));
+        const double off = difference(seen, blocks(rendered(backend, {96, 72}, 1))).second, still = difference(seen, blocks(rendered(backend, {96, 72}, 0))).second;
+        qInfo("%.2f from the render, %.2f from one with no blur", off, still);
+        QVERIFY2(off < 1 && still > 3 * off, qPrintable(QString("%1 and %2").arg(off).arg(still)));
+    }
+
+    void aMotionOfNothingIsNoBlur() {
+        Backend backend;
+        // It has keys, and stands still between them.
+        QVERIFY(apply(backend, room + ball + moves("Ball", "position", "[1, 0, 0]", "[1, 0, 0]") + "]"));
+        backend.setCurrentFrame(24);
+        LiveTrace live;
+        live.setView(through(backend, {48, 36}));
+        tell(live, backend, 1);
+        FINISHED(live);
+        QVERIFY(!live.blurred());
+        QVERIFY(difference(live.picture(), rendered(backend, {48, 36}, 0)).second < 0.5);
+        // The same again changes nothing, and another shutter does.
+        tell(live, backend, 1);
+        QCOMPARE(live.state(), LiveTrace::Done);
+        tell(live, backend, 0.5);
+        QCOMPARE(live.state(), LiveTrace::Preparing);
+    }
+
+    // At any moment while it is found out how things go, and after.
+    void changesAndHoldsWhileItIsFollowedAreSafe() {
+        Backend backend;
+        QVERIFY(apply(backend, room + arm + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 3000}" + moves("Ball", "rotation", "[0, 0, -90]", "[0, 0, 90]") + "]"));
+        LiveTrace live;
+        live.setView(through(backend, {48, 36}));
+        for (int i = 0; i < 40; ++i) {
+            backend.setCurrentFrame(23 + i % 3);
+            tell(live, backend, 0.5);
+            QTest::qWait(i * 11 % 190);
+            if (i % 3 == 0)
+                live.hold();
+            if (i % 5 == 0)
+                live.setView(through(backend, {48 + i % 2, 36}));
+            QTest::qWait(i * 7 % 40);
+            live.resume();
+            if (i % 11 == 10)
+                live.stop();
+        }
+        backend.setCurrentFrame(24);
+        live.setView(through(backend, {48, 36}));
+        tell(live, backend, 1);
+        FINISHED(live);
+        QVERIFY(live.blurred());
+        QVERIFY(difference(live.picture(), rendered(backend, {48, 36}, 1)).second < 1.5);
+        for (int i = 0; i < 12; ++i) {
+            LiveTrace other;
+            other.setView(through(backend, {48, 36}));
+            tell(other, backend, 1);
+            QTest::qWait(50 + i * 9);
+        }
     }
 
     // Shapes that aren't a primitive's own mesh.

@@ -4,9 +4,12 @@
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QTimer>
+#include <QtMath>
 
+#include "hair.h"
 #include "particlescene.h"
 #include "pathscene.h"
+#include "shownscene.h"
 
 namespace {
 // Milliseconds without a change before the tracer is told. It waits a little
@@ -70,7 +73,7 @@ void TracedView::setOn(bool on) {
     } else {
         m_trace.stop();
         m_objects.clear();
-        m_particles = {};
+        m_behind = {};
     }
     update();
     emit onChanged();
@@ -114,27 +117,45 @@ LiveView TracedView::viewNow() const {
     if (m_scene)
         view.picture = m_scene->renderSettings().view, view.halo = m_scene->renderSettings().tracedHalo();
     // The free view is sharp all over; the camera's has its lens.
-    if (m_scene && m_camera->lookingThrough())
-        for (const SceneObject &object : m_scene->objects())
-            if (object.id == m_scene->activeCameraId()) {
-                view.blur = float(object.blur);
-                view.focus = float(object.focus);
-            }
+    if (const int row = cameraRow(); row >= 0) {
+        const SceneObject &object = m_scene->objects()[row];
+        view.blur = float(object.blur);
+        view.focus = float(object.focus);
+        view.around = object.parallelHeight > 0 ? view.parallelHeight / float(object.parallelHeight)
+                                                : float(std::tan(qDegreesToRadians(m_camera->fieldOfView() / 2)) / std::tan(qDegreesToRadians(double(object.fieldOfView) / 2)));
+    }
     return view;
 }
 
-// What particles go by besides the objects as shown, or none of it.
-TracedView::ParticlesAt TracedView::particlesNow() const {
-    if (!m_scene || !hasParticles(m_scene->storedObjects()))
+int TracedView::cameraRow() const {
+    if (m_scene && m_camera && m_camera->lookingThrough()) {
+        const QVector<SceneObject> &objects = m_scene->objects();
+        for (int row = 0; row < objects.size(); ++row)
+            if (objects[row].id == m_scene->activeCameraId())
+                return row;
+    }
+    return -1;
+}
+
+// None of it where nothing in the picture goes by it. While a value is dragged
+// out, what is stored isn't what is shown, and there is no blur until it ends.
+TracedView::Behind TracedView::behindNow() const {
+    if (!m_scene)
         return {};
-    return {m_scene->currentFrame(), m_scene->timing(), m_scene->storedObjects()};
+    const QVector<SceneObject> &stored = m_scene->storedObjects();
+    const int camera = cameraRow();
+    const double shutter = camera >= 0 && !m_scene->dragging() ? m_scene->shutter() : 0;
+    const bool particles = hasParticles(stored);
+    if (!particles && !(shutter > 0 && (isAnimated(stored) || hairSways(stored))))
+        return {};
+    return {m_scene->currentFrame(), m_scene->timing(), stored, shutter, camera};
 }
 
 void TracedView::look() {
     if (!m_on)
         return;
     if (!m_stale) {
-        if (m_scene && m_scene->objects() == m_objects && m_scene->environment() == m_environment && particlesNow() == m_particles && viewNow() == m_view)
+        if (m_scene && m_scene->objects() == m_objects && m_scene->environment() == m_environment && behindNow() == m_behind && viewNow() == m_view)
             return;
         m_stale = true;
         m_trace.hold();
@@ -148,12 +169,13 @@ void TracedView::look() {
 void TracedView::tell() {
     if (!m_on || m_busy || !m_scene || !m_camera)
         return;
-    const ParticlesAt particles = particlesNow();
-    if (!particles.stored.isEmpty()) {
+    const Behind behind = behindNow();
+    const bool particles = hasParticles(behind.stored);
+    if (particles) {
         QElapsedTimer since;
         since.start();
         std::vector<ParticleCloud> clouds;
-        if (!particleClouds(particles.stored, m_scene->objects(), particles.timing, particles.frame, &clouds, [&] { return since.elapsed() > slice; })) {
+        if (!particleClouds(behind.stored, m_scene->objects(), behind.timing, behind.frame, &clouds, [&] { return since.elapsed() > slice; })) {
             // What was worked out is kept: once more when the window has had its turn.
             QTimer::singleShot(0, this, &TracedView::tell);
             return;
@@ -163,14 +185,14 @@ void TracedView::tell() {
     m_trace.hold();
     m_view = viewNow();
     m_trace.setView(m_view);
-    if (m_objects.isEmpty() || m_scene->objects() != m_objects || m_scene->environment() != m_environment || !(particles == m_particles)) {
+    if (m_objects.isEmpty() || m_scene->objects() != m_objects || m_scene->environment() != m_environment || !(behind == m_behind)) {
         m_objects = m_scene->objects();
         m_environment = m_scene->environment();
-        m_particles = particles;
+        m_behind = behind;
         m_trace.setScene(m_objects, m_environment, [&](PathTrace::SceneCopy *copy) {
-            if (!particles.stored.isEmpty())
-                PathTrace::addParticles(copy, particles.stored, m_objects, particles.timing, particles.frame, 0);
-        });
+            if (particles)
+                PathTrace::addParticles(copy, behind.stored, m_objects, behind.timing, behind.frame, behind.shutter);
+        }, {behind.stored, behind.camera, double(behind.frame), behind.shutter});
     }
     m_stale = false;
     m_trace.resume();

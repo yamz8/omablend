@@ -66,7 +66,7 @@ It does:
   neither, though it does have the clear coat.
 - Motion blur: what moves, turns, grows, bends, follows a path or a parent, and
   the camera itself, smeared over as much of a frame as the scene's shutter is
-  open. The traced view shows stills.
+  open. The traced view has it through the camera.
 - A traced view in the window, which clears up while nothing changes: soft at
   first, readable in a second or two, and as a traced render after minutes. It
   runs at the lowest priority on at most four threads, and not while you drag.

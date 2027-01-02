@@ -101,8 +101,10 @@ struct Bender {
     }
 };
 
-void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame, double shutter, qint64 mostBytes) {
-    ShutterMoments moments(stored, shownScene(stored, frame), frame, shutter);
+void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame, double shutter, qint64 mostBytes, const std::function<bool()> &stopped) {
+    ShutterMoments moments(stored, shownScene(stored, frame), frame, shutter, stopped);
+    if (stopped())
+        return;
     std::vector<Bender> benders;
     for (const SceneCopy::Body &body : std::as_const(copy->bodies))
         if (!body.grains && moments.mayBend(body.row) && (benders.empty() || benders.back().row != body.row || benders.back().hair != body.hair)) {
@@ -113,7 +115,7 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
     if (benders.empty())
         return;
     const auto look = [&](int from, int step) {
-        for (int time = from; time <= Bender::most; time += step) {
+        for (int time = from; time <= Bender::most && !stopped(); time += step) {
             const QVector<SceneObject> then = moments.at(double(time) / Bender::most);
             for (Bender &one : benders)
                 if (one.followed)
@@ -131,6 +133,8 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
     while (stretches > 2 && taken(stretches) > mostBytes)
         stretches /= 2, copy->coarseBends = true;
     look(0, Bender::most / stretches);
+    if (stopped())
+        return;
     const auto tidy = [&] {
         benders.erase(std::remove_if(benders.begin(), benders.end(), [&](const Bender &one) { return !one.followed || one.stands(Bender::most / stretches); }), benders.end());
     };
@@ -144,6 +148,8 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
             break;
         }
         look(Bender::most / stretches / 2, Bender::most / stretches);
+        if (stopped())
+            return;
         stretches *= 2;
         tidy();
     }
@@ -170,10 +176,11 @@ void addBends(SceneCopy *copy, const QVector<SceneObject> &stored, double frame,
 
 } // namespace
 
-void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent) {
+void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent, const std::function<bool()> &asked) {
     if (!(shutter > 0) || !(isAnimated(stored) || hairSways(stored)))
         return;
-    addBends(copy, stored, frame, shutter, mostBent);
+    const auto stopped = [&] { return asked && asked(); };
+    addBends(copy, stored, frame, shutter, mostBent, stopped);
     const QVector<bool> animated = animatedRows(stored);
     const auto mayMove = [&](int row) { return row >= 0 && row < animated.size() && animated[row]; };
     Times times(stored, frame, shutter);
@@ -181,6 +188,8 @@ void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, in
     int before = -1;
     QVector<QMatrix4x4> places;
     for (SceneCopy::Body &body : copy->bodies) {
+        if (stopped())
+            return;
         if (!mayMove(body.row) || body.grains)
             continue;
         if (body.row != before) {
