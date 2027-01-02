@@ -53,10 +53,10 @@ const QByteArray table =
     "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0], 'strength': 1.1},"
     "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.9, 1.5, 3.0], 'rotation': [-20, 16, 0], 'fov': 40}]";
 
-QImage traced(const Backend &backend, const QSize &size = {640, 480}, bool transparent = false) {
+QImage traced(const Backend &backend, const QSize &size = {640, 480}, bool transparent = false, int samples = 24) {
     PathTrace::Settings settings;
     settings.size = size;
-    settings.samples = 24;
+    settings.samples = samples;
     settings.transparent = transparent;
     settings.background = "#ffffff";
     SceneObject camera;
@@ -599,7 +599,7 @@ private slots:
         Backend exact, narrow;
         QVERIFY(apply(exact, made(0.9)) && apply(narrow, made(0.885)));
         const QByteArray ops = "[{'op': 'set', 'object': 'Board', 'position': [{'fit': 0.2, 'from': 0.02}, 0.9, -0.5]}]";
-        const QImage photo = grainy(traced(exact), 6);
+        const QImage photo = grainy(traced(exact, {640, 480}, false, 8), 6);
         const Outcome well = fitted(exact, ops, photo), off = fitted(narrow, ops, photo);
         QVERIFY2(well.ok && off.ok, off.text().constData());
         // Each side is 1.5 pixels off, of 0.0049 each.
@@ -705,7 +705,7 @@ private slots:
             int failedAt = -1;
             QVERIFY2(open.read(list("[{'op': 'set', 'object': 'Camera', 'position': [{'fit': 0.5, 'from': 0.45}, {'fit': 0.5, 'from': 1.2}, {'fit': 0.5, 'from': 3.2}], 'rotation': [{'fit': 10, 'from': -9}, {'fit': 10, 'from': 8}, 0], 'fov': {'fit': 8, 'from': 43}}, {'op': 'set', 'object': 'Box', 'position': [{'fit': 0.2, 'from': 0.15}, 0.2, {'fit': 0.2, 'from': 0.05}]}]"), lit, &error, &failedAt), qPrintable(error));
             std::vector<Match::Sight> sights;
-            sights.push_back(sightOf(grainy(traced(thrown ? lit : unlit), 6)));
+            sights.push_back(sightOf(grainy(traced(thrown ? lit : unlit, {640, 480}, false, 8), 6)));
             Match::Fitter fitter(lit, 0, open, sights);
             Match::Values start;
             QVERIFY2(fitter.begin(&start, &error), qPrintable(error));
@@ -787,7 +787,7 @@ private slots:
         const auto tin = [](double foot) { return QString("{'op': 'lathe', 'name': 'Tin', 'profile': [[0, %1], [0.2, %1], [0.2, 0.6], [0, 0.6]], 'segments': 64, 'color': '#3c7a8c'}]").arg(foot).toUtf8(); };
         Backend photo, scene;
         QVERIFY(apply(photo, rest + tin(0)) && apply(scene, rest + tin(0.06)));
-        Match::Sight sight = sightOf(grainy(traced(photo), 6));
+        Match::Sight sight = sightOf(grainy(traced(photo, {640, 480}, false, 8), 6));
         Match::Shapes shapes;
         const Match::Scene made(PathTrace::SceneCopy::of(scene.objects(), scene.environment()), shapes);
         Match::View view;
@@ -825,7 +825,7 @@ private slots:
         const auto pole = [](double x, double radius) { return QString("{'op': 'sweep', 'name': 'Pole', 'path': [[%1, 0.3, 0], [%1, 1.1, 0]], 'radius': %2, 'color': '#b04030'}]").arg(x).arg(radius).toUtf8(); };
         Backend photo, scene;
         QVERIFY(apply(photo, rest + pole(0, 0.03)) && apply(scene, rest + pole(0.05, 0.02)));
-        Match::Sight sight = sightOf(grainy(traced(photo), 6));
+        Match::Sight sight = sightOf(grainy(traced(photo, {640, 480}, false, 8), 6));
         Match::Shapes shapes;
         const Match::Scene made(PathTrace::SceneCopy::of(scene.objects(), scene.environment()), shapes);
         Match::View view;
@@ -856,7 +856,7 @@ private slots:
                     QVERIFY2(!pulls[size_t(i)].found || std::abs(pulls[size_t(i)].at - (edges[i].nx < 0 ? 14.8f : -9.9f)) < 2, qPrintable(QString("%1 %2").arg(edges[i].nx).arg(pulls[size_t(i)].at)));
         }
         // And from there a fit gets to it, be the pole what it may.
-        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pole'}, {'op': 'sweep', 'name': 'Pole', 'path': [[{'fit': [-0.2, 0.2], 'from': 0.05}, 0.3, 0], [{'fit': [-0.2, 0.2], 'from': 0.05}, 1.1, 0]], 'radius': {'fit': [0.01, 0.05], 'from': 0.02}, 'color': '#b04030'}]", grainy(traced(photo), 6));
+        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pole'}, {'op': 'sweep', 'name': 'Pole', 'path': [[{'fit': [-0.2, 0.2], 'from': 0.05}, 0.3, 0], [{'fit': [-0.2, 0.2], 'from': 0.05}, 1.1, 0]], 'radius': {'fit': [0.01, 0.05], 'from': 0.02}, 'color': '#b04030'}]", grainy(traced(photo, {640, 480}, false, 8), 6));
         NEAR(outcome, "Pole.path[0][0]", 0, 0.003);
         NEAR(outcome, "Pole.radius", 0.03, 0.002);
     }
@@ -876,7 +876,7 @@ private slots:
             Backend made, photo;
             const bool good = apply(made, "[" + rest + pipe(scene) + more + "]") && apply(photo, "[" + rest + pipe(top) + "]");
             if (photos.count(top) == 0)
-                photos[top] = grainy(traced(photo), 6);
+                photos[top] = grainy(traced(photo, {640, 480}, false, 8), 6);
             Match::Sight sight = sightOf(photos.at(top));
             Match::Shapes shapes;
             const Match::Scene copy(PathTrace::SceneCopy::of(made.objects(), made.environment()), shapes);
@@ -921,7 +921,7 @@ private slots:
                                 "{'op': 'sweep', 'name': 'Pipe', 'path': [[0.1, 0.5, 0], [0.5, 0.9, 0]], 'radius': 0.03, 'color': '#b04030'}]";
         Backend scene;
         QVERIFY(apply(scene, rest));
-        const QImage photo = grainy(traced(scene), 6);
+        const QImage photo = grainy(traced(scene, {640, 480}, false, 8), 6);
         const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0.1, 0.5, 0], [{'fit': [0.2, 0.8], 'from': 0.7}, {'fit': [0.6, 1.2], 'from': 1.1}, 0]], 'radius': {'fit': [0.018, 0.051]}, 'color': '#b04030'}]", photo);
         NEAR(outcome, "Pipe.path[1][0]", 0.5, 0.01);
         NEAR(outcome, "Pipe.path[1][1]", 0.9, 0.01);
