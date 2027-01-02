@@ -255,7 +255,7 @@ private:
                 foot.rolls = tip.z() > 0 && before < 0.3 * double(tip.z()) ? (two ? 25 : 15) : 0;
             }
         }
-        m_stands = two ? (trots ? 0.45 : 0.6) : four ? (trots ? 0.5 : 0.7) : 0.55;
+        m_stands = two ? (trots ? 0.45 : 0.6) : four ? (trots ? 0.5 : 0.62) : 0.55;
         const double usual = (trots ? 0.9 : two ? 0.45 : four ? 0.4 : 0.3) * std::sqrt(9.81 * m_high);
         const double far = (two ? (trots ? 2.0 : 1.6) : four ? (trots ? 1.5 : 1.4) : 1.1) * m_high;
         double speed = m_op.value("speed").toDouble(), stride = m_op.value("stride").toDouble();
@@ -355,10 +355,10 @@ private:
             // does both at once drags along the ground as it leaves it and as it lands.
             const double swing = next.from - stand.to, far = next.along - stand.along;
             if (swing >= 8)
-                add(stand.to + 0.2 * swing, stand.along + 0.08 * far, 0.08 * m_high, 0.9 * rolls);
+                add(stand.to + 0.2 * swing, stand.along + 0.04 * far, 0.08 * m_high, 0.9 * rolls);
             add((stand.to + next.from) / 2, (stand.along + next.along) / 2, 0.12 * m_high, 0.5 * rolls);
             if (swing >= 8)
-                add(next.from - 0.2 * swing, next.along - 0.08 * far, 0.08 * m_high, 0.1 * rolls);
+                add(next.from - 0.2 * swing, next.along - 0.04 * far, 0.08 * m_high, 0.1 * rolls);
         }
     }
 
@@ -375,7 +375,14 @@ private:
     // The body goes along evenly, and as much lower than at rest as its legs need.
     void keyBody() {
         const int frames = int(m_end) + 1;
-        std::vector<double> need(size_t(frames), 0.01 * m_high);
+        // It begins and ends as it stands at rest, and bends its knees a little in between.
+        const auto loose = [&](int f) {
+            const double u = std::clamp(4 * std::min(double(f), m_end - f) / m_round, 0.0, 1.0);
+            return 0.01 * u * u * (3 - 2 * u);
+        };
+        std::vector<double> need(static_cast<size_t>(frames));
+        for (int f = 0; f < frames; ++f)
+            need[size_t(f)] = loose(f) * m_high;
         for (const Foot &foot : m_feet) {
             const SceneObject &target = scene()[foot.row];
             const V place = objectTransform(target).inverted().map(scene()[foot.end].position);
@@ -388,7 +395,7 @@ private:
                 const QQuaternion turn = QQuaternion::fromEulerAngles(now.rotation) * QQuaternion::fromEulerAngles(rest.rotation).inverted();
                 for (int start : foot.starts) {
                     const V from = now.position + turn.rotatedVector(scene()[start].position - rest.position);
-                    const double aside = std::hypot(double(end.x() - from.x()), double(end.z() - from.z())), length = 0.99 * foot.length;
+                    const double aside = std::hypot(double(end.x() - from.x()), double(end.z() - from.z())), length = (1 - loose(f)) * foot.length;
                     need[size_t(f)] = std::max(need[size_t(f)], double(from.y()) - double(end.y()) - (aside < length ? std::sqrt(length * length - aside * aside) : 0));
                 }
             }
@@ -402,6 +409,8 @@ private:
         for (int f = 0; f < frames; ++f)
             for (int g = f - around; g <= f + around; ++g)
                 low[size_t(f)] += held[size_t(std::clamp(g, 0, frames - 1))] / (2 * around + 1);
+        for (int f = 0; f < frames; ++f)
+            low[size_t(f)] = need[size_t(f)] + (low[size_t(f)] - need[size_t(f)]) * std::min(1.0, 100 * loose(f));
         // Eight keys to a round, and what is between two of them is low enough as well.
         const int parts = std::clamp(int(std::lround(m_end / m_round * (m_round >= 16 ? 8 : 4))), 2, std::max(2, frames - 1));
         for (int round = 0; round < 8; ++round) {
