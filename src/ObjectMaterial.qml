@@ -52,7 +52,10 @@ Q3D.PrincipledMaterial {
     // Whether it casts a shadow. One is all dark or not there (Quick 3D), and glass
     // that lets most of the light through is nearer to none, as traced. How dark a
     // picture on it is isn't known here, so glass with one casts it.
-    readonly property bool shades: mapOf("image") !== "" || !(transmissionFactor * (0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)) > 0.5)
+    readonly property bool shades: mapOf("image") !== "" || !(transmissionFactor * (0.2126 * linear(color.r) * linear(tint.r) + 0.7152 * linear(color.g) * linear(tint.g) + 0.0722 * linear(color.b) * linear(tint.b)) > 0.5)
+    // Of many drawn in one go, each in a colour of its own that is laid over this
+    // one: what those are taken together.
+    property color tint: "white"
     // The picture that has the holes in its alpha, for what casts its shadow.
     readonly property Q3D.Texture holesMap: holes !== "" && colorImage.texture ? colorMap : null
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }

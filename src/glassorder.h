@@ -28,6 +28,14 @@ struct GlassOrder {
 struct SoftCloud {
     int id = 0; // Another than any object's.
     QVector3D low, high;
+    bool glass = false; // Things of glass, which hide the glass behind them as a pane does.
 };
+// What of an object is glass or soft: whether anything is, whether any of that is
+// glass, and the box round it along the object's own axes.
+struct ClearBox {
+    bool any = false, glass = false;
+    QVector3D low, high;
+};
+ClearBox clearBox(const SceneObject &object);
 // As the camera has it, its picture being `aspect` times as wide as high.
 GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &camera, double aspect, const QVector<SoftCloud> &clouds = {});

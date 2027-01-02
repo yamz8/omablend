@@ -8,6 +8,8 @@
         <file alias="glassghost.frag">glassghost.frag</file>
         <file alias="glassstandin.vert">glassstandin.vert</file>
         <file alias="glassstandin.frag">glassstandin.frag</file>
+        <file alias="manystandin.vert">manystandin.vert</file>
+        <file alias="manyghost.vert">manyghost.vert</file>
         <file alias="GlassStandIn.qml">GlassStandIn.qml</file>
         <file alias="BehindGlass.qml">BehindGlass.qml</file>
         <file alias="RenderEye.qml">RenderEye.qml</file>

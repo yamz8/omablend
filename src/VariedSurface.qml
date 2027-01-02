@@ -38,7 +38,7 @@ Q3D.Repeater3D {
         castsShadows: varied.castsShadows && own.shades
         readonly property bool inLayer: varied.glassLevel >= 0 && own.clear
         layers: inLayer ? varied.behind.own(varied.glassLevel) : Q3D.ContentLayer.Layer0
-        GlassStandIn { behind: varied.behind; level: surface.inLayer ? varied.glassLevel : -1; geometry: surface.geometry; worn: own }
+        GlassStandIn { behind: varied.behind; level: surface.inLayer ? varied.glassLevel : -1; geometry: surface.geometry; worn: own; instancing: varied.instancing }
         instancing: varied.instancing
         geometry: varied.shape ?? made
         materials: varied.instead ?? own
@@ -61,6 +61,7 @@ Q3D.Repeater3D {
             showMaps: true
             glassClear: varied.look.glassClear ?? false
             color: varied.vary.color ?? varied.look.color
+            tint: varied.look.tint ?? "white"
             metallic: varied.vary.metallic ?? varied.look.metallic
             roughness: varied.vary.roughness ?? varied.look.roughness
             emission: varied.glowOff ? 0 : (varied.vary.emission ?? varied.look.emission)

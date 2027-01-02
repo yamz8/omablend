@@ -833,6 +833,58 @@ private slots:
         }
     }
 
+    // What of them isn't solid is in a box, for what is seen through which glass
+    // (see glassorder.h): all that is drawn and no more, those that are larger
+    // as they stand for others too, and of copies what of them is glass.
+    void whatIsNotSolidIsInABox() {
+        const auto shown = [](Backend &backend, qsizetype most) {
+            const ParticleCloud cloud = cloudsAt(backend, 10).at(0);
+            auto group = std::make_unique<GrainGroup>(nullptr);
+            group->show(cloud, {}, most ? most : qsizetype(cloud.grains().size()));
+            return group;
+        };
+        for (const QString look : {"'look': 'puff', 'size': 0.5", "'look': 'ball', 'transmission': 0.9, 'size': 0.5", "'look': 'streak', 'streak': 0.5, 'transmission': 0.9, 'size': 0.1"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'count': 400, 'gravity': 0, 'speed': 1, 'sizeSpread': 0, " + look + "}]"));
+            for (const qsizetype most : {0, 40}) {
+                const auto group = shown(backend, most);
+                const QVariantList softBox = group->softBox();
+                QCOMPARE(softBox.size(), 3);
+                QVERIFY(!softBox[2].toBool());
+                float high = -1000;
+                const bool streaks = look.contains("streak");
+                for (int i = 0; i < group->table()->count(); ++i) {
+                    const InstanceTable::Entry &one = group->table()->at(i);
+                    const QVector3D row = one.row1.toVector3D();
+                    const float wide = QVector3D(one.row0.x(), one.row1.x(), one.row2.x()).length();
+                    high = std::max(high, one.row1.w() + (streaks ? wide / 2 + std::max(0.0f, -row.z()) : row.length() / 2));
+                }
+                QVERIFY2(std::abs(softBox[1].value<QVector3D>().y() - high) < 1e-4f, qPrintable(QString("%1: %2 for %3").arg(look).arg(softBox[1].value<QVector3D>().y()).arg(high)));
+            }
+        }
+        // One copy of a glass rod, its middle where the particle is, and one of wood.
+        for (const bool glass : {true, false}) {
+            Backend backend;
+            QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Rod', 'scale': [0.2, 2, 0.2], 'transmission': %1}, {'op': 'add', 'kind': 'cube', 'name': 'At', 'position': [3, 1, 0]},"
+                                           "{'op': 'particles', 'object': 'At', 'copies': 'Rod', 'emitFrom': 'point', 'count': 1, 'gravity': 0, 'speed': 0, 'size': 1, 'sizeSpread': 0, 'life': 9}]").arg(glass ? 1 : 0)));
+            ShownParticles particles;
+            particles.setScene(&backend);
+            backend.setCurrentFrame(10);
+            particles.ensurePolished();
+            QCOMPARE(particles.groups().size(), 1);
+            const QVariantList softBox = qobject_cast<GrainGroup *>(particles.groups()[0])->softBox();
+            QCOMPARE(softBox.size(), glass ? 3 : 0);
+            if (glass) {
+                QVERIFY(softBox[2].toBool());
+                const InstanceTable::Entry &one = qobject_cast<GrainGroup *>(particles.groups()[0])->table()->at(0);
+                const QVector3D low = softBox[0].value<QVector3D>(), high = softBox[1].value<QVector3D>();
+                QVERIFY2(((low + high) / 2 - QVector3D(3, 1, 0)).length() < 1e-4f, qPrintable(QString("its middle is %1 up").arg((low.y() + high.y()) / 2)));
+                const float tall = std::abs(one.row1.x()) + std::abs(one.row1.y()) + std::abs(one.row1.z());
+                QVERIFY2(std::abs(high.y() - low.y() - tall) < 1e-4f, qPrintable(QString("%1 for %2").arg(high.y() - low.y()).arg(tall)));
+            }
+        }
+    }
+
     // Which are drawn stays the same as their number goes up and down, as that
     // of a stream does all the time, and none comes or goes at once.
     void thoseDrawnDoNotFlicker() {

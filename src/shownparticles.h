@@ -52,8 +52,10 @@ class GrainGroup : public QObject {
     Q_PROPERTY(double glow READ glow NOTIFY lookChanged)
     Q_PROPERTY(bool tinted READ tinted NOTIFY lookChanged)
     Q_PROPERTY(QVariantMap object READ object NOTIFY objectChanged)
+    // How those coloured one by one are, taken together; white for the others.
+    Q_PROPERTY(QColor tint READ tint NOTIFY lookChanged)
     // Of smoke and of what is clear: the least and the most of each axis they
-    // are in; empty for what is solid, and for copies.
+    // are in, and whether they are copies of glass; empty for what is solid.
     Q_PROPERTY(QVariantList softBox READ softBox NOTIFY lookChanged)
 
 public:
@@ -66,6 +68,7 @@ public:
     double transmission() const { return m_cloud.look.transmission; }
     double glow() const { return m_glow; }
     bool tinted() const { return m_cloud.look.tints(); }
+    QColor tint() const { return m_tint; }
     QVariantMap object() const { return m_object; }
     QVariantList softBox() const { return m_softBox; }
 
@@ -91,6 +94,7 @@ private:
     QVariantList m_softBox;
     bool m_rough = false;
     float m_glow = 0;
+    QColor m_tint = Qt::white;
 };
 
 // The particles (particles.h) of a scene at the frame it is at, for a view that

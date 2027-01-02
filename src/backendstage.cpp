@@ -64,8 +64,8 @@ QVariantMap Backend::glassOrder(const QVariantList &clouds) const {
     // The clouds go by numbers below 0, the first by -1.
     QVector<SoftCloud> soft;
     for (qsizetype i = 0; i < clouds.size(); ++i)
-        if (const QVariantList box = clouds[i].toList(); box.size() == 2)
-            soft.append({int(-1 - i), box[0].value<QVector3D>(), box[1].value<QVector3D>()});
+        if (const QVariantList box = clouds[i].toList(); box.size() == 3)
+            soft.append({int(-1 - i), box[0].value<QVector3D>(), box[1].value<QVector3D>(), box[2].toBool()});
     const GlassOrder order = ::glassOrder(objects(), objects()[row], double(m_render.width) / std::max(1, m_render.height), soft);
     QVariantMap levels;
     for (auto one = order.levels.cbegin(); order.deepest > 0 && one != order.levels.cend(); ++one)

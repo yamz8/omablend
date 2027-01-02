@@ -41,12 +41,13 @@ Q3D.Node {
             readonly property string shape: modelData.shape
             readonly property bool copies: shape === "copies"
             readonly property bool seeThrough: modelData.transmission > 0
-            // How many panes of glass it is seen through. It casts no shadow, so
-            // it needs no more than to be stood in for.
+            // How many panes of glass it is seen through.
             readonly property int glassLevel: !!clouds.behind && clouds.behind.on ? clouds.levels[-1 - index] ?? -1 : -1
 
+            // A grain that isn't solid casts no shadow, so it needs no more than to
+            // be stood in for.
             Q3D.Model {
-                visible: cloud.glassLevel > 0 && cloud.modelData.table.count > 0
+                visible: !cloud.copies && cloud.glassLevel > 0 && cloud.modelData.table.count > 0
                 layers: visible ? clouds.behind.before(cloud.glassLevel) : 0
                 castsShadows: false
                 geometry: visible ? grains.geometry : null
@@ -107,6 +108,10 @@ Q3D.Node {
                     required property var modelData
                     readonly property var of: cloud.modelData.object
                     visible: cloud.modelData.table.count > 0
+                    castsShadows: copyMaterial.shades
+                    readonly property bool inLayer: cloud.glassLevel >= 0 && copyMaterial.clear
+                    layers: inLayer ? clouds.behind.own(cloud.glassLevel) : Q3D.ContentLayer.Layer0
+                    GlassStandIn { behind: clouds.behind; level: piece.inLayer ? cloud.glassLevel : -1; geometry: piece.geometry; worn: copyMaterial; instancing: cloud.modelData.table }
                     geometry: MeshGeometry {
                         part: piece.modelData.part ?? -1
                         partCount: piece.modelData.count ?? 0
@@ -130,11 +135,14 @@ Q3D.Node {
                         instancing: cloud.modelData.table
                         glowOff: clouds.glowOff
                         drawn: clouds.drawn
+                        behind: clouds.behind
+                        glassLevel: cloud.glassLevel
                     }
                     instancing: cloud.modelData.table
                     materials: ObjectMaterial {
                         id: copyMaterial
                         viewMode: clouds.viewMode
+                        tint: cloud.modelData.tint
                         color: cloud.modelData.tinted ? "white" : piece.modelData.color ?? "white"
                         metallic: piece.modelData.metallic ?? 0
                         roughness: piece.modelData.roughness ?? 0.5

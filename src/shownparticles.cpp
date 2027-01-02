@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "backend.h"
+#include "glassorder.h"
 #include "parallel.h"
 
 namespace {
@@ -302,19 +303,38 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
     m_glow = count ? float(glow / double(count)) : 0;
     // Smoke is seen through, so what is behind must be drawn first.
     m_table->setDepthSortingEnabled(m_shape == "puff" || cloud.look.transmission > 0);
+    m_tint = Qt::white;
+    if (copies && count > 0 && cloud.look.tints()) {
+        double sum[3] = {};
+        for (qsizetype i = 0; i < count; ++i)
+            sum[0] += double(entries[i].color.x()), sum[1] += double(entries[i].color.y()), sum[2] += double(entries[i].color.z());
+        const auto share = [&](double all) { return float(std::clamp(all / double(count), 0.0, 1.0)); };
+        m_tint = QColor::fromRgbF(share(sum[0]), share(sum[1]), share(sum[2]));
+    }
     m_softBox.clear();
-    if (count > 0 && !copies && m_table->depthSortingEnabled()) {
-        constexpr float most = std::numeric_limits<float>::max();
-        QVector3D low(most, most, most), high = -low;
+    // Of a copy, what of the object is glass or soft; the others are a unit across,
+    // and a streak goes on from there to a unit behind, round at both ends.
+    const QVariantList clear = object.value("clear").toList();
+    if (count > 0 && (copies ? clear.size() == 3 : m_table->depthSortingEnabled())) {
+        constexpr float farthest = std::numeric_limits<float>::max();
+        QVector3D low(farthest, farthest, farthest), high = -low;
+        const QVector3D from = copies ? clear[0].value<QVector3D>() : QVector3D(), to = copies ? clear[1].value<QVector3D>() : QVector3D();
+        const QVector3D middle = streaks ? QVector3D(0, 0, -0.5f) : (from + to) / 2, half = (to - from) / 2;
         for (qsizetype i = 0; i < count; ++i) {
             const InstanceTable::Entry &entry = entries[i];
-            // Each is a unit across, and however it is turned no farther out than this.
-            const QVector3D around = 0.5f * QVector3D(entry.row0.toVector3D().length(), entry.row1.toVector3D().length(), entry.row2.toVector3D().length());
-            const QVector3D at(entry.row0.w(), entry.row1.w(), entry.row2.w());
-            for (int k = 0; k < 3; ++k)
-                low[k] = std::min(low[k], at[k] - around[k]), high[k] = std::max(high[k], at[k] + around[k]);
+            const QVector3D rows[3] = {entry.row0.toVector3D(), entry.row1.toVector3D(), entry.row2.toVector3D()};
+            const QVector3D place(entry.row0.w(), entry.row1.w(), entry.row2.w());
+            const float wide = streaks ? QVector3D(rows[0].x(), rows[1].x(), rows[2].x()).length() : 0;
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D &row = rows[k];
+                // However one a unit across is turned it is no farther out than this.
+                const float around = copies ? std::abs(row.x()) * half.x() + std::abs(row.y()) * half.y() + std::abs(row.z()) * half.z()
+                    : streaks ? 0.5f * (std::abs(row.z()) + wide) : 0.5f * row.length();
+                const float at = place[k] + QVector3D::dotProduct(row, middle);
+                low[k] = std::min(low[k], at - around), high[k] = std::max(high[k], at + around);
+            }
         }
-        m_softBox = {low, high};
+        m_softBox = {low, high, copies && clear[2].toBool()};
     }
     m_table->put(table);
     emit lookChanged();
@@ -392,6 +412,8 @@ void ShownParticles::updatePolish() {
                       {"color", from.color}, {"metallic", from.material.metallic}, {"roughness", from.material.roughness},
                       {"emission", from.material.emission}, {"transmission", from.material.transmission}, {"ior", from.material.ior},
                       {"clearcoat", from.material.layers.clearcoat}, {"clearcoatRoughness", from.material.layers.clearcoatRoughness}, {"vary", role(Backend::VaryRole)}};
+            if (const ClearBox box = clearBox(from); box.any)
+                object.insert("clear", QVariantList{box.low, box.high, box.glass});
         }
         group->show(cloud, object, most[size_t(&cloud - clouds.data())], backend->momentAhead());
         groups << group;

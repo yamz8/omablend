@@ -1186,6 +1186,56 @@ private slots:
         QVERIFY2(leafy.green() > leafy.red() + 40, qPrintable(leafy.name()));
     }
 
+    // Copies of something of glass, or with soft edges, that are given off as
+    // particles are there behind a pane as they are without it, and glass is there
+    // behind them; and clear ones cast no shadow there either.
+    void copiesGivenOffAreSeenThroughGlass() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        QImage leaf(64, 64, QImage::Format_ARGB32);
+        leaf.fill(QColor(20, 200, 20, 200));
+        QVERIFY(leaf.save(path("leaf.png")));
+        // Round, as it is turned any way.
+        const QString red = "{'op': 'add', 'kind': 'sphere', 'name': 'Bead', 'position': [0, 0, 40], 'scale': [1, 1, 1], 'color': '#e02020', 'roughness': 0.1, 'transmission': 1, 'visible': false},",
+                      air = QString(red).replace("#e02020", "#ffffff"),
+                      soft = "{'op': 'add', 'kind': 'sphere', 'name': 'Bead', 'position': [0, 0, 40], 'scale': [1, 1, 1], 'color': '#ffffff', 'texture': {'image': 'leaf.png', 'alpha': 'soft'}, 'visible': false},",
+                      given = "{'op': 'add', 'kind': 'cube', 'name': 'At', 'position': [0, 0, %1], 'scale': 0.1}, {'op': 'particles', 'object': 'At', 'emitFrom': 'point', 'showEmitter': false, 'copies': 'Bead', 'count': 1, 'gravity': 0, 'speed': 0, 'size': 1, 'sizeSpread': 0, 'life': 9},",
+                      pane = "{'op': 'add', 'kind': 'cube', 'name': 'Pane', 'position': [0, 0, %1], 'scale': [3, 3, 0.02], 'color': '%2', 'roughness': 0, 'transmission': 1},";
+        QString problem;
+        QImage picture;
+        const auto middle = [&](const QString &things) {
+            write(path("given.json"), QString("[" + things + "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -3], 'scale': [14, 14, 0.1], 'color': '#ffffff'},"
+                "{'op': 'add', 'kind': 'sun', 'position': [0, 4, 0], 'rotation': [0, -30, 0], 'strength': 1}, {'op': 'add', 'kind': 'camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'fov': 40}]").replace('\'', '"').toUtf8());
+            QFile::remove(path("given.omablend"));
+            const auto made = run({"edit", "given.omablend", "--new", "--ops", "given.json"});
+            const auto result = run({"render", "given.omablend", "given.png", "--size", "320x200", "--frame", "10"}, gpu);
+            problem = made.code ? made.err : result.code ? result.err : QString();
+            picture = problem.isEmpty() ? QImage(path("given.png")) : QImage();
+            return picture.isNull() ? QColor() : picture.pixelColor(160, 100);
+        };
+        // How much darker the wall is where the sun has the shadow of what is at
+        // -1 fall than as far to the other side.
+        const auto shadow = [&] { return picture.pixelColor(123, 100).green() - picture.pixelColor(197, 100).green(); };
+        const QColor bare = middle(red + given.arg(-1));
+        if (problem.contains("GPU"))
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so glass isn't checked: " + problem.trimmed()));
+        QVERIFY2(problem.isEmpty(), qPrintable(problem));
+        const auto more = [](int a, int b) { return a - b; };
+        QVERIFY2(more(bare.red(), bare.green()) > 60, qPrintable(bare.name()));
+        const int shade = shadow();
+        QVERIFY2(shade > 20, qPrintable(QString::number(shade)));
+        const QColor behind = middle(red + given.arg(-1) + pane.arg(1).arg("#ffffff"));
+        QVERIFY2(more(behind.red(), behind.green()) > 0.75 * more(bare.red(), bare.green()), qPrintable(problem + behind.name() + ", without the pane " + bare.name()));
+        QVERIFY2(shadow() > shade / 2, qPrintable(QString("%1 of %2").arg(shadow()).arg(shade)));
+        middle(air + given.arg(-1) + pane.arg(1).arg("#ffffff"));
+        QVERIFY2(problem.isEmpty() && std::abs(shadow()) < 8, qPrintable(problem + QString::number(shadow())));
+        const QColor leafy = middle(soft + given.arg(-1) + pane.arg(1).arg("#ffffff"));
+        QVERIFY2(more(leafy.green(), leafy.red()) > 60, qPrintable(problem + leafy.name()));
+        const QColor through = middle(air + given.arg(1) + pane.arg(-1).arg("#e02020"));
+        QVERIFY2(more(through.red(), through.green()) > 60, qPrintable(problem + through.name()));
+    }
+
     // What is behind what goes by the frame, in a row of them as in one alone.
     void glassComesBehindGlassAsItMoves() {
         QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
