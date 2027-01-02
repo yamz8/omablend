@@ -577,6 +577,23 @@ private slots:
         QVERIFY2(open.warnings.isEmpty(), qPrintable(open.warnings.join('\n')));
     }
 
+    // What a person has open isn't started over under them.
+    void aSceneThatIsOpenIsNotStartedOver() {
+        const QString file = scene({"A"});
+        const QByteArray was = read(file);
+        {
+            Open open(file);
+            Run over({"edit", file, "--replace"}, addOp("B"));
+            QCOMPARE(over.finish(), 1);
+            QVERIFY2(over.err.contains("is open in the person's window"), over.err.constData());
+            QCOMPARE(names(open.backend), QStringList{"A"});
+            QCOMPARE(read(file), was);
+        }
+        Run over({"edit", file, "--replace"}, addOp("B"));
+        QVERIFY2(over.finish() == 0, over.err.constData());
+        QCOMPARE(namesIn(file), QStringList{"B"});
+    }
+
     void anEditKeepsThePersonsUnsavedWork() {
         const QString file = scene({"A"});
         Open open(file);

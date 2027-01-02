@@ -114,6 +114,11 @@ struct Piece {
     // Whether it is the wall of a hollow in another piece, which has its faces
     // too: by itself it is nothing that could stand or be stood on.
     bool wall = false;
+    // Whether it is inside out: closed and no hollow's wall, and looking inward
+    // at its outermost places too.
+    bool insideOut = false;
+    // What it holds, less for a hollow in it. Only of a closed one.
+    double volume = 0;
     // Which two faces meet at each of its edges, when that is so of all of them
     // and there is no hole through it; else it isn't its own hull.
     bool plain = false;
@@ -134,7 +139,21 @@ struct Form {
     PolyMesh mesh;
     int used = 0; // Its vertices that some face has.
     std::vector<Piece> pieces;
+    // Whether the pieces were looked at edge by edge: letters, which are always solid, aren't.
+    bool measured = false;
 };
+
+// How a mesh is made up, by its pieces: how many of them are inside out, and
+// the edges that no other face meets.
+struct Soundness {
+    int pieces = 0, insideOut = 0;
+    qsizetype looseEdges = 0;
+    double volume = 0; // At scale 1.
+};
+Soundness soundnessOf(const Form &form);
+std::shared_ptr<const Form> formOf(const PolyMesh &mesh);
+// "Cup [3] is inside out ...", or empty.
+QString insideOutText(const QString &object, const Soundness &sound);
 
 // And what is so of it at one scale, but for how large it is all in all.
 struct Cast {

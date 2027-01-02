@@ -113,7 +113,7 @@ const QVector<FormulaFunction> &formulaFunctions() {
         {"tan", 1, 1, "tan(degrees)"},
         {"asin", 1, 1, "the angle whose sine it is, in degrees"},
         {"acos", 1, 1, "the angle whose cosine it is, in degrees"},
-        {"atan", 1, 2, "atan(slope), or atan(y, x) for the angle toward a place, in degrees"},
+        {"atan", 1, 2, "atan(slope), or atan(y, x), also written atan2(y, x), for the angle toward a place, in degrees"},
         {"sqrt", 1, 1, "the square root"},
         {"abs", 1, 1, "without its sign"},
         {"sign", 1, 1, "-1, 0 or 1"},
@@ -369,8 +369,14 @@ private:
             ++m_at;
         const QString name = m_text.mid(start, m_at - start);
         const QVector<FormulaFunction> &functions = formulaFunctions();
-        const auto function = std::find_if(functions.cbegin(), functions.cend(), [&](const FormulaFunction &f) { return name == QLatin1String(f.name); });
+        const auto called = [&](const QString &wanted) {
+            return std::find_if(functions.cbegin(), functions.cend(), [&](const FormulaFunction &f) { return wanted == QLatin1String(f.name); });
+        };
+        auto function = called(name);
         if (take("(")) {
+            // What nearly every other language calls atan(y, x). Without a bracket it is a name like any other.
+            if (name == "atan2" && !m_measures.contains(name))
+                function = called("atan");
             if (m_measures.contains(name))
                 return measured(name);
             if (function == functions.cend()) {

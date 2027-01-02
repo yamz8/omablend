@@ -552,7 +552,7 @@ private slots:
         const Result text = run({"check", "skinned.omablend"});
         QVERIFY2(text.out.contains("skin on 2 bones"), text.out.constData());
         const Result json = run({"check", "skinned.omablend", "--json"});
-        QVERIFY2(json.out.contains("\"method\": \"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
+        QVERIFY2(json.out.contains("\"method\":\"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
     }
 
     void checkSaysWhichShapesThereAre() {
@@ -564,7 +564,7 @@ private slots:
         const Result text = run({"check", "shaped.omablend"});
         QVERIFY2(text.out.contains("shapes smile 0.5, blink = frame / 10"), text.out.constData());
         const Result json = run({"check", "shaped.omablend", "--json"});
-        QVERIFY2(json.out.contains("\"smile\"") && json.out.contains("\"formula\": \"frame / 10\""), json.out.constData());
+        QVERIFY2(json.out.contains("\"smile\"") && json.out.contains("\"formula\":\"frame / 10\""), json.out.constData());
     }
 
     void keysAndTiming() {
@@ -933,7 +933,31 @@ private slots:
 
         result = run({"edit", scene, "--new"}, "[]");
         QCOMPARE(result.code, 1);
-        QVERIFY2(result.err.contains("exists already"), result.err.constData());
+        QVERIFY2(result.err.contains("exists already") && result.err.contains("--replace"), result.err.constData());
+        // Said in so many words it is started over, whether or not it is there, and nothing of it is left.
+        for (const char *option : {"--replace", "--force"}) {
+            const QString again = path("again.omablend");
+            for (int round = 0; round < 2; ++round) {
+                result = run({"edit", again, "--new", option}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Box'}]"));
+                QVERIFY2(result.code == 0, result.err.constData());
+                Backend started;
+                QVERIFY(started.open(again));
+                QCOMPARE(started.count(), 1);
+            }
+            // One that fails leaves what was there.
+            const QByteArray was = read(again);
+            QCOMPARE(run({"edit", again, option}, bytes("[{'op': 'remove', 'object': 'Box'}]")).code, 1);
+            QCOMPARE(read(again), was);
+            // A file that is no scene is never written over by a slip in its name.
+            const QString notes = path("notes.txt");
+            QFile file(notes);
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write("My notes\n") > 0);
+            file.close();
+            result = run({"edit", notes, option}, bytes("[{'op': 'add', 'kind': 'cube'}]"));
+            QCOMPARE(result.code, 1);
+            QVERIFY2(result.err.contains("no scene"), result.err.constData());
+            QCOMPARE(read(notes), QByteArray("My notes\n"));
+        }
 
         // From a file, in text.
         QVERIFY(write(path("ops.json"), bytes("[{'op': 'set', 'object': 'Box', 'move': [0, 1, 0]}, {'op': 'add', 'kind': 'sun', 'name': 'Key'}]")));
@@ -1019,8 +1043,9 @@ private slots:
         QCOMPARE(some.code, 1);
         QVERIFY(some.err.contains("nonsense") && !some.err.contains("delete"));
         QVERIFY(some.out.contains("lathe: ") && some.out.contains("this is for remove") && some.out.contains("remove: "));
+        QVERIFY(run({"edit", "--ops-help", "bake"}).out.contains("omablend bake --help"));
         // Each of those names leads to an operation there is.
-        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "flag", "render", "path", "formula", "revolve"}) {
+        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "flag", "render", "path", "formula", "revolve", "channel", "uv", "merge", "profile", "vary", "shading"}) {
             const Result led = run({"edit", "--ops-help", name});
             QVERIFY2(led.code == 0 && led.out.contains("this is for "), name);
         }

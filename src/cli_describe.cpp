@@ -23,6 +23,7 @@
 #include "describeremarks.h"
 #include "framelist.h"
 #include "ground.h"
+#include "jsonlines.h"
 #include "livesession.h"
 #include "motionmeasure.h"
 #include "motionreport.h"
@@ -338,7 +339,7 @@ int describeCommand(const QStringList &arguments) {
     if (json) {
         description.insert("rules", rules);
         description.insert("reading", readingJson(whole, reading));
-        print(description);
+        fputs(jsonLines(description, {"file", "frame", "warnings", "reading"}).constData(), stdout);
         return 0;
     }
     if (parser.isSet("list")) {

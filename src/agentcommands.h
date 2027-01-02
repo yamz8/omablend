@@ -41,6 +41,10 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 
 // " Did you mean "Leg"?" when one of these is near what was typed, or empty.
 QString didYouMean(const QString &typed, const QStringList &candidates);
+// The one of these that what was typed is probably a slip for, or empty: nearer
+// than didYouMean() asks, as it is for a name that may well be a new one. "Row 2"
+// is no slip for "Row 1".
+QString slipFor(const QString &typed, const QStringList &candidates);
 
 // A collection is named by its name, by its path ("House / Kitchen") where
 // several have the name, or by "#id". resolveCollection() returns its id, or
@@ -49,10 +53,10 @@ QString didYouMean(const QString &typed, const QStringList &candidates);
 QString findCollection(const Collections &collections, const QString &reference, QString *error);
 QString resolveCollection(const Collections &collections, const QString &reference, QString *error);
 
-// ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--json]
+// ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new | --replace] [--dry-run] [--json]
 //
 // Applies a batch of operations to a scene and saves it (over itself, or to
-// --out; a scene that doesn't exist yet starts empty when --new is given).
+// --out; a scene that doesn't exist yet starts empty when --new is given, and --replace starts it empty though it does).
 // The batch is a JSON array, read from the file, or from stdin for "-" or
 // when --ops is left out. All of it applies or none of it: the first
 // operation that can't be done stops the batch, nothing is written, and the

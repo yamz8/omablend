@@ -119,7 +119,7 @@ bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *e
     if (op.contains("parent") && (parent = run.resolve(op.value("parent"), "parent", error)) < 0)
         return false;
     QString group;
-    if (op.contains("collection") && (group = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+    if (op.contains("collection") && (group = run.groupToFill(op.value("collection").toString(), "collection", error)).isEmpty())
         return false;
     QVector<SceneObject> objects;
     for (const Bone &bone : std::as_const(bones)) {

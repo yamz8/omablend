@@ -615,9 +615,13 @@ private slots:
 
         const Result two = run({"guide", "lights", "look"});
         QVERIFY(two.out.contains("# Lights") && two.out.contains("# omablend look"));
-        const Result wrong = run({"guide", "lights", "lighting"});
+        const Result wrong = run({"guide", "lights", "lightning"});
         QCOMPARE(wrong.code, 1);
-        QVERIFY(wrong.out.isEmpty() && wrong.err.contains("lighting") && wrong.err.contains("materials"));
+        QVERIFY(wrong.out.contains("# Lights") && wrong.err.contains("lightning") && wrong.err.contains("materials"));
+        // A word for what one is about finds it, and each is printed once.
+        const Result cloth = run({"guide", "cloth", "physics", "fur"});
+        QCOMPARE(cloth.code, 0);
+        QCOMPARE(cloth.out, run({"guide", "physics", "hair"}).out);
     }
 
     // Lights, cameras and rendering.
