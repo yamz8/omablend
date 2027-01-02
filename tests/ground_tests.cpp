@@ -740,6 +740,22 @@ private slots:
         }
         QVERIFY2(stairs.apply(beast), qPrintable(stairs.error));
         QVERIFY2(!stairs.last.contains("trouble"), qPrintable(words(stairs, "trouble")));
+        // With a skin on it no leg goes into another or a step, no knee pinches and nothing jumps.
+        QJsonArray all = ops(R"([{'op': 'blend', 'name': 'Beast', 'detail': 0.03, 'parts': [
+            {'points': [[0, 1.07, 0], [0.45, 1.06, 0], [0.92, 1.09, 0]], 'radius': [0.2, 0.205, 0.21]},
+            {'from': [1, 1.15, 0], 'to': [1.28, 1.45, 0], 'radius': [0.15, 0.1], 'soft': 0.1},
+            {'from': [0, 0.05, 0.2], 'to': [0, 0.95, 0.2], 'radius': 0.06, 'mirror': 'z', 'soft': 0.03},
+            {'from': [0.9, 0.05, 0.2], 'to': [0.9, 0.95, 0.2], 'radius': 0.06, 'mirror': 'z', 'soft': 0.03},
+            {'box': [0.2, 0.08, 0.14], 'at': [0.02, 0.04, 0.2], 'round': 0.02, 'mirror': 'z', 'soft': 0.03},
+            {'box': [0.2, 0.08, 0.14], 'at': [0.92, 0.04, 0.2], 'round': 0.02, 'mirror': 'z', 'soft': 0.03}]}])");
+        for (const QJsonValue &one : std::as_const(beast)) {
+            all << one;
+            if (one["op"] == "skeleton")
+                all << QJsonObject{{"op", "skin"}, {"object", "Beast"}, {"root", "Body"}, {"method", "volume"}};
+        }
+        Scene skinned;
+        QVERIFY2(skinned.apply(all), qPrintable(skinned.error));
+        QVERIFY2(kinds(skinned).isEmpty(), said(skinned));
         QVERIFY(std::abs(stairs.at("Step.HL", last).position.y() - 0.36f) < 1e-3f && std::abs(stairs.at("Step.FR", last).position.y() - 0.36f) < 1e-3f);
     }
 

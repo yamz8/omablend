@@ -64,6 +64,7 @@ struct Form {
         int part = -1;
         QVector<int> corners;
         double room = 0;
+        bool beside = false; // Whether the joint isn't in the midst of them.
     };
     std::vector<Round> joints;
     struct Edge {
@@ -228,11 +229,23 @@ QVector<V> placedPoints(const QVector<V> &points, const QMatrix4x4 &place) {
     return made;
 }
 
-double roomIn(const QVector<int> &corners, const QVector<V> &points, const V &middle) {
-    double six = 0;
-    for (qsizetype i = 0; i + 2 < corners.size(); i += 3)
-        six += double(V::dotProduct(points[corners[i]] - middle, V::crossProduct(points[corners[i + 1]] - middle, points[corners[i + 2]] - middle)));
+// *round is how far these triangles are all round that middle: 1 when it sees each of them from within.
+double roomIn(const QVector<int> &corners, const QVector<V> &points, const V &middle, double *round = nullptr) {
+    double six = 0, all = 0;
+    for (qsizetype i = 0; i + 2 < corners.size(); i += 3) {
+        const double one = double(V::dotProduct(points[corners[i]] - middle, V::crossProduct(points[corners[i + 1]] - middle, points[corners[i + 2]] - middle)));
+        six += one, all += std::abs(one);
+    }
+    if (round)
+        *round = all > 0 ? six / all : 0;
     return six / 6;
+}
+
+V middleOf(const QVector<int> &corners, const QVector<V> &points) {
+    V middle;
+    for (const int corner : corners)
+        middle += points[corner] / float(corners.size());
+    return middle;
 }
 
 std::shared_ptr<const Form> formOf(const Setting &with, const Body &body, const SceneObject &object, const PolyMesh &mesh) {
@@ -330,8 +343,18 @@ std::shared_ptr<const Form> formOf(const Setting &with, const Body &body, const 
         // Fewer say nothing of a joint.
         if (round.corners.size() < 3 * 12)
             continue;
-        round.room = roomIn(round.corners, form->rest, with.stored[body.bones[part]].position);
-        form->joints.push_back(round);
+        // Where a leg goes over into a trunk they are all above the joint, and what is measured
+        // from there is only what two sides differ by. Then it is from their own middle, and an
+        // open patch, as where the trunk is wide, has no room to lose.
+        constexpr double within = 0.7;
+        double around = 0;
+        round.room = roomIn(round.corners, form->rest, with.stored[body.bones[part]].position, &around);
+        if (around < within) {
+            round.beside = true;
+            round.room = roomIn(round.corners, form->rest, middleOf(round.corners, form->rest), &around);
+        }
+        if (around >= within)
+            form->joints.push_back(round);
     }
 
     std::unordered_set<quint64> seen;
@@ -932,7 +955,7 @@ void bendsOf(const Setting &with, const Put &put, const QVector<PoseAt> &bones, 
         if (!(round.room > 0))
             continue;
         const V middle = bones[round.part].position;
-        const float share = float(roomIn(round.corners, put.points, middle) / round.room) / (usual * usual * usual);
+        const float share = float(roomIn(round.corners, put.points, round.beside ? middleOf(round.corners, put.points) : middle) / round.room) / (usual * usual * usual);
         if (share < 0.8f)
             seen->joints.push_back({body, round.part, share, middle});
     }

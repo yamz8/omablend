@@ -36,7 +36,7 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
    {"name": "Shin.L", "parent": "Thigh.L", "tail": [0.18, 0.1, 0]},
    {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]},
    {"name": "Step.L", "head": [0.18, 0, 0.25], "tail": [0.18, 0, 0.45]}]},
- {"op": "skin", "object": "Walker", "root": "Hips"},
+ {"op": "skin", "object": "Walker", "method": "volume", "root": "Hips"},
  {"op": "reach", "object": "Foot.L", "target": "Step.L", "turn": true},
  {"op": "reach", "object": "Foot.R", "target": "Step.R", "turn": true},
  {"op": "pose", "frame": 1, "ease": "through", "bones": {"Hips": {"move": [0, -0.06, 0]},
@@ -126,8 +126,9 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   arms, a tail and the head yourself. Have `ground` do the rest.
 
 A beast is no more work. This one has its legs at x = 0 and 0.9, faces +X, and
-goes up three steps; put your mesh round the bones, and a `skin` on it before the
-walk:
+goes up three steps. Put your mesh round the bones, and right after them
+`{"op": "skin", "object": "Beast", "root": "Body", "method": "volume"}`: these knees
+bend by up to 100 degrees, which pinches the usual skin:
 
 ```json
 [{"op": "skeleton", "bones": [

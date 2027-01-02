@@ -1911,7 +1911,7 @@ private:
             if (const std::optional<double> here = meets(*walker, at, tilt); here && f > first && f < last) {
                 const double more = walker->lift.empty() ? 0 : walker->lift[at];
                 walker->clear[at] = was - *here - more;
-                add(f, *here - was + std::min(was, std::max(0.06 * double(walker->size), walker->rolls ? 0.0 : 0.3 * lifted)) + more);
+                add(f, *here - was + std::min(was, std::max(0.06 * double(walker->size), walker->rolls ? 0.0 : 0.4 * lifted)) + more);
             }
         }
         if (last > first)
@@ -2040,7 +2040,7 @@ private:
                 const V end = walker.places[f] + walker.tilt[f].rotatedVector(was - walker.places[f]) + walker.shift[f] + V(0, float(walker.raise[f]), 0);
                 // How high its upper end may be for the leg not to be quite straight.
                 const auto highest = [&](const V &foot, const V &start) {
-                    const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.995 * leg.length;
+                    const double aside = std::hypot(double(foot.x() - start.x()), double(foot.z() - start.z())), length = 0.985 * leg.length;
                     return aside < length ? double(foot.y()) + std::sqrt(length * length - aside * aside) - double(start.y()) : -std::numeric_limits<double>::infinity();
                 };
                 // Where it was too short on level ground too, it is so by no more.
