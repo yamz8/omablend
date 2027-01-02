@@ -47,8 +47,17 @@ View View::along(const QVector3D &ahead, const QVector3D &up, const QVector3D &m
 }
 
 void View::ray(double x, double y, V3 *start, V3 *way) const {
-    const float across = float((2 * x / size.width() - 1) * halfHeight * size.width() / size.height());
-    const float along = float((1 - 2 * y / size.height()) * halfHeight);
+    float across = float((2 * x / size.width() - 1) * halfHeight * size.width() / size.height());
+    float along = float((1 - 2 * y / size.height()) * halfHeight);
+    if (bend != 0) {
+        // Back to where a straight picture has it, by Newton's steps.
+        const double far = std::hypot((2 * x - size.width()) / size.height(), 1 - 2 * y / size.height());
+        double straight = far;
+        for (int i = 0; i < 4; ++i)
+            straight -= (straight * (1 + bend * (straight * straight - 1)) - far) / (1 + bend * (3 * straight * straight - 1));
+        const float by = far > 0 ? float(straight / far) : 1;
+        across *= by, along *= by;
+    }
     const V3 aside = right * across + up * along;
     *start = parallel ? place + aside : place;
     *way = parallel ? ahead : ahead + aside;
@@ -60,6 +69,13 @@ bool View::project(V3 point, double *x, double *y) const {
     if (depth <= 1e-9)
         return false;
     const double by = halfHeight * (parallel ? 1 : depth);
+    if (bend != 0) {
+        double across = dot(away, right) / by, along = dot(away, up) / by;
+        bent(&across, &along);
+        *x = (size.width() + across * size.height()) / 2;
+        *y = (1 - along) * size.height() / 2;
+        return true;
+    }
     *x = (1 + dot(away, right) / (by * size.width() / size.height())) * size.width() / 2;
     *y = (1 - dot(away, up) / by) * size.height() / 2;
     return true;

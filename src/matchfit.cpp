@@ -58,7 +58,8 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     const auto settle = [&](Values *values, bool search) {
         const Part eyes = [&] {
             Part part = fitter.only({Fitter::Eyes});
-            part.shadows = false;
+            // Where the light stays too, the shadows of what stays are as good as its edges.
+            part.shadows = part.farShadows = !fitter.has(Fitter::Lights);
             part.without = fitter.changing();
             return part;
         }();
@@ -70,7 +71,7 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
             // What doesn't move lies there nearly whole when the eye is right. A
             // half of it may as well do so from a wrong place.
             const Fitter::Share near = fitter.finely(other, eyes);
-            if (const bool sure = near.good() && near.on > 0.65; search && (pinned || !sure)) {
+            if (const bool sure = near.good() && near.on > 0.65 && !fitter.isBelied(other); search && (pinned || !sure)) {
                 talk("%.3f of it is on, %.3f by chance", near.on, near.byChance);
                 for (size_t v = 0; v < sights.size(); ++v)
                     if (Values far = near.good() ? other : *values; (fitter.isPinned(v) || !sure) && fitter.searchEye(&far, eyes, v)) {
@@ -117,6 +118,10 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     settle(&best, true);
     fitted->after = fitter.compareAll(best);
     double on = onOf(fitted->after, &fitted->byChance);
+    if (isFound(on, fitted->byChance) && fitter.findBends(&best)) {
+        fitted->after = fitter.compareAll(best);
+        on = onOf(fitted->after, &fitted->byChance);
+    }
 
     // Where that went astray, from elsewhere: all the numbers when most of the
     // picture isn't met, or those of the objects that aren't.
@@ -164,6 +169,12 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     }
 
     fitted->early = fitter.spent();
+    for (const ViewMatch &match : std::as_const(fitted->after)) {
+        double right = double(match.size.width()) / match.size.height(), up = 1;
+        const double far = std::hypot(right, up);
+        match.view.bent(&right, &up);
+        fitted->bent << (std::hypot(right, up) - far) * match.size.height() / 2;
+    }
     fitted->foundAfter = on;
     fitted->better = on > fitted->foundBefore + 0.005 || (on > fitted->foundBefore - 0.02 && best != start && isFound(on, fitted->byChance));
     // What is only laid out as yet, with much still to be formed, has few of its
@@ -234,11 +245,14 @@ QJsonObject toJson(const Fitted &fitted) {
     }
     for (const ViewMatch &match : fitted.after)
         after << toJson(match);
+    QJsonArray bent;
+    for (const double one : fitted.bent)
+        bent << QString::number(one, 'f', 1).toDouble();
     QJsonArray pins;
     for (const FittedPin &pin : fitted.pins)
         pins << QJsonObject{{"pin", pin.text}, {"off", QString::number(pin.off, 'f', 1).toDouble()}};
     return {{"matches", fitted.matches}, {"forming", fitted.forming}, {"better", fitted.better}, {"notMatched", QJsonArray::fromStringList(fitted.astray)}, {"doubtful", QJsonArray::fromStringList(fitted.doubtful)}, {"numbers", numbers}, {"pins", pins}, {"ops", fitted.ops}, {"views", after},
-            {"onBefore", tidy(fitted.foundBefore)}, {"onAfter", tidy(fitted.foundAfter)}, {"byChance", tidy(fitted.byChance)}, {"rounds", fitted.rounds}, {"starts", fitted.starts}, {"early", fitted.early}};
+            {"onBefore", tidy(fitted.foundBefore)}, {"onAfter", tidy(fitted.foundAfter)}, {"byChance", tidy(fitted.byChance)}, {"bentAtCorners", bent}, {"rounds", fitted.rounds}, {"starts", fitted.starts}, {"early", fitted.early}};
 }
 
 QStringList toText(const Fitted &fitted) {
@@ -279,6 +293,10 @@ QStringList toText(const Fitted &fitted) {
         }
         lines << line;
     }
+    for (qsizetype v = 0; fitted.matches && v < fitted.bent.size(); ++v)
+        if (std::abs(fitted.bent[v]) >= 1)
+            lines << QString("  A lens bends %1, by %2 px at its corners. That is counted with here; the scene's camera is straight, so a render, or a match without --fit, is off by that toward the corners.")
+                         .arg(fitted.after[v].picture).arg(std::abs(fitted.bent[v]), 0, 'f', 0);
     if (!fitted.pins.isEmpty()) {
         QStringList each;
         for (const FittedPin &pin : fitted.pins)

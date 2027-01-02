@@ -69,6 +69,8 @@ struct Asked {
     int clusters = 0;
     double typical = 0, far = 0; // The middle one of what is wanted, and the larger ones.
     double on = -1;              // The share of them that lies on the picture's, if anybody is told.
+    std::vector<char> lost;      // Whether it is of a side that is mostly not found.
+    std::vector<char> astray;    // Whether all of that side is elsewhere together.
     std::vector<double> scale;   // From about here on an edge counts for less, by how far off its own object is.
     double cost(size_t i, double off) const {
         const double squared = off * off;
@@ -112,10 +114,11 @@ public:
     // don't say how large they are begin.
     bool begin(Values *start, QString *error);
 
-    Part everything() const { return {std::vector<char>(size_t(m_numbers.size()), 1), {}, true, true, false}; }
+    // All that may change; how a lens bends a picture only once that is known to matter.
+    Part everything() const { return only({Eyes, Lights, Things}); }
     // The numbers that say where a picture is taken from, those that are of a
-    // light, and those that change things.
-    enum Of { Eyes, Lights, Things };
+    // light, those that change things, and how each lens bends its picture.
+    enum Of { Eyes, Lights, Things, Lens };
     bool isThing(int number) const { return m_of[size_t(number)] == Things; }
     bool has(Of of) const { return std::find(m_of.cbegin(), m_of.cend(), of) != m_of.cend(); }
     Part only(const QVector<Of> &those) const;
@@ -133,6 +136,12 @@ public:
     std::vector<double> pins(const Values &values);
     double pinsOff(const Values &values);
 
+    // What the pins have against it, beside edges that could cost so much at most:
+    // nothing for a hundredth of the picture's width, as nobody points to the pixel,
+    // and as much as all the edges together where all of them are far off.
+    // Each pin's share, and what of `off` counts.
+    std::vector<double> pinsAgainst(const std::vector<double> &off, double most, std::vector<double> *counts = nullptr, std::vector<double> *weights = nullptr) const;
+
     // The numbers that lay the pins on the picture, those the pins don't tell
     // left as they are. From what was given, and from elsewhere if that is too
     // far off to lead there.
@@ -149,7 +158,8 @@ public:
 
     // The scene's edges and where the picture has them, looked for up to
     // `reach` pixels away.
-    Asked ask(const Try &now, double reach, int coarsest, const Part &part);
+    // `forgiving`: a side that is off all along counts for as little as noise.
+    Asked ask(const Try &now, double reach, int coarsest, const Part &part, bool forgiving = false);
 
     // How far each edge goes for each number, in pixels for one of it: a row
     // for each edge. Most of it is told by where each point of a shape goes (see
@@ -165,7 +175,13 @@ public:
 
     // One step from these numbers toward what is asked, and the scene there.
     // False when none is better.
-    bool improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved, double rough, Try *there);
+    bool improve(Values *values, const Asked &asked, const std::vector<float> &rows, const std::vector<char> &open, double *moved, double rough, Try *there);
+
+    // Lets each lens bend its picture, and keeps that if the edges lie clearly
+    // better for it. From numbers that lie about right already.
+    bool findBends(Values *values);
+    // How much that is for a picture, as View::bend.
+    double bendOf(const Values &values, size_t v) const { return m_sides[v].lens < 0 ? 0 : values[size_t(m_sides[v].lens)]; }
 
     // From these numbers to the best near them, the edges looked for from far
     // off at first and nearer each time.
@@ -185,6 +201,9 @@ public:
         bool good() const { return isFound(on, byChance); }
     };
     Share finely(const Values &values, const Part &part);
+    // Whether something that stays put has a side that the picture shows elsewhere.
+    // However well the rest lies, it isn't seen from there then.
+    bool isBelied(const Values &values, bool shadows = false);
 
     // Where the light may be, from all over what its numbers may be: shadows
     // are thin and alike, so from far off one is soon taken for another's.
@@ -225,7 +244,7 @@ private:
 
     struct Side {
         View view;
-        int right = -1, up = -1, height = -1; // Places of its own open numbers.
+        int right = -1, up = -1, height = -1, lens = -1; // Places of its own open numbers.
     };
 
     bool apply(const Values &values, QVector<SceneObject> *objects, QString *error);
@@ -251,6 +270,7 @@ private:
     std::vector<double> m_steps;
     QVector<PolyMesh> m_held; // The shapes the scene had when the fit began,
     QSet<const void *> m_there; // and where their points are.
+    bool m_bends = false; // Whether lenses bend their pictures.
     double m_work = 0, m_said = -1, m_on = -1, m_onFirst = -1;
     QElapsedTimer m_since;
     std::vector<Of> m_of;

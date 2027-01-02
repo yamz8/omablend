@@ -56,7 +56,7 @@ public:
             talk("search: %.3f of %.3f in the scene, pins %.0f", here.on, here.byChance, m_fitter.pinsOff(other));
             if (merit(here, other) > most)
                 most = merit(here, other), *values = other, moved = true;
-            if (here.good() && here.more() > (m_fitter.isPinned(m_view) && k < 3 ? 0.75 : 0.5))
+            if (here.good() && here.more() > (m_fitter.isPinned(m_view) && k < 3 ? 0.75 : 0.5) && !m_fitter.isBelied(other))
                 break;
         }
         return moved;
@@ -118,7 +118,7 @@ private:
 
     // The edges of what stays put, as points of space that know which way they run.
     bool takeEdges(const Try &now) {
-        const Scene::Seen seen = now.scene->look(now.views[m_view], int(m_view), now.views[m_view].every(640), 150, false);
+        const Scene::Seen seen = now.scene->look(now.views[m_view], int(m_view), now.views[m_view].every(640), 150, m_part.shadows);
         QHash<int, int> count;
         for (const Edge &edge : seen.edges)
             if (edge.owner >= 0 && !m_part.without.contains(edge.owner) && dot(edge.along, edge.along) > 0)
@@ -502,6 +502,8 @@ void Fitter::pinned(Values *values) {
             for (size_t k = 0; k < n; ++k) {
                 const OpenNumber &number = m_numbers[qsizetype(k)];
                 range[k] = number.most - number.least;
+                if (m_of[k] == Lens)
+                    continue;
                 Values other = at;
                 const double step = range[k] * 1e-3 * (at[k] + range[k] * 1e-3 > number.most ? -1 : 1);
                 other[k] += step;
@@ -631,7 +633,8 @@ bool Fitter::wander(Values *values, int most) {
     const double first = best;
     QMap<int, QVector<int>> byOp;
     for (int k = 0; k < int(m_numbers.size()); ++k)
-        byOp[m_numbers[k].op] << k;
+        if (m_of[size_t(k)] != Lens)
+            byOp[m_numbers[k].op] << k;
     int left = most;
     for (const double room : {1.0, 0.35})
         for (const QVector<int> &those : std::as_const(byOp)) {

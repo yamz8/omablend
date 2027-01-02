@@ -106,6 +106,9 @@ struct Fitted {
     double covered = 0; // How much of what either covers both do, if the pictures tell.
     QStringList astray;   // The objects that don't, though,
     QStringList doubtful; // and those of which only a part is found.
+    // How far the lens of each picture bends it, in pixels at its corners, outward
+    // above 0. The scene's camera has no such lens.
+    QVector<double> bent;
     int rounds = 0, starts = 0;
     bool early = false; // Whether it had done all it may before it was through.
 };
