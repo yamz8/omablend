@@ -2,6 +2,7 @@
 
 #include <QVector>
 #include <functional>
+#include <memory>
 
 #include "pathscene.h"
 
@@ -38,12 +39,28 @@ namespace PathTrace {
 
 constexpr qint64 mostBent = qint64(1) << 29;
 
+// How the things of one scene bend, for the next to be known to bend the same:
+// what each was made of at every time that was looked at, which is little beside
+// the points that came of it. Nothing changes one once it is made, so threads
+// may share it.
+struct KnownBends;
+struct BendMemory {
+    // Of the scene before, if any, and then of this one; null where nothing bends.
+    std::shared_ptr<const KnownBends> known;
+    // Stops where anything bends otherwise than is known, and works out no shape.
+    bool onlyKnown = false;
+    // Whether all of it was known. What bends has its number then, and no points.
+    bool same = false;
+};
+
 // Writes into a copy of the scene as shown at the frame, and into the eye on
 // it, what moves. The objects are as stored, in the order of those the copy
 // was made of; camera is the row of the one the eye is. With a shutter of 0,
 // or where nothing moves, both stay exactly as they were. stopped is asked as it
 // goes, and once it says true this soon ends, with what was written of no use.
+// With a memory that knows something, its numbers are given to what bends as it
+// says; that is for who has made something of the points already.
 void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, int camera, double frame, double shutter, qint64 mostBent = PathTrace::mostBent,
-               const std::function<bool()> &stopped = {});
+               const std::function<bool()> &stopped = {}, BendMemory *memory = nullptr);
 
 } // namespace PathTrace

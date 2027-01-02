@@ -91,8 +91,11 @@ struct SceneCopy;
 // so unless that is known at once the first picture is of the frame standing still.
 // A thread beside the tracing finds out meanwhile, and the sharp picture clears
 // up until it has, and until it is as large as the view where that took long:
-// then the blurred one takes its place, with fewer samples at first. A change or a hold stops that as it stops the tracing. A new view
-// of the same scene is blurred from its first picture on.
+// then the blurred one takes its place, with fewer samples at first. A change or
+// a hold stops that as it stops the tracing. A new view of the same scene is blurred from its first picture on, and so is a scene in
+// which all that bends does as it did in the one before: its trees are kept.
+// Where much bends or moves, finding out begins only after the first picture, or
+// it would take the processors from that.
 //
 // ## The picture
 //

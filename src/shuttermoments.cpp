@@ -123,7 +123,7 @@ int momentsFor(double pixels) {
 bool momentsLimited(double pixels) { return pixels / apart > mostMoments; }
 
 ShutterMoments::ShutterMoments(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, double frame, double shutter,
-                               const std::function<bool()> &stopped)
+                               const std::function<bool()> &stopped, Leaps leaps)
     : m_stored(stored), m_shown(shown), m_frame(frame), m_shutter(shutter), m_times(stored, frame, shutter), m_reshaped(stored.size(), false) {
     const QVector<bool> animated = animatedRows(m_stored);
     for (int row = 0; row < m_stored.size(); ++row) {
@@ -138,7 +138,21 @@ ShutterMoments::ShutterMoments(const QVector<SceneObject> &stored, const QVector
         if (course.moves())
             m_courses.emplace(row, course);
     }
-    findSpans(stopped);
+    // Which shapes change.
+    const QVector<SceneObject> early = unheld(0), late = unheld(1), middle = unheld(0.27);
+    for (int row = 0; row < m_stored.size(); ++row) {
+        const SceneObject &now = std::as_const(m_shown)[row];
+        if (!now.hasMesh() || !now.visible)
+            continue;
+        const auto same = [&](const QVector<SceneObject> &other) { return backendparts::sameMade(now, other[row]); };
+        m_reshaped[row] = !same(early) || !same(late) || !same(middle);
+        if (m_reshaped[row] && mayLeap(m_stored[row]))
+            m_mayLeap << row;
+        // Hair in the wind sways whatever its skin does.
+        m_reshaped[row] = m_reshaped[row] || hairSways(now);
+    }
+    if (leaps == Found)
+        findLeaps(stopped);
 }
 
 QVector<SceneObject> ShutterMoments::unheld(double time) {
@@ -161,12 +175,20 @@ QVector<SceneObject> ShutterMoments::unheld(double time) {
 }
 
 QVector<SceneObject> ShutterMoments::at(double time) {
-    QVector<SceneObject> scene = unheld(time);
+    QVector<SceneObject> scene;
+    if (auto made = m_made.extract(time)) {
+        scene = std::move(made.mapped());
+    } else {
+        scene = unheld(time);
+        if (told)
+            told(time, scene);
+    }
     std::map<double, QVector<SceneObject>> others;
     for (const auto &[row, span] : m_spans) {
         const double held = std::clamp(time, span.from, span.to);
         if (held == time)
             continue;
+        // That was told of when the leap was found.
         if (!others.count(held))
             others.emplace(held, unheld(held));
         const SceneObject &from = std::as_const(others.at(held))[row];
@@ -176,36 +198,23 @@ QVector<SceneObject> ShutterMoments::at(double time) {
     return scene;
 }
 
-// Which shapes change, and where one that does leaps rather than goes: into one
-// with other points, or as far within a very short while as it does in a long
-// one.
-void ShutterMoments::findSpans(const std::function<bool()> &stopped) {
+// Where a shape leaps rather than goes: into one with other points, or as far
+// within a very short while as it does in a long one.
+void ShutterMoments::findLeaps(const std::function<bool()> &stopped) {
     constexpr int coarse = 8;
-    const QVector<SceneObject> early = unheld(0), late = unheld(1), middle = unheld(0.27);
-    QVector<int> rows;
-    for (int row = 0; row < m_stored.size(); ++row) {
-        const SceneObject &now = std::as_const(m_shown)[row];
-        if (!now.hasMesh() || !now.visible)
-            continue;
-        const auto same = [&](const QVector<SceneObject> &other) { return backendparts::sameMade(now, other[row]); };
-        m_reshaped[row] = !same(early) || !same(late) || !same(middle);
-        if (m_reshaped[row] && mayLeap(m_stored[row]))
-            rows << row;
-        // Hair in the wind sways whatever its skin does.
-        m_reshaped[row] = m_reshaped[row] || hairSways(now);
-    }
-    if (rows.isEmpty())
-        return;
     std::map<double, QVector<SceneObject>> scenes;
     const auto meshAt = [&](int row, double time) {
         if (time == 0.5)
             return drawnMesh(std::as_const(m_shown)[row]);
         auto found = scenes.find(time);
-        if (found == scenes.end())
+        if (found == scenes.end()) {
             found = scenes.emplace(time, unheld(time)).first;
+            if (told)
+                told(time, found->second);
+        }
         return drawnMesh(std::as_const(found->second)[row]);
     };
-    for (const int row : std::as_const(rows)) {
+    for (const int row : std::as_const(m_mayLeap)) {
         if (stopped && stopped())
             return;
         PolyMesh meshes[coarse + 1];
@@ -252,6 +261,9 @@ void ShutterMoments::findSpans(const std::function<bool()> &stopped) {
         if (span.from > 0 || span.to < 1)
             m_spans.emplace(row, span);
     }
+    for (auto &[time, scene] : scenes)
+        if (time * coarse == std::floor(time * coarse))
+            m_made.emplace(time, std::move(scene));
 }
 
 double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &size, const QRectF &region) {

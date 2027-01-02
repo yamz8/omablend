@@ -143,6 +143,10 @@ Q_DECLARE_METATYPE(std::shared_ptr<const HairStrands>)
 // what is alike shares one list.
 std::shared_ptr<const HairStrands> hairStrands(const SceneObject &object, int which);
 
+// Whether the hair of this number is the same strands on both, which stand in
+// one shape and are made of one mesh: without growing any.
+bool growsAlike(const SceneObject &a, const SceneObject &b, int which);
+
 // Whether wind has some of it sway, of one object and of any. Where that is at a
 // frame is worked out from the frame alone, so it is the same whichever frames
 // were shown before, and goes on without end: shownScene() notes the time.

@@ -20,6 +20,7 @@
 #include "pathscene.h"
 #include "pathsession.h"
 #include "pathtrace.h"
+#include "shownscene.h"
 
 namespace {
 constexpr int wantedSamples = 256;
@@ -48,6 +49,14 @@ constexpr int mostSharp = stepCount - 1, fullSize = 2;
 // longer there is a sharp picture of the view's own size first, as soon as if
 // nothing moved.
 constexpr std::chrono::milliseconds quickly{100}, soon{20};
+// How long it may take to find that all bends as it did. To begin anew takes far
+// longer, and it is known at once where it doesn't.
+constexpr std::chrono::milliseconds worthAsking{300};
+// What may bend with more points than this takes longer to find out about, on
+// every processor there is, and longer still to make trees of. So that waits until
+// there is a picture at all, which would come later for it and is of the frame
+// standing still anyway.
+constexpr qsizetype manyPoints = 50000;
 
 // A scene as the window told of it.
 struct Given {
@@ -81,8 +90,10 @@ struct Following {
     std::shared_ptr<const Given> of;
     PathTrace::SceneCopy scene;
     PathTrace::Eye eye;
+    PathTrace::BendMemory memory;
     std::chrono::steady_clock::duration took{};
     bool whole = false; // And not stopped on the way, or out of memory.
+    bool bends = false; // Whether anything does.
     std::atomic<bool> done{false};
     std::thread thread;
 
@@ -91,23 +102,34 @@ struct Following {
             const auto begun = std::chrono::steady_clock::now();
             try {
                 const LiveMotion &motion = of->motion;
-                PathTrace::addMotion(&scene, &eye, motion.stored, motion.camera, motion.frame, motion.shutter, PathTrace::mostBent, stopped);
+                PathTrace::addMotion(&scene, &eye, motion.stored, motion.camera, motion.frame, motion.shutter, PathTrace::mostBent, stopped, &memory);
                 whole = !stopped();
             } catch (const std::bad_alloc &) {
-                scene = of->scene, eye = {};
+                scene = of->scene, eye = {}, memory = {};
                 whole = true;
             }
+            bends = std::any_of(scene.bodies.cbegin(), scene.bodies.cend(), [](const auto &body) { return body.isBending(); });
             took = std::chrono::steady_clock::now() - begun;
             done = true;
             finished();
         });
     }
     ~Following() { thread.join(); }
-    bool movesThings() const {
-        return std::any_of(scene.bodies.cbegin(), scene.bodies.cend(), [](const auto &body) { return !body.during.isEmpty() || !body.bends.isEmpty() || !body.sways.isEmpty(); })
-            || std::any_of(scene.lamps.cbegin(), scene.lamps.cend(), [](const auto &lamp) { return !lamp.during.isEmpty(); });
-    }
 };
+bool movesThings(const PathTrace::SceneCopy &scene) {
+    return std::any_of(scene.bodies.cbegin(), scene.bodies.cend(), [](const auto &body) { return !body.during.isEmpty() || body.isBending(); })
+        || std::any_of(scene.lamps.cbegin(), scene.lamps.cend(), [](const auto &lamp) { return !lamp.during.isEmpty(); });
+}
+// How many points there are on what may bend.
+qsizetype pointsToFollow(const Given &given) {
+    const QVector<bool> animated = animatedRows(given.motion.stored);
+    qsizetype points = 0;
+    for (const PathTrace::SceneCopy::Body &body : given.scene.bodies)
+        if (const int row = body.row; row >= 0 && row < animated.size()
+            && ((body.strands && (animated[row] || hairSways(given.motion.stored[row]))) || !given.motion.stored[row].modifiers.isEmpty() || given.motion.stored[row].hasShapes()))
+            points += body.strands ? qsizetype(body.strands->count) * body.strands->each : body.mesh.vertices.size();
+    return points;
+}
 
 // The picture being worked on: which scene and view it is of, and how far it
 // has come. It outlives a hold, and goes on if they are still the same.
@@ -119,6 +141,9 @@ struct Progress {
     bool followed = false, moves = false;
     QVector<PathTrace::Eye> during;
     std::unique_ptr<Following> following;
+    // How the things bend that the session has the trees of.
+    std::shared_ptr<const PathTrace::KnownBends> known;
+    bool many = false; // Whether it has manyPoints.
     std::chrono::steady_clock::time_point begun; // When it got the scene.
     int made = 0; // So many of the steps.
     // Whether the session looks from the view at the size of the next step.
@@ -137,7 +162,7 @@ struct Progress {
             return false;
         if (made > fullSize || !following->whole || following->of != scene)
             return true;
-        return following->took < quickly && (made > 0 || std::chrono::steady_clock::now() - begun < soon);
+        return !(many && following->bends) && following->took < quickly && (made > 0 || std::chrono::steady_clock::now() - begun < soon);
     }
     void startOver() {
         made = 0;
@@ -154,17 +179,42 @@ struct Progress {
         }
         return eye;
     }
-    // Takes the session to a scene, standing still. False when stopped, or when
-    // it can't be traced.
+    // Takes the session to a scene, standing still unless all that bends in it does
+    // as it did in the one before. False when stopped, or when it can't be traced.
     bool begin(const std::shared_ptr<const Given> &next, const PathTrace::Session::Stopped &stopped) {
         scene.reset();
         startOver();
         followed = !next->motion.isSet(), moves = false;
         during.clear();
+        if (known && !followed && beginAsKnown(*next, stopped)) {
+            scene = next;
+            return true;
+        }
+        if (stopped())
+            return false;
+        known.reset();
         if (!session.setScene(next->scene, stopped))
             return false;
         scene = next;
+        many = !followed && pointsToFollow(*next) > manyPoints;
         begun = std::chrono::steady_clock::now();
+        return true;
+    }
+    // Most edits are to something else than what bends. Then the trees of that are
+    // right as they are, and the picture is blurred from the first. It is soon
+    // known, or else it is left.
+    bool beginAsKnown(const Given &next, const PathTrace::Session::Stopped &stopped) {
+        const auto asked = std::chrono::steady_clock::now();
+        const auto enough = [&] { return stopped() || std::chrono::steady_clock::now() - asked > worthAsking; };
+        PathTrace::SceneCopy found = next.scene;
+        PathTrace::Eye way;
+        PathTrace::BendMemory memory{known, true, false};
+        const LiveMotion &motion = next.motion;
+        PathTrace::addMotion(&found, &way, motion.stored, motion.camera, motion.frame, motion.shutter, PathTrace::mostBent, enough, &memory);
+        if (!memory.same || !memory.known || enough() || !session.holdsBends(found) || !session.setScene(found, stopped))
+            return false;
+        during = way.during;
+        followed = true, moves = movesThings(found) || !during.isEmpty();
         return true;
     }
     // Takes what was found out about how the scene's things go, or has it found
@@ -175,20 +225,24 @@ struct Progress {
             return true;
         std::unique_ptr<Following> found = std::move(following);
         if (!found || !found->whole || found->of != scene) {
+            if (many && made == 0)
+                return true;
             following = std::make_unique<Following>(scene, stopped, finished);
             return true;
         }
         followed = true;
-        const bool things = found->movesThings();
+        const bool things = movesThings(found->scene);
         if (!things && found->eye.during.isEmpty())
             return true;
         const std::shared_ptr<const Given> of = scene;
         // The points at every time are the session's from here on, and gone
         // from here with what was found.
-        if (things && !session.setScene(found->scene, stopped)) {
+        known.reset();
+        if (things && !session.takeScene(&found->scene, stopped)) {
             scene.reset();
             if (stopped()) {
-                following = std::move(found); // For the same scene from another place.
+                if (std::none_of(found->scene.bodies.cbegin(), found->scene.bodies.cend(), [](const auto &body) { return body.isSpent(); }))
+                    following = std::move(found); // For the same scene from another place.
                 return false;
             }
             if (!begin(of, stopped))
@@ -196,6 +250,7 @@ struct Progress {
             followed = true; // There is no memory for more than the frame.
             return true;
         }
+        known = found->memory.known;
         during = found->eye.during;
         moves = true;
         const int from = std::min(made, fullSize);

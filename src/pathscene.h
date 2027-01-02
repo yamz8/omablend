@@ -45,6 +45,12 @@ struct SceneCopy {
         // all of them, for what bends then; and the strands, as long, for hair.
         QVector<QVector<QVector3D>> bends;
         QVector<std::shared_ptr<const HairStrands>> sways;
+        // Which bend that is, a number nothing else ever has, or 0 for none. A
+        // tracer that has its trees already needs no more of it than this (see
+        // Session::holdsBends()).
+        quint64 bend = 0;
+        bool isBending() const { return bend || !bends.isEmpty() || !sways.isEmpty(); }
+        bool isSpent() const { return bend && bends.isEmpty() && sways.isEmpty(); }
         // What grows on the object (hair.h) is a body of its own after the
         // object's, with these strands instead of a mesh, and `color` at their
         // roots. They have the scale the object rests at in them already, so

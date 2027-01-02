@@ -22,6 +22,8 @@ struct Session::Inside {};
 Session::Session(int) {}
 Session::~Session() = default;
 bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
+bool Session::takeScene(SceneCopy *, const Stopped &) { return false; }
+bool Session::holdsBends(const SceneCopy &) const { return false; }
 void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &, bool) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
@@ -43,6 +45,10 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #else
 
 #include <embree4/rtcore.h>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -960,19 +966,18 @@ public:
     int numberOf(const SceneCopy::Body &body) {
         if (body.grains && body.grains->shape != Grains::Copies)
             return 0; // These share nothing, so any number does.
-        const Of of = !body.bends.isEmpty() || !body.sways.isEmpty() ? bentOf(body) : body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
+        const Of of = body.isBending() ? bentOf(body) : body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
         const auto found = m_numbers.constFind(of);
         return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
     }
-    bool anyBent() const { return !m_bent.isEmpty(); }
-    // What bends is another at every change and never found here again, so once
-    // all is numbered its points at every time needn't be held.
-    void forgetBent() { m_bent.clear(); }
+    bool anyBent() const { return !m_bent.empty(); }
     int find(const SceneCopy::Body &body) const {
         if (body.grains && body.grains->shape != Grains::Copies)
             return -1;
-        if (!body.bends.isEmpty() || !body.sways.isEmpty())
-            return -1;
+        if (body.isBending()) {
+            const auto found = std::find_if(m_bent.cbegin(), m_bent.cend(), [&](const Bent &one) { return one == Bent(body); });
+            return found == m_bent.cend() ? -1 : m_numbers.value({int(found - m_bent.cbegin()), -3}, -1);
+        }
         if (body.strands) {
             const qsizetype hair = m_hair.indexOf(body.strands);
             return hair < 0 ? -1 : m_numbers.value({int(hair), -2}, -1);
@@ -985,15 +990,22 @@ private:
     using Of = QPair<int, int>;
     // How many parts there are decides which numbers of the mesh name one.
     static int partOf(const SceneCopy::Body &body) { return body.part < 0 ? -1 : body.partCount * 100000 + body.part; }
-    // One that bends is like its own other parts and nothing else. Holding what
-    // tells it apart keeps the address of that its own.
+    // One that bends is told by the number of its bend, which says what its mesh is
+    // as well, and by what else its triangles go by.
+    struct Bent {
+        quint64 bend;
+        int part;
+        Shading shading;
+        std::optional<TextureMapping> mapping;
+        explicit Bent(const SceneCopy::Body &body) : bend(body.bend), part(partOf(body)), shading(body.shading), mapping(body.mapping) {}
+        bool operator==(const Bent &other) const { return bend == other.bend && part == other.part && shading == other.shading && mapping == other.mapping; }
+    };
     Of bentOf(const SceneCopy::Body &body) {
-        const auto same = [&](const SceneCopy::Body &one) { return one.bends.constData() == body.bends.constData() && one.sways.constData() == body.sways.constData() && one.part == body.part; };
-        const auto found = std::find_if(m_bent.cbegin(), m_bent.cend(), same);
-        if (found != m_bent.cend())
-            return {int(found - m_bent.cbegin()), -3};
-        m_bent << body;
-        return {int(m_bent.size()) - 1, -3};
+        const Bent bent(body);
+        auto found = std::find(m_bent.begin(), m_bent.end(), bent);
+        if (found == m_bent.end())
+            found = m_bent.insert(found, bent);
+        return {int(found - m_bent.begin()), -3};
     }
     // Alike strands are one list (see hairStrands()).
     int strandsOf(const SceneCopy::Body &body) {
@@ -1003,7 +1015,7 @@ private:
     }
     LikeMeshes m_meshes;
     QVector<std::shared_ptr<const HairStrands>> m_hair;
-    QVector<SceneCopy::Body> m_bent;
+    std::vector<Bent> m_bent;
     QHash<Of, int> m_numbers;
 };
 
@@ -1053,9 +1065,11 @@ class Tracer {
 public:
     // With kept, every shape is held once with a tree of its own, those of
     // the scene before are taken from there, and this one's put in their
-    // place. A ray then takes a little longer to find what it meets.
-    Tracer(const SceneCopy &scene, const Settings &settings, Kept *kept = nullptr)
-        : m_settings(settings), m_device(kept ? kept->device : newDevice(nullptr)), m_embree(m_device.get()), m_live(kept) {
+    // place. A ray then takes a little longer to find what it meets. With spent,
+    // which is the scene itself, its points at the times while the shutter is open
+    // are let go of as they are used: there are as many as the tree is made in.
+    Tracer(const SceneCopy &scene, const Settings &settings, Kept *kept = nullptr, SceneCopy *spent = nullptr)
+        : m_settings(settings), m_device(kept ? kept->device : newDevice(nullptr)), m_embree(m_device.get()), m_live(kept), m_spent(spent) {
         if (!m_embree.device || !m_embree.scene) {
             problem = "Embree could not start.";
             return;
@@ -1073,12 +1087,10 @@ public:
                 addBody(scene.bodies[i], i);
         }
         // What was finished is of use even to one that comes after a stop.
-        // A scene with what bends comes after the same one standing still, and the
-        // next will stand still first as well: that one's shapes stay.
-        if (kept && !m_like.anyBent())
+        // But what bends comes after the same scene standing still, which the next
+        // may begin with as well: until all of it is there that one's shapes stay.
+        if (kept && (!m_like.anyBent() || (!stopped && problem.isEmpty())))
             kept->like = m_like, kept->forms = m_forms;
-        if (kept)
-            m_like.forgetBent();
         if (stopped || (m_air && !commit(m_embree.device, m_air->scene, settings.stopped)) || !commit(m_embree.device, m_embree.scene, settings.stopped)) {
             stopped = true;
             return;
@@ -1368,6 +1380,14 @@ private:
                     m_forms[size_t(likeOf(object))] = kept->forms[size_t(before)];
     }
 
+    // The same body where it may be changed, or null where the scene is another's.
+    SceneCopy::Body *spentOf(const SceneCopy::Body &object) {
+        for (qsizetype i = 0; m_spent && i < m_spent->bodies.size(); ++i)
+            if (&std::as_const(m_spent->bodies)[i] == &object)
+                return &m_spent->bodies[i];
+        return nullptr;
+    }
+
     // The mesh's triangles, moved to where place puts them, or where they
     // are in the object with none; null when it has none.
     std::shared_ptr<Form> formOf(const SceneCopy::Body &object, const QMatrix4x4 *place, const Body &body) {
@@ -1403,6 +1423,8 @@ private:
                 for (const QVector3D &way : bent.binormals)
                     then.binormals.push_back(from(place ? place->mapVector(way) : way));
             }
+            if (SceneCopy::Body *own = spentOf(object))
+                own->bends.clear();
         }
         if (!triangles.texcoords.isEmpty()) {
             form->texcoords.assign(triangles.texcoords.cbegin(), triangles.texcoords.cend());
@@ -1481,6 +1503,8 @@ private:
             problem = "There wasn't enough memory for the scene's hair.";
             return nullptr;
         }
+        if (SceneCopy::Body *own = spentOf(object))
+            own->sways.clear();
         for (size_t i = 0; i < count; ++i)
             for (size_t k = 0; k + 1 < each; ++k)
                 *firsts++ = quint32(i * held + k);
@@ -1963,6 +1987,11 @@ private:
     }
 
     void addBody(const SceneCopy::Body &object, qsizetype at) {
+        // Whoever gives a bend by its number alone has asked Session::holdsBends().
+        if (const int like = object.isSpent() ? likeOf(object) : -1; like >= 0 && !m_forms[size_t(like)]) {
+            problem = "How something bends was let go of.";
+            return;
+        }
         if (object.strands) {
             addHair(object, at);
             return;
@@ -1973,7 +2002,7 @@ private:
         }
         // What moves is held whole: each letter would need a place at every
         // time, and the shutter's blur is the object's, not the letters'.
-        if (object.during.isEmpty() && object.bends.isEmpty() && object.material.emission <= 0 && !object.material.texture.isSet() && !object.material.vary.isSet())
+        if (object.during.isEmpty() && !object.isBending() && object.material.emission <= 0 && !object.material.texture.isSet() && !object.material.vary.isSet())
             if (const QVector<LetterRun> runs = letterRuns(object.mesh); !runs.isEmpty()) {
                 addLetters(object, at, runs);
                 return;
@@ -3334,6 +3363,7 @@ private:
     std::shared_ptr<RTCDeviceTy> m_device;
     EmbreeScene m_embree;
     bool m_live = false;
+    SceneCopy *m_spent = nullptr;
     std::unique_ptr<EmbreeScene> m_air; // Puffs of smoke, or none.
     std::vector<std::shared_ptr<const Grains>> m_puffs;
     std::vector<std::vector<Puff>> m_puffPlaces; // Of the same.
@@ -3709,25 +3739,63 @@ struct Session::Inside {
     Canvas canvas;
     Cleaner cleaner;
     QString problem;
+    // With spent, the same scene, see Tracer.
+    bool set(const SceneCopy &scene, SceneCopy *spent, const Stopped &stopped);
 };
+
+namespace {
+void giveBack() {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+} // namespace
 
 Session::Session(int threads) : m(std::make_unique<Inside>(threads)) {}
 Session::~Session() = default;
 
-bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
-    // The one before goes first, so that only what both need is held twice.
+bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) { return m->set(scene, nullptr, stopped); }
+
+bool Session::takeScene(SceneCopy *scene, const Stopped &stopped) {
+    const bool points = std::any_of(scene->bodies.cbegin(), scene->bodies.cend(), [](const SceneCopy::Body &body) { return !body.bends.isEmpty() || !body.sways.isEmpty(); });
+    if (!points)
+        return m->set(*scene, nullptr, stopped);
+    // The trees of what bends take far more than anything else while they are made.
+    // So what only making a picture needs goes first, and what was freed in small
+    // parts is given back: the C library would hold on to it.
     m->tracer.reset();
-    m->problem.clear();
-    m->settings.stopped = stopped;
-    auto tracer = std::make_unique<Tracer>(scene, m->settings, &m->kept);
-    m->settings.stopped = {};
-    m->problem = tracer->problem;
-    if (tracer->stopped || !m->problem.isEmpty())
+    m->canvas = Canvas();
+    m->cleaner.rest();
+    giveBack();
+    scene->bodies.detach(); // Or to change a body would move them all.
+    const bool set = m->set(*scene, scene, stopped);
+    giveBack();
+    return set;
+}
+
+bool Session::holdsBends(const SceneCopy &scene) const {
+    return std::all_of(scene.bodies.cbegin(), scene.bodies.cend(), [&](const SceneCopy::Body &body) {
+        if (!body.isSpent())
+            return true;
+        const int like = m->kept.like.find(body);
+        return like >= 0 && m->kept.forms[size_t(like)] && m->kept.forms[size_t(like)]->tree;
+    });
+}
+
+bool Session::Inside::set(const SceneCopy &scene, SceneCopy *spent, const Stopped &stopped) {
+    // The one before goes first, so that only what both need is held twice.
+    tracer.reset();
+    problem.clear();
+    settings.stopped = stopped;
+    auto next = std::make_unique<Tracer>(scene, settings, &kept, spent);
+    settings.stopped = {};
+    problem = next->problem;
+    if (next->stopped || !problem.isEmpty())
         return false;
     albedoTable();
-    if (tracer->hasSheen())
+    if (next->hasSheen())
         sheenTable();
-    m->tracer = std::move(tracer);
+    tracer = std::move(next);
     return true;
 }
 
