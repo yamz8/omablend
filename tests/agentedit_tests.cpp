@@ -948,6 +948,15 @@ private slots:
             const QByteArray was = read(again);
             QCOMPARE(run({"edit", again, option}, bytes("[{'op': 'remove', 'object': 'Box'}]")).code, 1);
             QCOMPARE(read(again), was);
+            // A file that is no scene is never written over by a slip in its name.
+            const QString notes = path("notes.txt");
+            QFile file(notes);
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write("My notes\n") > 0);
+            file.close();
+            result = run({"edit", notes, option}, bytes("[{'op': 'add', 'kind': 'cube'}]"));
+            QCOMPARE(result.code, 1);
+            QVERIFY2(result.err.contains("no scene"), result.err.constData());
+            QCOMPARE(read(notes), QByteArray("My notes\n"));
         }
 
         // From a file, in text.

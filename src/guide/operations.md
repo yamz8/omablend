@@ -18,7 +18,8 @@ accepted.
 
 - `--new` starts an empty scene (the file must not exist). `--replace` does too, and
   writes it over the one that is there: for building your own scene again from a
-  changed script. It refuses one the person has open.
+  changed script. It refuses one the
+  person has open, and a file that is no scene.
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
 - `--dry-run` checks and reports without saving the scene. You can still

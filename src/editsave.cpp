@@ -62,6 +62,9 @@ bool editAndSave(Backend &backend, EditJob &job, const QJsonArray &ops, QJsonObj
     if (job.fresh && QFileInfo::exists(job.target)) {
         if (!job.replace && job.write)
             return failWith(existsAlready(job.target), {{"file", file}});
+        // A slip in the path must not cost someone their notes or a picture.
+        if (Backend there; job.replace && QFileInfo(job.target).size() > 0 && !there.open(job.target))
+            return failWith(QString("%1 is no scene that can be read, so it isn't written over. Give another name, or remove it first.").arg(job.target), {{"file", file}});
         // A person's work is changed in steps they can undo, and never started over.
         if (job.replace && askWindow(job.target, {{"do", "scene"}}).status != LiveAnswer::NoWindow)
             return failWith(QString("%1 is open in the person's window, so it can't be started over. Leave out --replace to change what is there.").arg(job.target), {{"file", file}});
