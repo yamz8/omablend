@@ -837,14 +837,28 @@ struct Sheen {
     }
 };
 
-// The puffs a ray goes through, noted as Embree finds them and let pass.
+// What a ray through smoke has to know of a puff: no more than that, as it
+// goes through hundreds, and where there are very many of them each is fetched
+// from far off.
+struct Puff {
+    V3 place, speed;
+    float radius;
+    float thick; // Times what each length through it counts.
+};
+static_assert(sizeof(Puff) == 8 * sizeof(float));
+
+// The puffs a ray goes through, noted as Embree finds them and let pass: which
+// cloud each is of and, below that, its number there.
 struct Gathering {
     RTCRayQueryContext context;
-    std::vector<std::pair<unsigned, unsigned>> *found;
+    std::vector<quint64> *found;
 };
 void gather(const RTCFilterFunctionNArguments *args) {
-    const auto *gathering = reinterpret_cast<const Gathering *>(args->context);
-    gathering->found->emplace_back(RTCHitN_geomID(args->hit, args->N, 0), RTCHitN_primID(args->hit, args->N, 0));
+    std::vector<quint64> &found = *reinterpret_cast<const Gathering *>(args->context)->found;
+    const quint64 one = quint64(RTCHitN_geomID(args->hit, args->N, 0)) << 32 | RTCHitN_primID(args->hit, args->N, 0);
+    // One is met going in and coming out, mostly right after each other.
+    if (found.empty() || found.back() != one)
+        found.push_back(one);
     args->valid[0] = 0;
 }
 
@@ -1631,6 +1645,14 @@ private:
                 rtcAttachGeometryByID(m_air->scene, geometry, unsigned(m_puffs.size()));
                 rtcReleaseGeometry(geometry);
                 m_puffs.push_back(object.grains);
+                std::vector<Puff> puffs;
+                puffs.reserve(grains.all.size());
+                for (const Grains::One &one : grains.all) {
+                    // Through the middle it takes as much as its opacity says.
+                    const float radius = one.size / 2;
+                    puffs.push_back({from(one.place), from(one.speed), radius, -0.75f * std::log(1 - one.opacity) / (radius * radius * radius)});
+                }
+                m_puffPlaces.push_back(std::move(puffs));
             }
             return;
         }
@@ -2507,6 +2529,7 @@ private:
         float from, half; // Where on the ray its middle is, and how far it reaches either way.
         float thick;      // How thick it is there, times what each length counts.
         float whole;      // The all of it.
+        float behind;     // What of it lies behind where the ray begins.
         // How much lies behind so far along the ray.
         float before(float t) const {
             const float x = std::clamp(t - from, -half, half);
@@ -2515,7 +2538,7 @@ private:
         float at(float t) const { return std::max(0.0f, thick * (half * half - (t - from) * (t - from))); }
     };
     void puffsAlong(V3 origin, V3 way, float time, float distance, std::vector<Stretch> *stretches) const {
-        thread_local std::vector<std::pair<unsigned, unsigned>> found;
+        thread_local std::vector<quint64> found;
         found.clear();
         stretches->clear();
         Gathering gathering;
@@ -2532,22 +2555,25 @@ private:
         ray.dir_x = way.x, ray.dir_y = way.y, ray.dir_z = way.z;
         ray.tnear = 0, ray.tfar = infinite, ray.time = time, ray.mask = unsigned(-1);
         rtcOccluded1(m_air->scene, &ray, &arguments);
-        // One is met going in and coming out.
+        // In the order of their numbers, whichever way Embree came by them.
         std::sort(found.begin(), found.end());
         found.erase(std::unique(found.begin(), found.end()), found.end());
-        for (const auto &[which, number] : found) {
-            const Grains::One &one = m_puffs[which]->all[number];
-            const V3 to = placeOf(one, m_puffs[which]->moves ? time : 0.5f) - origin;
-            const float radius = one.size / 2, from = dot(to, way), inside = radius * radius - (dot(to, to) - from * from);
+        for (size_t i = 0; i < found.size(); ++i) {
+            constexpr size_t soon = 8;
+            if (i + soon < found.size())
+                __builtin_prefetch(&m_puffPlaces[size_t(found[i + soon] >> 32)][quint32(found[i + soon])]);
+            const size_t which = size_t(found[i] >> 32), number = quint32(found[i]);
+            const Puff &puff = m_puffPlaces[which][number];
+            const V3 to = puff.place + puff.speed * ((m_puffs[which]->moves ? time : 0.5f) - 0.5f) - origin;
+            const float from = dot(to, way), inside = puff.radius * puff.radius - (dot(to, to) - from * from);
             if (inside <= 0)
                 continue;
             const float half = std::sqrt(inside);
             if (from + half <= 0 || from - half >= distance)
                 continue;
-            // Through the middle it takes as much as its opacity says.
-            const float thick = -0.75f * std::log(1 - one.opacity) / (radius * radius * radius);
-            Stretch stretch{&one, from, half, thick, 0};
-            stretch.whole = stretch.before(distance) - stretch.before(0);
+            Stretch stretch{&m_puffs[which]->all[number], from, half, puff.thick, 0, 0};
+            stretch.behind = stretch.before(0);
+            stretch.whole = stretch.before(distance) - stretch.behind;
             stretches->push_back(stretch);
         }
     }
@@ -2595,7 +2621,7 @@ private:
         const auto before = [&](float t) {
             float all = 0;
             for (const Stretch &one : stretches)
-                all += one.before(t) - one.before(0);
+                all += one.before(t) - one.behind;
             return all;
         };
         for (int halved = 0; halved < 24; ++halved) {
@@ -3291,6 +3317,7 @@ private:
     bool m_live = false;
     std::unique_ptr<EmbreeScene> m_air; // Puffs of smoke, or none.
     std::vector<std::shared_ptr<const Grains>> m_puffs;
+    std::vector<std::vector<Puff>> m_puffPlaces; // Of the same.
     // The balls and streaks that give light: which body, and which of it.
     std::vector<std::pair<unsigned, unsigned>> m_grainGlows;
     Picker m_grainPicker;
