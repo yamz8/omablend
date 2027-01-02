@@ -60,7 +60,10 @@ public:
     bool shown() const { return m_on && !m_stale && !m_trace.picture().isNull(); }
     int samples() const { return shown() ? m_trace.samples() : 0; }
     int wanted() const { return m_trace.wanted(); }
-    // Whether what moves is blurred in it.
+    // What is shown, or none.
+    QImage picture() const { return shown() ? m_trace.picture() : QImage(); }
+    // Whether what moves is blurred in it, besides particles, which always are
+    // through the camera where the shutter is open.
     bool blurred() const { return shown() && m_trace.blurred(); }
     bool failed() const { return m_on && !m_stale && m_trace.state() == LiveTrace::Failed; }
 
