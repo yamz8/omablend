@@ -1063,6 +1063,35 @@ private slots:
         QVERIFY2(black == 0, qPrintable(QString("%1 black texels").arg(black)));
     }
 
+    // What is held while the largest picture is made is beside the window's own, and
+    // was over ten times as large as the picture.
+    void largestPictureIsMadeInLittleMemory() {
+        Backend backend;
+        QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'vary': [{'where': 'smooth(-0.2, 0.4, noise(x*3, y*3, z*3))', 'color': '#c03010'}]}]"),
+                 QString());
+        const SceneObject one = backend.objects().last();
+        const auto megabytes = [](const char *which) {
+            QFile file("/proc/self/status");
+            if (!file.open(QIODevice::ReadOnly))
+                return -1;
+            for (const QByteArray &line : file.readAll().split('\n'))
+                if (line.startsWith(which))
+                    return line.mid(int(std::strlen(which))).simplified().split(' ').first().toInt() / 1024;
+            return -1;
+        };
+        // The most that was held so far is counted from here on.
+        QFile peak("/proc/self/clear_refs");
+        if (!peak.open(QIODevice::WriteOnly) || peak.write("5") != 1 || !peak.flush())
+            QSKIP("The most memory held can't be counted afresh here.");
+        const int before = megabytes("VmRSS:");
+        const VaryScene made = varyPictures({one}, QHash<int, int>{{one.id, VaryBudget::maxSize}});
+        const int most = megabytes("VmHWM:") - before;
+        QCOMPARE(made.pictures, 1);
+        QVERIFY2(made.bytes >= 64 << 20, qPrintable(QString::number(made.bytes)));
+        qInfo() << "held" << most << "MB for a picture of" << made.bytes / (1 << 20) << "MB";
+        QVERIFY2(most < 450, qPrintable(QString("%1 MB").arg(most)));
+    }
+
     void thousandCopiesStayWithinTheLimit() {
         Backend backend;
         QCOMPARE(tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'vary': [{'where': 'smooth(-0.2, 0.4, noise(x*3, y*3, z*3))', 'color': '#c03010'}]}]"),
