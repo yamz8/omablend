@@ -587,7 +587,7 @@ void Fitter::askShade(const Try &now, const std::vector<Scene::Seen> &seen, cons
             if (!squares.contains(square))
                 squares.insert(square, asked->clusters++);
             asked->wanted.push_back(std::isnan(off) ? 0 : off);
-            asked->trusted.push_back(std::isnan(off) || !group.tells() ? 0 : edges / double(used));
+            asked->trusted.push_back(std::isnan(off) || !group.tells() ? 0 : 0.3 * edges / double(used));
             asked->scale.push_back(scale);
             asked->cluster.push_back(squares.value(square));
             asked->lost.push_back(0), asked->astray.push_back(0);
@@ -1388,7 +1388,6 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
     const size_t n = values.size();
     const bool shades = std::exchange(m_shades, true);
     const Try now = attempt(values);
-    m_shades = shades;
     // A lens may bend by less than could be told, and where it is seen from is then
     // as much less sure.
     Part part = everything();
@@ -1399,6 +1398,7 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
     std::vector<float> rows = slopes(now, values, asked, true, part);
     if (asked.shaded)
         shadeSlopes(now, values, asked, part, &rows);
+    m_shades = shades;
     const size_t count = size_t(asked.edges.size());
     std::vector<double> normal(n * n, 0), scores(size_t(asked.clusters) * n, 0);
     double squares = 0, weights = 0;
@@ -1455,20 +1455,15 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
                 normal[a * n + b] += weight * row[a] * row[b];
         }
     }
-    // What is found by light and dark is as sure as that is explained. Light that comes
-    // off other things goes by more than the way a surface faces, and is a little off
-    // all over one place.
+    // What is found by light and dark is as sure as that is explained (see `dim` below).
     for (size_t i = count; i < asked.wanted.size(); ++i) {
         if (asked.trusted[i] <= 0)
             continue;
         const float *row = &rows[i * n];
         const double weight = asked.weight(i, asked.wanted[i]);
-        std::vector<double> &place = sides[{-2, asked.cluster[i], 0, 0}];
-        place.resize(n, 0);
         for (size_t a = 0; a < n; ++a) {
             if (row[a] == 0)
                 continue;
-            place[a] += weight * row[a];
             scores[size_t(asked.cluster[i]) * n + a] += weight * row[a] * asked.wanted[i];
             for (size_t b = 0; b < n; ++b)
                 normal[a * n + b] += weight * row[a] * row[b];
@@ -1569,6 +1564,21 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
                     along += inverse[a * n + b] * side[b] / size[b];
             squared += along * along;
         }
+        // Light that comes off other things goes by more than the way a surface faces, so
+        // a form that is made up of a brightness hardly to be seen is none: what would
+        // come of so much all over, the one way or the other as it does most.
+        constexpr double dim = 0.25; // In Shade::unit.
+        double lit = 0;
+        for (size_t i = count; i < asked.wanted.size(); ++i) {
+            if (asked.trusted[i] <= 0)
+                continue;
+            double along = 0;
+            for (size_t b = 0; b < n; ++b)
+                if (size[b] > 0)
+                    along += inverse[a * n + b] * double(rows[i * n + b]) / size[b];
+            lit += std::abs(along) * asked.weight(i, asked.wanted[i]) * dim;
+        }
+        squared += lit * lit;
         const bool dead = blind[a] || size[a] <= 0 || size[a] * range < 0.5 * std::sqrt(std::max(weights, 1.0)) * 0.2;
         const double error = dead ? range : std::sqrt(std::max(squared, 3 * noise * inverse[a * n + a])) / size[a];
         // Where some of what tells it isn't found, what is may as well be something else's:

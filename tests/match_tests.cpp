@@ -436,7 +436,7 @@ private slots:
         const QImage photo = traced(real, {320, 240}, true);
         const Outcome outcome = fitted(real, "[{'op': 'set', 'object': 'Ball', 'position': [{'fit': 0.5, 'from': 0.05}, {'fit': 0.5}, {'fit': 2, 'from': 0.4}], 'scaleBy': {'fit': [0.5, 2]}}]", photo);
         QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
-        QCOMPARE(outcome.state("Ball.position[2]"), Match::FittedNumber::Unsure);
+        QVERIFY2(outcome.state("Ball.position[2]") == Match::FittedNumber::Unsure, outcome.text().constData());
         QCOMPARE(outcome.state("Ball.scaleBy"), Match::FittedNumber::Unsure);
         QVERIFY(outcome.numbers.at("Ball.scaleBy").with.contains("Ball.position[2]"));
         QCOMPARE(outcome.state("Ball.position[1]"), Match::FittedNumber::Found);
