@@ -666,6 +666,27 @@ private slots:
         QVERIFY(std::all_of(dark.cbegin(), dark.cend(), [&](int i) { return pulls[size_t(i)].found; }));
     }
 
+    // One wrong step mustn't set it free of them: a pin pulls no less for being far off.
+    void aFarPinPullsNoLess() {
+        Match::OpenOps open;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(open.read(list("[{'op': 'set', 'object': 'Box', 'position': [{'fit': 0.2}, 0.21, 0]}, {'op': 'pin', 'object': 'Box', 'point': [1, 1, 1], 'at': [300, 200]}]"), m_table, &error, &failedAt), qPrintable(error));
+        std::vector<Match::Sight> sights;
+        sights.push_back(sightOf(m_photo));
+        Match::Fitter fitter(m_table, 0, open, sights);
+        Match::Values start;
+        QVERIFY2(fitter.begin(&start, &error), qPrintable(error));
+        const auto pull = [&](double off) {
+            std::vector<double> counts, weights;
+            fitter.pinsAgainst({off, 0}, 100, &counts, &weights);
+            return counts[0] * weights[0];
+        };
+        QCOMPARE(pull(m_photo.width() / 200.0), 0); // Nobody points to the pixel.
+        QVERIFY(pull(60) > 0);
+        QVERIFY2(pull(300) >= pull(60), qPrintable(QString("%1 %2").arg(pull(60)).arg(pull(300))));
+    }
+
     // Somebody has seen where its corners are, so it isn't led to another thing that
     // has edges like its own.
     void pinsHoldWhatTheyLaid() {

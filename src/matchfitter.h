@@ -138,7 +138,7 @@ public:
 
     // What the pins have against it, beside edges that could cost so much at most:
     // nothing for a hundredth of the picture's width, as nobody points to the pixel,
-    // and as much as all the edges together where all of them are far off.
+    // and from there ever more, so that one wrong step doesn't set it free of them.
     // Each pin's share, and what of `off` counts.
     std::vector<double> pinsAgainst(const std::vector<double> &off, double most, std::vector<double> *counts = nullptr, std::vector<double> *weights = nullptr) const;
 

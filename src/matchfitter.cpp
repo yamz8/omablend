@@ -207,14 +207,14 @@ std::vector<double> Fitter::pinsAgainst(const std::vector<double> &off, double m
     std::vector<double> costs;
     for (size_t p = 0; p < off.size(); p += 2) {
         const double free = m_sights[size_t(m_pinned[qsizetype(p / 2)])].picture.size().width() / 100.0, wide = 4 * free;
-        const double far = std::hypot(off[p], off[p + 1]), over = std::max(0.0, far - free), share = 1 + over * over / (wide * wide);
+        const double far = std::hypot(off[p], off[p + 1]), over = std::max(0.0, far - free), grown = std::sqrt(1 + over * over / (wide * wide));
         const double each = 2 * most / double(off.size());
-        costs.push_back(each * (1 - 1 / share));
+        costs.push_back(2 * each * (grown - 1));
         for (size_t q = p; q < p + 2; ++q) {
             if (counts)
                 counts->push_back(far > 0 ? off[q] * over / far : 0);
             if (weights)
-                weights->push_back(over > 0 ? each / (wide * wide * share * share) : 0);
+                weights->push_back(over > 0 ? each / (wide * wide * grown) : 0);
         }
     }
     return costs;
