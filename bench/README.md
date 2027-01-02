@@ -10,7 +10,8 @@ the same neutral form; and a protocol for runs and what they cost
 run a task on the first eight graded tasks: both programs average 99
 (`results/2026-12-25-blender-1.jsonl`), and Omablend with a shorter guide 100
 (`results/2026-12-25-short-guide.jsonl`). So those eight don't tell the two
-apart by score. Three harder ones have been added since.
+apart by score. Three harder ones have been added since, and all
+fourteen were run three times on 2 January 2027 (below).
 
 One run each of the three tasks added after it (`results/2026-12-25-harder-1.jsonl`), Omablend and then Blender:
 `step-climber` 100 and 100 (280 and 389 s), `from-a-photo` 97.5 and 99.7 (2297 and 1191 s), `carved-bird`
@@ -30,6 +31,54 @@ runs vary by, the second isn't.
 99.4 in 768 s. This agent fitted 103 numbers at once in 37 s and wrote no fitter, but did write a script that
 rendered its bird from the five sides beside the drawings, as cameras had no view without perspective. The other
 builder on this computer was paused meanwhile. One run, so a second or a tenth either way means nothing.
+
+The whole comparison was run on 2 January 2027: fourteen graded tasks, three runs each in both programs, 84 runs, all
+by fresh Opus 5.6 agents, none left out (`results/2027-01-02-set-3.jsonl`).
+
+| | Omablend | Blender |
+|---|---|---|
+| mean score | 99.8 | 99.1 |
+| runs at 100 | 38 of 42 | 35 of 42 |
+| lowest score | 94.2 | 84.9 |
+| median time | 67 s | 154 s |
+| all 42 runs | 245 min | 342 min |
+| median tokens read | 689,000 | 373,000 |
+
+The scores don't tell the programs apart. The times do: Omablend was first in 33 of the 42 pairs, and a task took 1.5
+times as long in Blender (the geometric mean over the tasks; 1.15 to 2.1 when the tasks are drawn again at random).
+Mean seconds and scores of the three runs:
+
+| Task | Omablend | Blender | Omablend first |
+|---|---|---|---|
+| mantel-clock | 41 s, 100 | 235 s, 100 | 3 of 3 |
+| from-a-photo | 487 s, 98.8 | 1926 s, 98.2 | 3 of 3 |
+| bracket | 56 s, 100 | 118 s, 100 | 3 of 3 |
+| alcove | 47 s, 100 | 91 s, 100 | 3 of 3 |
+| theatre | 58 s, 100 | 100 s, 100 | 3 of 3 |
+| tablecloth | 1116 s, 100 | 1863 s, 100 | 2 of 3 |
+| spiral-stair | 53 s, 100 | 80 s, 100 | 2 of 3 |
+| weathered-post | 200 s, 100 | 251 s, 100 | 3 of 3 |
+| crank | 37 s, 100 | 46 s, 95 | 3 of 3 |
+| furry-ball | 204 s, 100 | 253 s, 97.8 | 2 of 3 |
+| library | 57 s, 100 | 64 s, 100 | 3 of 3 |
+| stacker | 71 s, 100 | 65 s, 100 | 1 of 3 |
+| carved-bird | 1787 s, 100 | 1436 s, 100 | 1 of 3 |
+| step-climber | 681 s, 98.1 | 320 s, 96.3 | 1 of 3 |
+
+What to know when reading them:
+
+- Blender is ahead in `carved-bird` and, by little, in `stacker`. In `step-climber` one Omablend run took 1426 s and the
+  other two about 300, as Blender's did.
+- Much of the time is waiting for the computer, and Blender's agents often chose Cycles for a picture to look at, which
+  is slow here. That was their own choice, and a quicker one was open to them.
+- The `tablecloth` scores are the agents' more than the programs': all three Omablend agents mended or replaced what
+  `drape` gave them with code of their own, and two of Blender's three did without its cloth. One `carved-bird` of
+  Omablend's was likewise finished by a program its agent wrote.
+- Omablend's agents read about twice the tokens, most of it the same text read again at each step.
+- The first six runs were alone on the computer; after that the two programs did the same task at the same time, so the
+  times are longer than they would be alone, in both. Some agents listed the names of the files in the folder above
+  theirs, and some took the work for a test.
+- The tasks and the scorer were written by Omablend's makers, and the agents were given Omablend's guide.
 
 ```
 bench/
