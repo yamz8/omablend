@@ -706,7 +706,7 @@ private slots:
                          "{'op': 'extrude', 'name': 'One way', 'outline': [[0, 0], [1, 0], [1, 1], [0, 1]], 'holes': [[[0.2, 0.2], [0.4, 0.2], [0.4, 0.4]]]},"
                          "{'op': 'extrude', 'name': 'The other', 'outline': [[0, 1], [1, 1], [1, 0], [0, 0]], 'holes': [[[0.4, 0.4], [0.4, 0.2], [0.2, 0.2]]]},"
                          "{'op': 'curve', 'name': 'Pipe', 'points': [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]], 'radius': 0.1},"
-                         "{'op': 'text', 'name': 'Word', 'text': 'Bog 80'},"
+                         "{'op': 'text', 'name': 'Word', 'string': 'Bog 80'},"
                          "{'op': 'blend', 'name': 'Body', 'parts': [{'name': 'a', 'ball': 0.5}, {'name': 'b', 'ball': 0.3, 'at': [0.5, 0.2, 0]}]}";
         for (const QString &name : builtinrecipes::names())
             ops += ", {'op': 'add', 'kind': 'cube', 'name': '" + name.toUtf8() + "', 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:" + name.toUtf8() + "'}]}";

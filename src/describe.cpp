@@ -553,7 +553,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             if (sound.looseEdges > 0)
                 entry.insert("looseEdges", sound.looseEdges);
             else
-                entry.insert("volume", clean(std::abs(sound.volume * double(shape.cast->scale.x()) * double(shape.cast->scale.y()) * double(shape.cast->scale.z()))));
+                entry.insert("volume", clean(std::abs(sound.volume * shape.transform.determinant())));
             if (sound.insideOut > 0)
                 entry.insert("insideOut", sound.insideOut);
         }

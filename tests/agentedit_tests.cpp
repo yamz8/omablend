@@ -552,7 +552,7 @@ private slots:
         const Result text = run({"check", "skinned.omablend"});
         QVERIFY2(text.out.contains("skin on 2 bones"), text.out.constData());
         const Result json = run({"check", "skinned.omablend", "--json"});
-        QVERIFY2(json.out.contains("\"method\": \"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
+        QVERIFY2(json.out.contains("\"method\":\"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
     }
 
     void checkSaysWhichShapesThereAre() {
@@ -564,7 +564,7 @@ private slots:
         const Result text = run({"check", "shaped.omablend"});
         QVERIFY2(text.out.contains("shapes smile 0.5, blink = frame / 10"), text.out.constData());
         const Result json = run({"check", "shaped.omablend", "--json"});
-        QVERIFY2(json.out.contains("\"smile\"") && json.out.contains("\"formula\": \"frame / 10\""), json.out.constData());
+        QVERIFY2(json.out.contains("\"smile\"") && json.out.contains("\"formula\":\"frame / 10\""), json.out.constData());
     }
 
     void keysAndTiming() {
