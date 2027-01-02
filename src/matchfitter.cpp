@@ -1567,7 +1567,7 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         // Light that comes off other things goes by more than the way a surface faces, so
         // a form that is made up of a brightness hardly to be seen is none: what would
         // come of so much all over, the one way or the other as it does most.
-        constexpr double dim = 0.25; // In Shade::unit.
+        constexpr double dim = 0.5; // In Shade::unit.
         double lit = 0;
         for (size_t i = count; i < asked.wanted.size(); ++i) {
             if (asked.trusted[i] <= 0)
