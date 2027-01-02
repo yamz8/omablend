@@ -78,7 +78,8 @@ JSON
 
 What it says of each number:
 
-- `give or take 0.002`: found, so sure.
+- `give or take 0.002`: found. In nine of ten it lies within that, in a picture
+  like a photograph; the tenth is mostly out by up to three times as much.
 - `at its bound`: give it more room.
 - `UNDETERMINED`: the picture doesn't tell, or only together with another, as a
   thing's size with how far off it is. Fix one of the two, or add a view.
