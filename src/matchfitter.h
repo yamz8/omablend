@@ -51,6 +51,7 @@ struct Part {
     // Shadows are soft, and lie on what has edges of its own: one that isn't
     // about where it should be says nothing, but of where the light is.
     bool farShadows = false;
+    bool slips = false; // Whether sides that lie on one another's lines are led on (settleClaims).
 };
 
 // The scene with one set of numbers.
@@ -67,6 +68,7 @@ struct Asked {
     std::vector<double> trusted; // 0 for one that found nothing.
     std::vector<int> cluster;    // Edges that err together, as neighbours on one thing do.
     int clusters = 0;
+    int slipped = 0;             // How many sides were led on from another's line.
     double typical = 0, far = 0; // The middle one of what is wanted, and the larger ones.
     double on = -1;              // The share of them that lies on the picture's, if anybody is told.
     std::vector<char> lost;      // Whether it is of a side that is mostly not found.
@@ -219,6 +221,16 @@ public:
     // pixels from the best of that. Of many such places the ones that look best
     // from far are followed.
     bool shake(Values *values, const Values &first, const std::vector<char> &which, bool far);
+
+    // A light that was only guessed throws shadows that the picture hasn't, and those lead
+    // the eye astray. Shadows not found may also be so because it isn't there yet: what
+    // tells is whether the things lie well without them, and better than they do from
+    // `with`. Then *values, where it began, becomes where it gets without, and *eyes too.
+    bool isBetterUnshadowed(Values *values, const Values &with, Part *eyes, double enough, double reach);
+
+    // Lays things whose one side lies on the picture's line for the other, as a pipe
+    // beside itself, one line on, and keeps that if it lies better. False when it doesn't.
+    bool slip(Values *values);
 
     QVector<ViewMatch> compareAll(const Values &values);
 

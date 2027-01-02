@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QRect>
+#include <QSet>
 #include <QString>
 #include <QVector>
 #include <cmath>
@@ -67,18 +68,36 @@ struct OwnSide {
     bool led = false;    // It was lost, and found by itself farther off.
     bool agrees = false; // Whether most of it is off by the same,
     double off = 0;      // which is so much, in pixels. Of one led by a turn, about so much.
+    bool curved = false; // Whether it turns, as a round foot does, and so is off one way as a whole.
     bool isAstray(double by = 1.5) const { return agrees && std::abs(off) > by; }
 };
 QVector<OwnSide> sidesOf(const QVector<Edge> &edges, const QVector<int> &places);
+// Of an object's sides, those too short to be looked for by themselves that go on in
+// one another, as those along the foot of a bottle do: as one.
+QVector<OwnSide> curvesOf(const QVector<Edge> &edges, const QVector<OwnSide> &sides);
 // Says which sides are lost where their object lies. With `reach`, each of those is
 // looked for by itself, up to so many pixels across: where most of it has an
 // edge at one shift and turn, as grain and clutter don't, its pulls are made to lead there.
-void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach, std::vector<Pull> *pulls, OwnSide *side);
+// Only shifts from `least` to `most` are looked at.
+void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach, std::vector<Pull> *pulls, OwnSide *side, double least = -1e9, double most = 1e9);
 
 // One line of the picture is one edge of the scene. Of two sides that lie apart and
 // both found the same line, as a dark frame's own edge and that of its shadow, the
-// one that is farther from it has found nothing.
-void settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, std::vector<Pull> *pulls);
+// one that is farther from it has found nothing. But a pipe that lies beside where it
+// should, its left side on the picture's right one, looks the same: with `slips`, the
+// picture, the side that has the line is led to the next one that way where there is
+// one. That is for the objects `may` has, and how many sides were led on is returned.
+int settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, std::vector<Pull> *pulls, const Picture *slips = nullptr, const QSet<int> &may = {});
+
+// Where the picture has an end of something (see Scene::End). Its own edge is short, and
+// what it finds may be anything; but the edges that run back from it are in the picture
+// as far as the thing goes and no farther.
+struct EndPull {
+    bool found = false; // Whether it is known where it is,
+    double off = 0;     // and how far out from where the scene has it, in pixels.
+    std::vector<Pull> pulls; // Of its edges.
+};
+EndPull seekEnd(const Picture &picture, const Scene::End &end, double reach);
 
 struct ObjectMatch {
     enum Verdict {

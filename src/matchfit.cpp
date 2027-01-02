@@ -56,7 +56,7 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
     // `search`: also looks about for eyes and lights that are far off, which
     // takes most of the time and needn't be done twice.
     const auto settle = [&](Values *values, bool search) {
-        const Part eyes = [&] {
+        Part eyes = [&] {
             Part part = fitter.only({Fitter::Eyes});
             // Where the light stays too, the shadows of what stays are as good as its edges.
             part.shadows = part.farShadows = !fitter.has(Fitter::Lights);
@@ -68,9 +68,11 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
             talk("where it is seen from");
             Values other = *values;
             fitted->rounds += fitter.settle(&other, eyes, rough, pinned ? std::max(24.0, 3 * fitter.pinsOff(other)) : 1e9);
+            if (Values without = *values; eyes.shadows && fitter.isBetterUnshadowed(&without, other, &eyes, rough, pinned ? std::max(24.0, 3 * fitter.pinsOff(without)) : 1e9))
+                other = without;
+            const Fitter::Share near = fitter.finely(other, eyes);
             // What doesn't move lies there nearly whole when the eye is right. A
             // half of it may as well do so from a wrong place.
-            const Fitter::Share near = fitter.finely(other, eyes);
             if (const bool sure = near.good() && near.on > 0.65 && !fitter.isBelied(other); search && (pinned || !sure)) {
                 talk("%.3f of it is on, %.3f by chance", near.on, near.byChance);
                 for (size_t v = 0; v < sights.size(); ++v)
@@ -116,6 +118,8 @@ bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vecto
         fitter.pinned(&best);
     const Values led = best;
     settle(&best, true);
+    if (fitter.slip(&best))
+        ++fitted->starts;
     fitted->after = fitter.compareAll(best);
     double on = onOf(fitted->after, &fitted->byChance);
     if (isFound(on, fitted->byChance) && fitter.findBends(&best)) {

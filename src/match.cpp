@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QMap>
+#include <QSet>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -312,17 +313,62 @@ QVector<OwnSide> sidesOf(const QVector<Edge> &edges, const QVector<int> &places)
     return sides;
 }
 
-void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach, std::vector<Pull> *pulls, OwnSide *side) {
+QVector<OwnSide> curvesOf(const QVector<Edge> &edges, const QVector<OwnSide> &sides) {
+    constexpr float apart = 24; // Pixels, from one piece to the next.
+    const auto meet = [&](const OwnSide &one, const OwnSide &other) {
+        for (const int i : one.places)
+            for (const int j : other.places)
+                if (edges[i].nx * edges[j].nx + edges[i].ny * edges[j].ny > 0.7f && std::hypot(edges[i].x - edges[j].x, edges[i].y - edges[j].y) < apart)
+                    return true;
+        return false;
+    };
+    std::vector<const OwnSide *> small;
+    for (const OwnSide &side : sides)
+        if (side.places.size() < 8 && edges[side.places.first()].kind == Edge::Outline)
+            small.push_back(&side);
+    QVector<OwnSide> curves;
+    while (!small.empty()) {
+        QVector<const OwnSide *> those{small.back()};
+        small.pop_back();
+        for (qsizetype k = 0; k < those.size(); ++k)
+            for (size_t i = small.size(); i-- > 0;)
+                if (meet(*those[k], *small[i]))
+                    those << small[i], small.erase(small.begin() + qsizetype(i));
+        OwnSide curve;
+        double nx = 0, ny = 0;
+        for (const OwnSide *side : std::as_const(those))
+            for (const int i : side->places)
+                curve.places << i, nx += edges[i].nx, ny += edges[i].ny;
+        // What goes round has no way that it faces.
+        const double size = std::hypot(nx, ny);
+        if (those.size() < 2 || curve.places.size() < 8 || size < 0.7 * double(curve.places.size()))
+            continue;
+        // Where it has turned far from there it says little of how far that way it is off.
+        curve.places.removeIf([&](int i) { return (edges[i].nx * nx + edges[i].ny * ny) / size < 0.5; });
+        curve.curved = true;
+        if (curve.places.size() >= 8)
+            curves << curve;
+    }
+    return curves;
+}
+
+void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach, std::vector<Pull> *pulls, OwnSide *side, double least, double most) {
     const int count = int(side->places.size());
     int found = 0;
     for (const int i : std::as_const(side->places))
         found += (*pulls)[size_t(i)].found && std::abs((*pulls)[size_t(i)].beyond) <= 2 * onPixels;
     side->lost = found * 2 < count;
+    double nx = 0, ny = 0;
+    for (const int i : std::as_const(side->places))
+        nx += edges[i].nx, ny += edges[i].ny;
+    const double size = std::max(1e-9, std::hypot(nx, ny));
+    // How much farther an edge finds it for each pixel that the whole is off.
+    const auto slanted = [&](int i) { return side->curved ? (edges[i].nx * nx + edges[i].ny * ny) / size : 1.0; };
     const auto together = [&] {
         std::vector<double> at;
         for (const int i : std::as_const(side->places))
             if ((*pulls)[size_t(i)].found)
-                at.push_back(double((*pulls)[size_t(i)].at));
+                at.push_back(double((*pulls)[size_t(i)].at) / slanted(i));
         const double usual = middle(at);
         const auto agree = std::count_if(at.cbegin(), at.cend(), [&](double one) { return std::abs(one - usual) <= onPixels; });
         side->agrees = count >= 8 && agree * 10 >= count * 6;
@@ -335,10 +381,9 @@ void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach,
     // most agree on: that of a pipe's last stretch turns as its end moves.
     const int scale = reach > 32 ? 4 : 2;
     const double close = scale;
-    double nx = 0, ny = 0, x = 0, y = 0, half = 1;
+    double x = 0, y = 0, half = 1;
     for (const int i : std::as_const(side->places))
-        nx += edges[i].nx, ny += edges[i].ny, x += double(edges[i].x) / count, y += double(edges[i].y) / count;
-    const double size = std::max(1e-9, std::hypot(nx, ny));
+        x += double(edges[i].x) / count, y += double(edges[i].y) / count;
     std::vector<double> along;
     for (const int i : std::as_const(side->places)) {
         along.push_back(((edges[i].y - y) * nx - (edges[i].x - x) * ny) / size);
@@ -353,17 +398,17 @@ void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach,
         for (int p = 0; p < many; ++p)
             strongest = std::max(strongest, peaks[p].strength);
         for (int p = 0; p < many; ++p)
-            if (peaks[p].strength >= dwarfed * strongest)
+            if (peaks[p].strength >= dwarfed * strongest && double(peaks[p].at) >= least && double(peaks[p].at) <= most)
                 met[size_t(k)].push_back(double(peaks[p].at));
     }
-    const double turn = std::min(reach / 2, 0.3 * half);
+    const double turn = side->curved ? 0 : std::min(reach / 2, 0.3 * half);
     double best = 0, share = 0, all = 0, shift = 0, tilt = 0;
     int tries = 0;
-    for (double one = -reach; one <= reach; one += scale)
+    for (double one = std::max(-reach, least); one <= std::min(reach, most); one += scale)
         for (double other = -std::floor(turn / scale) * scale; other <= turn; other += scale) {
             int agree = 0;
             for (int k = 0; k < count; ++k) {
-                const double at = one + other * along[size_t(k)] / half;
+                const double at = one * slanted(side->places[k]) + other * along[size_t(k)] / half;
                 agree += std::any_of(met[size_t(k)].cbegin(), met[size_t(k)].cend(), [&](double peak) { return std::abs(peak - at) <= close; });
             }
             const double here = double(agree) / count, score = here - 0.2 * (std::abs(one) + std::abs(other)) / reach;
@@ -376,7 +421,7 @@ void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach,
     side->led = true;
     std::vector<double> far;
     for (int k = 0; k < count; ++k) {
-        const double at = shift + tilt * along[size_t(k)] / half;
+        const double at = shift * slanted(side->places[k]) + tilt * along[size_t(k)] / half;
         Pull &pull = (*pulls)[size_t(side->places[k])];
         pull = {};
         for (const double one : met[size_t(k)])
@@ -390,7 +435,9 @@ void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach,
         side->off = middle(far);
 }
 
-void settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, std::vector<Pull> *pulls) {
+int settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, std::vector<Pull> *pulls, const Picture *slips, const QSet<int> &may) {
+    int slipped = 0;
+    QSet<const OwnSide *> moved;
     struct Claim {
         OwnSide *side;
         double nx = 0, ny = 0, x = 0, y = 0, radius = 0;
@@ -412,16 +459,20 @@ void settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, s
     for (const Claim &mine : claims) {
         if (!mine.side->isAstray())
             break;
-        const bool taken = std::any_of(claims.cbegin(), claims.cend(), [&](const Claim &other) {
-            if (!other.side->agrees || std::abs(other.side->off) + onPixels > std::abs(mine.side->off) || std::abs(mine.nx * other.nx + mine.ny * other.ny) < 0.97
+        if (moved.contains(mine.side))
+            continue;
+        const auto by = std::find_if(claims.cbegin(), claims.cend(), [&](const Claim &other) {
+            if (moved.contains(other.side) || !other.side->agrees || std::abs(other.side->off) + onPixels > std::abs(mine.side->off) || std::abs(mine.nx * other.nx + mine.ny * other.ny) < 0.97
                 || std::hypot(mine.x - other.x, mine.y - other.y) > mine.radius + other.radius + std::abs(mine.side->off) + 5)
                 return false;
             int same = 0;
+            // Where the picture has it, for an edge of one of them.
+            const auto off = [&](const Claim &claim, int i) { return claim.side->off * (claim.side->curved ? edges[i].nx * claim.nx + edges[i].ny * claim.ny : 1); };
             for (const int i : std::as_const(mine.side->places)) {
-                const double x = edges[i].x + edges[i].nx * mine.side->off, y = edges[i].y + edges[i].ny * mine.side->off;
+                const double x = edges[i].x + edges[i].nx * off(mine, i), y = edges[i].y + edges[i].ny * off(mine, i);
                 double nearest = 1e9, across = 0;
                 for (const int j : std::as_const(other.side->places)) {
-                    const double dx = edges[j].x + edges[j].nx * other.side->off - x, dy = edges[j].y + edges[j].ny * other.side->off - y;
+                    const double dx = edges[j].x + edges[j].nx * off(other, j) - x, dy = edges[j].y + edges[j].ny * off(other, j) - y;
                     if (const double away = std::hypot(dx, dy); away < nearest)
                         nearest = away, across = std::abs(dx * edges[j].nx + dy * edges[j].ny);
                 }
@@ -429,12 +480,121 @@ void settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, s
             }
             return same * 10 >= mine.side->places.size() * 6;
         });
-        if (!taken)
+        if (by == claims.cend())
             continue;
+        // Two sides of one thing that are beside one another, the one on the other's line:
+        // then that one may belong on the next line that way.
+        const double alike = mine.nx * by->nx + mine.ny * by->ny;
+        if (const int owner = edges[mine.side->places.first()].owner; slips && alike < 0 && may.contains(owner) && edges[by->side->places.first()].owner == owner) {
+            constexpr double reach = 64;
+            OwnSide next;
+            next.places = by->side->places;
+            std::vector<Pull> own(pulls->size());
+            const bool outward = mine.side->off * alike > 0;
+            const double beyond = by->side->off + (outward ? 3 : -3);
+            judgeSide(*slips, edges, reach, &own, &next, outward ? beyond : -reach, outward ? reach : beyond);
+            if (next.led) {
+                for (const int i : std::as_const(next.places))
+                    (*pulls)[size_t(i)] = own[size_t(i)];
+                moved.insert(by->side), moved.insert(mine.side);
+                *by->side = next, mine.side->led = true, ++slipped;
+                continue;
+            }
+        }
         for (const int i : std::as_const(mine.side->places))
             (*pulls)[size_t(i)] = {};
         mine.side->lost = true, mine.side->led = mine.side->agrees = false, mine.side->off = 0;
     }
+    return slipped;
+}
+
+EndPull seekEnd(const Picture &picture, const Scene::End &end, double reach) {
+    EndPull pull;
+    pull.pulls.resize(size_t(end.edges.size()));
+    const Relief &relief = reliefFor(picture, end.edges.first());
+    const auto peakAt = [&](double x, double y, double nx, double ny, double within, double *at) {
+        Peak peaks[8];
+        const int count = relief.peaks(1, x, y, nx, ny, 8, peaks, 8);
+        float strongest = 0;
+        for (int k = 0; k < count; ++k)
+            strongest = std::max(strongest, peaks[k].strength);
+        bool found = false;
+        for (int k = 0; k < count; ++k)
+            if (std::abs(peaks[k].at) <= within && peaks[k].strength >= dwarfed * strongest && (!found || std::abs(peaks[k].at) < std::abs(*at)))
+                found = true, *at = double(peaks[k].at);
+        return found;
+    };
+    constexpr double step = 2, close = 2, beyond = 12;
+    // How much of the two edges that run back the picture has, so far out.
+    const int half = int((reach + beyond) / step);
+    std::vector<double> runs(size_t(2 * half + 1), 0);
+    for (const Scene::End::Flank &flank : end.flanks) {
+        // They may lie a little to the side of where the scene has them as yet, but not so
+        // far that one could be taken for the other.
+        std::vector<char> best;
+        double most = -1e9;
+        const double wander = std::floor(std::min(8.0, end.wide / 3) / 2) * 2;
+        for (double aside = -wander; aside <= wander; aside += 2) {
+            std::vector<char> found;
+            double sum = -0.2 * std::abs(aside);
+            for (int k = -half; k <= half; ++k) {
+                double at;
+                found.push_back(peakAt(flank.x + flank.alongX * k * step + flank.nx * aside, flank.y + flank.alongY * k * step + flank.ny * aside, flank.nx, flank.ny, close, &at));
+                sum += found.back();
+            }
+            if (sum > most)
+                most = sum, best = std::move(found);
+        }
+        for (size_t k = 0; k < runs.size(); ++k)
+            runs[k] += best[k] / 2.0;
+    }
+    const auto across = [&](double out) {
+        int found = 0;
+        double at;
+        for (const Edge &edge : end.edges)
+            found += peakAt(edge.x + end.outX * out, edge.y + end.outY * out, edge.nx, edge.ny, close, &at);
+        // A line that goes on past both corners is something else's.
+        double past[2] = {};
+        for (const int side : {0, 1}) {
+            const double way = side == 0 ? 1 : -1;
+            for (double far = 4; far <= 16; far += 3)
+                past[side] += peakAt(end.x + end.outX * out - way * end.outY * (end.wide / 2 + far), end.y + end.outY * out + way * end.outX * (end.wide / 2 + far), end.outX, end.outY, close, &at) / 5.0;
+        }
+        return double(found) / double(end.edges.size()) * (1 - std::min(past[0], past[1]));
+    };
+    const auto along = [&](double out) {
+        double agree = 0, count = 0;
+        for (int k = -half; k <= half; ++k) {
+            const double at = k * step;
+            if (at < std::min(0.0, out) - beyond || at > std::max(0.0, out) + beyond || std::abs(at - out) < step)
+                continue;
+            agree += at < out ? runs[size_t(k + half)] : 1 - runs[size_t(k + half)], ++count;
+        }
+        return agree / std::max(count, 1.0);
+    };
+    const double here = across(0) + along(0);
+    double best = here, off = 0;
+    for (double out = -std::floor(reach / step) * step; out <= reach; out += step)
+        if (const double end = across(out), run = along(out), all = end + run - 0.2 * std::abs(out) / reach; end >= 0.5 && run >= 0.65 && all > best)
+            best = all, off = out;
+    // It stays where it is unless it is clearly elsewhere.
+    if (best < here + 0.35)
+        off = 0;
+    if (off == 0 && (across(0) < 0.5 || along(0) < 0.5))
+        return pull;
+    pull.found = true;
+    std::vector<double> offs;
+    for (size_t i = 0; i < pull.pulls.size(); ++i) {
+        const Edge &edge = end.edges[qsizetype(i)];
+        const double x = edge.x + end.outX * off, y = edge.y + end.outY * off;
+        double at;
+        if (!peakAt(x, y, edge.nx, edge.ny, close + 1, &at))
+            continue;
+        pull.pulls[i] = {true, float(at + off * (end.outX * edge.nx + end.outY * edge.ny)), 0};
+        offs.push_back(at + off);
+    }
+    pull.off = middle(offs);
+    return pull;
 }
 
 namespace {

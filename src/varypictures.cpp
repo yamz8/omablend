@@ -625,7 +625,9 @@ void fillFromCoarser(QImage *image, const std::vector<char> &covered) {
         std::vector<float> values;
         std::vector<float> has;
     };
-    const auto coarser = [channels](int n, const std::vector<float> &values, const std::vector<float> &has) {
+    // The picture itself is read and written where it is: as numbers it would be
+    // four times as large, beside all its coarser copies.
+    const auto coarser = [channels](int n, const auto &valueAt, const auto &has) {
         Level level;
         level.size = (n + 1) / 2;
         level.values.assign(size_t(level.size) * size_t(level.size) * size_t(channels), 0);
@@ -633,12 +635,15 @@ void fillFromCoarser(QImage *image, const std::vector<char> &covered) {
         for (int y = 0; y < n; ++y)
             for (int x = 0; x < n; ++x) {
                 const size_t from = size_t(y) * size_t(n) + size_t(x);
-                if (has[from] <= 0)
+                if (!(has[from] > 0))
                     continue;
+                float pixel[4];
+                valueAt(x, y, pixel);
+                const float weight = float(has[from]);
                 const size_t to = size_t(y / 2) * size_t(level.size) + size_t(x / 2);
-                level.has[to] += has[from];
+                level.has[to] += weight;
                 for (int c = 0; c < channels; ++c)
-                    level.values[to * size_t(channels) + size_t(c)] += values[from * size_t(channels) + size_t(c)] * has[from];
+                    level.values[to * size_t(channels) + size_t(c)] += pixel[c] * weight;
             }
         for (size_t i = 0; i < level.has.size(); ++i)
             if (level.has[i] > 0) {
@@ -648,21 +653,17 @@ void fillFromCoarser(QImage *image, const std::vector<char> &covered) {
             }
         return level;
     };
-    std::vector<float> fine(size_t(size) * size_t(size) * size_t(channels));
-    std::vector<float> has(covered.begin(), covered.end());
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x) {
-            float pixel[4];
-            readTexel(*image, x, y, pixel);
-            float *to = &fine[(size_t(y) * size_t(size) + size_t(x)) * size_t(channels)];
-            for (int c = 0; c < channels; ++c)
-                to[c] = pixel[c];
-        }
     std::vector<Level> levels;
-    levels.push_back(coarser(size, fine, has));
-    while (levels.back().size > 1)
-        levels.push_back(coarser(levels.back().size, levels.back().values, levels.back().has));
-    const auto fillFrom = [channels](const Level &level, int n, std::vector<float> *values, const std::vector<float> &mask) {
+    levels.push_back(coarser(size, [&](int x, int y, float *pixel) { readTexel(*image, x, y, pixel); }, covered));
+    while (levels.back().size > 1) {
+        const Level &last = levels.back();
+        Level next = coarser(last.size, [&](int x, int y, float *pixel) {
+            const float *from = &last.values[(size_t(y) * size_t(last.size) + size_t(x)) * size_t(channels)];
+            std::copy(from, from + channels, pixel);
+        }, last.has);
+        levels.push_back(std::move(next));
+    }
+    const auto fillFrom = [channels](const Level &level, int n, const auto &mask, const auto &write) {
         for (int y = 0; y < n; ++y)
             for (int x = 0; x < n; ++x) {
                 const size_t at = size_t(y) * size_t(n) + size_t(x);
@@ -677,23 +678,22 @@ void fillFromCoarser(QImage *image, const std::vector<char> &covered) {
                 const auto value = [&](int a, int b, int c) {
                     return level.values[(size_t(b) * size_t(level.size) + size_t(a)) * size_t(channels) + size_t(c)];
                 };
+                float pixel[4];
                 for (int c = 0; c < channels; ++c) {
                     const float top = value(i, j, c) * (1 - tx) + value(ii, j, c) * tx;
                     const float bottom = value(i, jj, c) * (1 - tx) + value(ii, jj, c) * tx;
-                    (*values)[at * size_t(channels) + size_t(c)] = top * (1 - ty) + bottom * ty;
+                    pixel[c] = top * (1 - ty) + bottom * ty;
                 }
+                write(x, y, pixel);
             }
     };
-    for (size_t i = levels.size() - 1; i > 0; --i)
-        fillFrom(levels[i], levels[i - 1].size, &levels[i - 1].values, levels[i - 1].has);
-    fillFrom(levels[0], size, &fine, has);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x) {
-            const size_t at = size_t(y) * size_t(size) + size_t(x);
-            if (has[at] > 0)
-                continue;
-            writeTexel(image, x, y, &fine[at * size_t(channels)]);
-        }
+    for (size_t i = levels.size() - 1; i > 0; --i) {
+        Level &finer = levels[i - 1];
+        fillFrom(levels[i], finer.size, finer.has, [&](int x, int y, const float *pixel) {
+            std::copy(pixel, pixel + channels, &finer.values[(size_t(y) * size_t(finer.size) + size_t(x)) * size_t(channels)]);
+        });
+    }
+    fillFrom(levels[0], size, covered, [&](int x, int y, const float *pixel) { writeTexel(image, x, y, pixel); });
 }
 
 Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = false) {
@@ -778,22 +778,32 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
         int triangle = -1;
         float along = 0, up = 0, margin = -1;
     };
-    std::vector<Winner> winners(size_t(size) * size_t(size));
+    // One that no formula or picture changes is a number, and has no picture.
+    const bool bumps = job.needs.bump || maps.normal.isSet(), roughs = job.needs.rough || maps.rough.isSet(),
+               metals = job.needs.metal || maps.metal.isSet(), glows = job.needs.glow || maps.glow.isSet() || job.emission > 0;
     // Linear glow colour times its strength, so the one factor the material can
     // hold can be the most and the picture the share of it.
-    std::vector<float> glowLight(size_t(size) * size_t(size) * 3, 0);
+    std::vector<float> glowLight(glows ? size_t(size) * size_t(size) * 3 : 0, 0);
     made.color = QImage(size, size, QImage::Format_RGBA8888);
     made.color.fill(Qt::black);
     // One number each. The card holds them as a single byte (see SharedImage
     // grey), and Qt takes that, so the picture is stored that way too.
-    made.roughness = QImage(size, size, QImage::Format_Grayscale8);
-    made.metallic = QImage(size, size, QImage::Format_Grayscale8);
-    made.emission = QImage(size, size, QImage::Format_RGBA8888);
-    made.normal = QImage(size, size, QImage::Format_RGBA8888);
-    made.roughness.fill(Qt::black);
-    made.metallic.fill(Qt::black);
-    made.emission.fill(Qt::black);
-    made.normal.fill(QColor(128, 128, 255));
+    if (roughs) {
+        made.roughness = QImage(size, size, QImage::Format_Grayscale8);
+        made.roughness.fill(Qt::black);
+    }
+    if (metals) {
+        made.metallic = QImage(size, size, QImage::Format_Grayscale8);
+        made.metallic.fill(Qt::black);
+    }
+    if (glows) {
+        made.emission = QImage(size, size, QImage::Format_RGBA8888);
+        made.emission.fill(Qt::black);
+    }
+    if (bumps) {
+        made.normal = QImage(size, size, QImage::Format_RGBA8888);
+        made.normal.fill(QColor(128, 128, 255));
+    }
     // No formula says how much light from all around a place gets: only a picture does.
     if (maps.occlusion.isSet()) {
         made.occlusion = QImage(size, size, QImage::Format_Grayscale8);
@@ -803,20 +813,23 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
     std::vector<float> glowMost(size_t(mostRuns()), 0);
     std::vector<qint64> runTries(size_t(mostRuns()), 0);
 
-    const auto work = [&](qsizetype begin, qsizetype end, int run) {
+    // A few rows at a time, as what each texel found is larger than its pictures
+    // and is done with once they are written.
+    const int together = 64;
+    const auto rows = [&](int begin, int end, std::vector<Winner> &winners, qint64 &tries, float &localMost) {
+        winners.assign(size_t(end - begin) * size_t(size), Winner());
         // Walk each triangle over the texels it can cover, and only the rows
         // this thread owns, so two threads never write one texel. A later
         // triangle replaces one only when its margin is strictly larger, which
         // is the old rule: the largest inner margin wins, and a tie stays with
         // the lower triangle.
-        qint64 tries = 0;
         for (const Span &span : spans) {
-            const int y0 = std::max(int(begin), span.y0), y1 = std::min(int(end) - 1, span.y1);
+            const int y0 = std::max(begin, span.y0), y1 = std::min(end - 1, span.y1);
             if (y0 > y1)
                 continue;
             for (int y = y0; y <= y1; ++y) {
                 const float v = 1.0f - (y + 0.5f) / float(size);
-                Winner *row = &winners[size_t(y) * size_t(size)];
+                Winner *row = &winners[size_t(y - begin) * size_t(size)];
                 for (int x = span.x0; x <= span.x1; ++x) {
                     ++tries;
                     float along = 0, up = 0;
@@ -828,16 +841,14 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
                 }
             }
         }
-        runTries[size_t(run)] = tries;
-        float localMost = 0;
-        for (int y = int(begin); y < int(end); ++y) {
+        for (int y = begin; y < end; ++y) {
             uchar *colorRow = made.color.scanLine(y);
-            uchar *roughRow = made.roughness.scanLine(y);
-            uchar *metalRow = made.metallic.scanLine(y);
-            uchar *glowRow = made.emission.scanLine(y);
-            uchar *normalRow = made.normal.scanLine(y);
+            uchar *roughRow = made.roughness.isNull() ? nullptr : made.roughness.scanLine(y);
+            uchar *metalRow = made.metallic.isNull() ? nullptr : made.metallic.scanLine(y);
+            uchar *glowRow = made.emission.isNull() ? nullptr : made.emission.scanLine(y);
+            uchar *normalRow = made.normal.isNull() ? nullptr : made.normal.scanLine(y);
             uchar *occlusionRow = made.occlusion.isNull() ? nullptr : made.occlusion.scanLine(y);
-            const Winner *row = &winners[size_t(y) * size_t(size)];
+            const Winner *row = &winners[size_t(y - begin) * size_t(size)];
             for (int x = 0; x < size; ++x) {
                 if (row[x].triangle < 0)
                     continue;
@@ -931,24 +942,37 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
                 }
                 localMost = std::max(localMost, look.emission);
                 const size_t at = size_t(y) * size_t(size) + size_t(x);
-                glowLight[at * 3] = glowColor[0] * look.emission;
-                glowLight[at * 3 + 1] = glowColor[1] * look.emission;
-                glowLight[at * 3 + 2] = glowColor[2] * look.emission;
                 covered[at] = 1;
                 uchar *to = colorRow + 4 * x;
                 to[0] = uchar(byteOf(srgbOf(look.color[0]))), to[1] = uchar(byteOf(srgbOf(look.color[1]))), to[2] = uchar(byteOf(srgbOf(look.color[2])));
                 to[3] = uchar(byteOf(alpha));
-                roughRow[x] = uchar(byteOf(look.roughness));
-                metalRow[x] = uchar(byteOf(look.metallic));
-                glowRow[4 * x + 3] = 255;
+                if (roughRow)
+                    roughRow[x] = uchar(byteOf(look.roughness));
+                if (metalRow)
+                    metalRow[x] = uchar(byteOf(look.metallic));
                 // The strength is recovered from the factor, so a texel stores
                 // the colour only. The factor is the most, filled in after.
-                normalRow[4 * x] = uchar(byteOf(encoded.x() * 0.5f + 0.5f));
-                normalRow[4 * x + 1] = uchar(byteOf(encoded.y() * 0.5f + 0.5f));
-                normalRow[4 * x + 2] = uchar(byteOf(encoded.z() * 0.5f + 0.5f));
-                normalRow[4 * x + 3] = 255;
+                if (glowRow) {
+                    for (int c = 0; c < 3; ++c)
+                        glowLight[at * 3 + size_t(c)] = glowColor[c] * look.emission;
+                    glowRow[4 * x + 3] = 255;
+                }
+                if (normalRow) {
+                    normalRow[4 * x] = uchar(byteOf(encoded.x() * 0.5f + 0.5f));
+                    normalRow[4 * x + 1] = uchar(byteOf(encoded.y() * 0.5f + 0.5f));
+                    normalRow[4 * x + 2] = uchar(byteOf(encoded.z() * 0.5f + 0.5f));
+                    normalRow[4 * x + 3] = 255;
+                }
             }
         }
+    };
+    const auto work = [&](qsizetype begin, qsizetype end, int run) {
+        std::vector<Winner> winners;
+        qint64 tries = 0;
+        float localMost = 0;
+        for (int y = int(begin); y < int(end); y += together)
+            rows(y, std::min(y + together, int(end)), winners, tries, localMost);
+        runTries[size_t(run)] = tries;
         glowMost[size_t(run)] = localMost;
     };
     // Rows don't share a texel, so the threads write disjoint bytes.
@@ -956,7 +980,7 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
     for (qint64 n : runTries)
         rasterTries += n;
     made.emissionFactor = *std::max_element(glowMost.cbegin(), glowMost.cend());
-    if (made.emissionFactor > 1e-6f) {
+    if (glows && made.emissionFactor > 1e-6f) {
         for (int y = 0; y < size; ++y) {
             uchar *row = made.emission.scanLine(y);
             for (int x = 0; x < size; ++x) {
@@ -974,15 +998,7 @@ Made rasterize(const Job &job, const Layout &layout, int size, bool oneThread = 
     // Two rings, then the rest from coarser copies, as a bake fills. Each map
     // keeps its own mask: they were written on the same texels, and a grown
     // mask would leave a margin the black, or the flat normal, it was cleared to.
-    // One that no formula or picture changes is a number, and has none.
-    if (!job.needs.bump && !maps.normal.isSet())
-        made.normal = {};
-    if (!job.needs.rough && !maps.rough.isSet())
-        made.roughness = {};
-    if (!job.needs.metal && !maps.metal.isSet())
-        made.metallic = {};
-    if (!job.needs.glow && !maps.glow.isSet() && job.emission <= 0)
-        made.emission = {};
+    glowLight = {};
     const int rings = 2;
     const std::vector<char> written = covered;
     const auto dilate = [&](QImage *image, std::vector<char> there) {

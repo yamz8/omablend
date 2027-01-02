@@ -53,10 +53,10 @@ const QByteArray table =
     "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0], 'strength': 1.1},"
     "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.9, 1.5, 3.0], 'rotation': [-20, 16, 0], 'fov': 40}]";
 
-QImage traced(const Backend &backend, const QSize &size = {640, 480}, bool transparent = false) {
+QImage traced(const Backend &backend, const QSize &size = {640, 480}, bool transparent = false, int samples = 24) {
     PathTrace::Settings settings;
     settings.size = size;
-    settings.samples = 24;
+    settings.samples = samples;
     settings.transparent = transparent;
     settings.background = "#ffffff";
     SceneObject camera;
@@ -587,6 +587,26 @@ private slots:
         QVERIFY2(half.state("Board.position[0]") == Match::FittedNumber::Doubtful, half.text().constData());
     }
 
+    // Sides that are seen to lie off all along, as of a board that isn't quite as wide as
+    // the scene has it, tell where it is no better than by so much.
+    void whatSidesAreOffByIsCountedWith() {
+        const auto made = [](double wide) {
+            return QString("[{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 1.2, -1.6], 'scale': [6, 4, 0.1], 'color': '#c4ccd4'},"
+                           "{'op': 'add', 'kind': 'cube', 'name': 'Board', 'position': [0, 0.9, -0.5], 'scale': [%1, 0.6, 0.1], 'color': '#b06a30'},"
+                           "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0], 'shadows': false},"
+                           "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0.9, 3], 'rotation': [0, 0, 0], 'fov': 38}]").arg(wide).toUtf8();
+        };
+        Backend exact, narrow;
+        QVERIFY(apply(exact, made(0.9)) && apply(narrow, made(0.885)));
+        const QByteArray ops = "[{'op': 'set', 'object': 'Board', 'position': [{'fit': 0.2, 'from': 0.02}, 0.9, -0.5]}]";
+        const QImage photo = grainy(traced(exact, {640, 480}, false, 8), 6);
+        const Outcome well = fitted(exact, ops, photo), off = fitted(narrow, ops, photo);
+        QVERIFY2(well.ok && off.ok, off.text().constData());
+        // Each side is 1.5 pixels off, of 0.0049 each.
+        const double surely = well.numbers.at("Board.position[0]").giveOrTake, hardly = off.numbers.at("Board.position[0]").giveOrTake;
+        QVERIFY2(surely < 0.0035 && hardly > 0.0049, qPrintable(QString("%1 %2").arg(surely).arg(hardly)));
+    }
+
     // A real lens bends what is straight, and the camera of a scene doesn't.
     void aLensIsCountedWith() {
         const QImage straight = m_photo.convertToFormat(QImage::Format_RGB32);
@@ -666,6 +686,43 @@ private slots:
         QVERIFY(std::all_of(dark.cbegin(), dark.cend(), [&](int i) { return pulls[size_t(i)].found; }));
     }
 
+    // Where only the light was guessed, what stays put throws shadows that the picture
+    // hasn't, and where it was taken from isn't to be found by those.
+    void aGuessedLightLeadsNoEyeAstray() {
+        const QByteArray rest = "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [6, 0.1, 6], 'color': '#a09080'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 1.2, -1.6], 'scale': [6, 2.6, 0.1], 'color': '#c4ccd4'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Skirting', 'position': [0, 0.06, -1.54], 'scale': [6, 0.12, 0.02], 'color': '#5a2416'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Shelf', 'position': [0.5, 1.2, -1.4], 'scale': [0.9, 0.04, 0.3], 'color': '#6b4a30'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Frame', 'position': [-0.6, 1.3, -1.5], 'scale': [0.6, 0.5, 0.1], 'color': '#3c4250'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0.1, 0.2, 0], 'scale': 0.4, 'color': '#3f6fae'},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.3, 1.3, 3.0], 'rotation': [-12, 5, 0], 'fov': 40},";
+        const QByteArray sun = "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0]}]", flat = "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0], 'shadows': false}]";
+        Backend lit, unlit;
+        QVERIFY(apply(lit, rest + sun) && apply(unlit, rest + flat));
+        for (const bool thrown : {false, true}) {
+            Match::OpenOps open;
+            QString error;
+            int failedAt = -1;
+            QVERIFY2(open.read(list("[{'op': 'set', 'object': 'Camera', 'position': [{'fit': 0.5, 'from': 0.45}, {'fit': 0.5, 'from': 1.2}, {'fit': 0.5, 'from': 3.2}], 'rotation': [{'fit': 10, 'from': -9}, {'fit': 10, 'from': 8}, 0], 'fov': {'fit': 8, 'from': 43}}, {'op': 'set', 'object': 'Box', 'position': [{'fit': 0.2, 'from': 0.15}, 0.2, {'fit': 0.2, 'from': 0.05}]}]"), lit, &error, &failedAt), qPrintable(error));
+            std::vector<Match::Sight> sights;
+            sights.push_back(sightOf(grainy(traced(thrown ? lit : unlit, {640, 480}, false, 8), 6)));
+            Match::Fitter fitter(lit, 0, open, sights);
+            Match::Values start;
+            QVERIFY2(fitter.begin(&start, &error), qPrintable(error));
+            Match::Part eyes = fitter.only({Match::Fitter::Eyes});
+            eyes.shadows = eyes.farShadows = true, eyes.without = fitter.changing();
+            // Real ones that aren't found yet, as from where it began, are no reason
+            // to do without them where that gets no better.
+            Match::Values with = start;
+            fitter.settle(&with, eyes, 0.3, 1e9);
+            Match::Values without = start;
+            QCOMPARE(fitter.isBetterUnshadowed(&without, with, &eyes, 0.3, 1e9), !thrown);
+            QCOMPARE(eyes.shadows, thrown);
+            if (!thrown)
+                QVERIFY2(fitter.finely(without, eyes).on > 0.85, qPrintable(QString::number(fitter.finely(without, eyes).on)));
+        }
+    }
+
     // One wrong step mustn't set it free of them: a pin pulls no less for being far off.
     void aFarPinPullsNoLess() {
         Match::OpenOps open;
@@ -719,6 +776,155 @@ private slots:
         NEAR(outcome, "Pipe.path[1][1]", 0.7, 0.01);
         NEAR(outcome, "Pipe.path[2][0]", 0.5, 0.01);
         NEAR(outcome, "Pipe.path[2][1]", 0.9, 0.01);
+    }
+
+    // The foot of a bottle turns from edge to edge, so no few of them run alike: it is
+    // looked for as one.
+    void aRoundFootIsFound() {
+        const QByteArray rest = "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [6, 0.1, 6], 'color': '#a09080'},"
+                                "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0], 'shadows': false},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 1.6, 2.2], 'rotation': [-32, 0, 0], 'fov': 36},";
+        const auto tin = [](double foot) { return QString("{'op': 'lathe', 'name': 'Tin', 'profile': [[0, %1], [0.2, %1], [0.2, 0.6], [0, 0.6]], 'segments': 64, 'color': '#3c7a8c'}]").arg(foot).toUtf8(); };
+        Backend photo, scene;
+        QVERIFY(apply(photo, rest + tin(0)) && apply(scene, rest + tin(0.06)));
+        Match::Sight sight = sightOf(grainy(traced(photo, {640, 480}, false, 8), 6));
+        Match::Shapes shapes;
+        const Match::Scene made(PathTrace::SceneCopy::of(scene.objects(), scene.environment()), shapes);
+        Match::View view;
+        QString error;
+        QVERIFY(sight.resolve(scene.objects(), made, &view, &error));
+        const QVector<Match::Edge> edges = made.look(view, 0, 2, 60).edges;
+        QVector<int> its;
+        for (int i = 0; i < int(edges.size()); ++i)
+            if (edges[i].kind == Match::Edge::Outline && scene.objects().at(edges[i].owner).name == "Tin")
+                its << i;
+        std::vector<Match::Pull> pulls(size_t(edges.size()));
+        int feet = 0;
+        for (Match::OwnSide &curve : Match::curvesOf(edges, Match::sidesOf(edges, its))) {
+            double ny = 0;
+            for (const int i : std::as_const(curve.places))
+                ny += edges[i].ny / double(curve.places.size());
+            if (ny < 0.7)
+                continue;
+            ++feet;
+            Match::judgeSide(sight.picture, edges, 32, &pulls, &curve);
+            QVERIFY(curve.led);
+            // 0.06 of 480 pixels that are about 1.77 high there, seen from 32 degrees above.
+            QVERIFY2(std::abs(curve.off - 14) < 3, qPrintable(QString::number(curve.off)));
+        }
+        QCOMPARE(feet, 1);
+    }
+
+    // A thin pole beside where it belongs, its left side on the picture's right one,
+    // lies well as far as that side can tell. Its other side says it doesn't.
+    void aPoleBesideItselfIsLaidOnIt() {
+        const QByteArray rest = "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [6, 0.1, 6], 'color': '#a09080'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 1.2, -0.6], 'scale': [6, 2.6, 0.1], 'color': '#c4ccd4'},"
+                                "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0], 'shadows': false},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0.9, 3], 'rotation': [-5, 0, 0], 'fov': 36},";
+        const auto pole = [](double x, double radius) { return QString("{'op': 'sweep', 'name': 'Pole', 'path': [[%1, 0.3, 0], [%1, 1.1, 0]], 'radius': %2, 'color': '#b04030'}]").arg(x).arg(radius).toUtf8(); };
+        Backend photo, scene;
+        QVERIFY(apply(photo, rest + pole(0, 0.03)) && apply(scene, rest + pole(0.05, 0.02)));
+        Match::Sight sight = sightOf(grainy(traced(photo, {640, 480}, false, 8), 6));
+        Match::Shapes shapes;
+        const Match::Scene made(PathTrace::SceneCopy::of(scene.objects(), scene.environment()), shapes);
+        Match::View view;
+        QString error;
+        QVERIFY(sight.resolve(scene.objects(), made, &view, &error));
+        const QVector<Match::Edge> edges = made.look(view, 0, 1, 120).edges;
+        const auto isPole = [&](int i) { return scene.objects().at(edges[i].owner).name == "Pole" && edges[i].kind == Match::Edge::Outline; };
+        QVector<int> its;
+        for (int i = 0; i < int(edges.size()); ++i)
+            if (isPole(i) && std::abs(edges[i].nx) > 0.95f)
+                its << i;
+        QVERIFY(its.size() >= 20);
+        // A pixel is 1.95 / 480 there: the picture's right side is under the left one, and 9.9 to the left of the right one.
+        for (const bool slips : {false, true}) {
+            std::vector<Match::Pull> pulls(size_t(edges.size()));
+            for (const int i : std::as_const(its))
+                pulls[size_t(i)] = {true, edges[i].nx < 0 ? 0.f : -9.9f, 0};
+            QVector<Match::OwnSide> sides = Match::sidesOf(edges, its);
+            QVector<Match::OwnSide *> all;
+            for (Match::OwnSide &side : sides) {
+                Match::judgeSide(sight.picture, edges, 0, &pulls, &side);
+                all << &side;
+            }
+            const int slipped = Match::settleClaims(edges, all, &pulls, slips ? &sight.picture : nullptr, {edges[its.first()].owner});
+            QCOMPARE(slipped, slips ? 1 : 0);
+            if (slips)
+                for (const int i : std::as_const(its))
+                    QVERIFY2(!pulls[size_t(i)].found || std::abs(pulls[size_t(i)].at - (edges[i].nx < 0 ? 14.8f : -9.9f)) < 2, qPrintable(QString("%1 %2").arg(edges[i].nx).arg(pulls[size_t(i)].at)));
+        }
+        // And from there a fit gets to it, be the pole what it may.
+        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pole'}, {'op': 'sweep', 'name': 'Pole', 'path': [[{'fit': [-0.2, 0.2], 'from': 0.05}, 0.3, 0], [{'fit': [-0.2, 0.2], 'from': 0.05}, 1.1, 0]], 'radius': {'fit': [0.01, 0.05], 'from': 0.02}, 'color': '#b04030'}]", grainy(traced(photo, {640, 480}, false, 8), 6));
+        NEAR(outcome, "Pole.path[0][0]", 0, 0.003);
+        NEAR(outcome, "Pole.radius", 0.03, 0.002);
+    }
+
+    // The edge at a pipe's end is too short to say where it belongs, but its sides
+    // are in the picture as far as the pipe goes and no farther.
+    void anEndIsSoughtAlongItsSides() {
+        const QByteArray rest = "{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [6, 0.1, 6], 'color': '#a09080'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 1.2, -0.6], 'scale': [6, 2.6, 0.1], 'color': '#c4ccd4'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Shelf', 'position': [0, 1.14, -0.5], 'scale': [1.6, 0.03, 0.1], 'color': '#30343c'},"
+                                "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0], 'shadows': false},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0.9, 3], 'rotation': [-5, 0, 0], 'fov': 36}";
+        const auto pipe = [](double top) { return QString(",{'op': 'sweep', 'name': 'Pipe', 'path': [[0.1, 0.3, 0], [0.1, %1, 0]], 'radius': 0.03, 'color': '#b04030'}").arg(top).toUtf8(); };
+        // The pipe's upper end in the scene, sought in a picture of a pipe that goes up to `top`.
+        std::map<double, QImage> photos;
+        const auto sought = [&](double scene, double top, const QByteArray &more, int *count) {
+            Backend made, photo;
+            const bool good = apply(made, "[" + rest + pipe(scene) + more + "]") && apply(photo, "[" + rest + pipe(top) + "]");
+            if (photos.count(top) == 0)
+                photos[top] = grainy(traced(photo, {640, 480}, false, 8), 6);
+            Match::Sight sight = sightOf(photos.at(top));
+            Match::Shapes shapes;
+            const Match::Scene copy(PathTrace::SceneCopy::of(made.objects(), made.environment()), shapes);
+            Match::View view;
+            QString error;
+            *count = good && sight.resolve(made.objects(), copy, &view, &error) ? 0 : -1;
+            double rays = 0;
+            Match::EndPull pull;
+            for (const Match::Scene::End &end : copy.ends(view, 0, copy.look(view, 0, 2, 200), &rays))
+                if (made.objects().at(end.row).name == "Pipe" && end.outY < -0.9)
+                    ++*count, pull = Match::seekEnd(sight.picture, end, 60);
+            return pull;
+        };
+        // 480 pixels are about 1.95 high where it stands. Where it reaches up to the
+        // shelf, the shelf's edges go on past it.
+        int count;
+        for (const auto &[scene, top] : {std::pair{0.9, 0.9}, {0.9, 1.05}, {1.0, 1.05}, {1.04, 0.9}}) {
+            const Match::EndPull pull = sought(scene, top, {}, &count);
+            QCOMPARE(count, 1);
+            QVERIFY2(pull.found && std::abs(pull.off - (top - scene) * 246) < 3, qPrintable(QString("from %1 to %2: %3 %4").arg(scene).arg(top).arg(pull.found).arg(pull.off)));
+        }
+        // One that isn't near isn't made up.
+        QVERIFY(!sought(0.6, 1.05, {}, &count).found);
+        QCOMPARE(count, 1);
+        // What is hidden or cut off is no end.
+        sought(0.9, 0.9, ",{'op': 'add', 'kind': 'cube', 'name': 'Card', 'position': [0.1, 0.9, 0.3], 'scale': [0.3, 0.2, 0.02]}", &count);
+        QCOMPARE(count, 0);
+        sought(2.4, 0.9, {}, &count);
+        QCOMPARE(count, 0);
+        // Nor is where it goes up into something: that is the other thing's edge.
+        sought(0.9, 0.9, ",{'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [0.1, 0.9, 0], 'scale': [0.5, 0.1, 0.061]}", &count);
+        QCOMPARE(count, 0);
+    }
+
+    // Half as long again as it is, with nothing but its end to say so.
+    void aPipesLengthIsFound() {
+        const QByteArray rest = "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [6, 0.1, 6], 'color': '#a09080'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 1.2, -0.6], 'scale': [6, 2.6, 0.1], 'color': '#c4ccd4'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Block', 'position': [-0.7, 0.25, 0], 'scale': [0.5, 0.5, 0.4], 'color': '#40608a'},"
+                                "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0], 'shadows': false},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0.9, 3], 'rotation': [-5, 0, 0], 'fov': 36},"
+                                "{'op': 'sweep', 'name': 'Pipe', 'path': [[0.1, 0.5, 0], [0.5, 0.9, 0]], 'radius': 0.03, 'color': '#b04030'}]";
+        Backend scene;
+        QVERIFY(apply(scene, rest));
+        const QImage photo = grainy(traced(scene, {640, 480}, false, 8), 6);
+        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0.1, 0.5, 0], [{'fit': [0.2, 0.8], 'from': 0.7}, {'fit': [0.6, 1.2], 'from': 1.1}, 0]], 'radius': {'fit': [0.018, 0.051]}, 'color': '#b04030'}]", photo);
+        NEAR(outcome, "Pipe.path[1][0]", 0.5, 0.01);
+        NEAR(outcome, "Pipe.path[1][1]", 0.9, 0.01);
     }
 
     // On one processor a fit once came to rest some way off, where the picture
