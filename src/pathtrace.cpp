@@ -1389,6 +1389,9 @@ private:
         if (!object.bends.isEmpty()) {
             const QVector<int> points = pointsDrawn(object.mesh, triangles);
             for (const QVector<QVector3D> &places : object.bends) {
+                // Each time of a large mesh takes a while.
+                if ((stopped = stopped || isStopped(m_settings.stopped)))
+                    return nullptr;
                 const Mesh bent = bentTo(triangles, points, places);
                 Form::Bend &then = form->bends.emplace_back();
                 for (const QVector3D &point : bent.positions)
@@ -1419,6 +1422,10 @@ private:
             rtcSetGeometryTimeStepCount(geometry, unsigned(steps));
         float *vertices = nullptr;
         for (size_t step = 0; step < steps && (step == 0 || vertices); ++step) {
+            if (steps > 1 && (stopped = stopped || isStopped(m_settings.stopped))) {
+                rtcReleaseGeometry(geometry);
+                return nullptr;
+            }
             std::vector<V3> &points = form.bends.empty() ? form.points : form.bends[step].points;
             vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, unsigned(step), RTC_FORMAT_FLOAT3, 3 * sizeof(float), points.size()));
             for (size_t i = 0; vertices && i < points.size(); ++i)
@@ -1453,6 +1460,10 @@ private:
             rtcSetGeometryTimeStepCount(geometry, unsigned(steps));
         quint32 *firsts = geometry ? static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT, sizeof(quint32), (each - 1) * count)) : nullptr;
         for (size_t step = 0; step < steps && firsts; ++step) {
+            if (steps > 1 && (stopped = stopped || isStopped(m_settings.stopped))) {
+                rtcReleaseGeometry(geometry);
+                return nullptr;
+            }
             auto *points = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, unsigned(step), RTC_FORMAT_FLOAT4, 4 * sizeof(float), held * count));
             if (!points) {
                 firsts = nullptr;
