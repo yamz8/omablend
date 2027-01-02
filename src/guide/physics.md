@@ -34,11 +34,14 @@ keeps that shape as its mesh. It is no animation:
 ```
 
 - Start it just above what it is to lie on and clear of everything; it is cut
-  finer by itself (`detail`). It takes some 10 seconds, more with a high detail.
+  finer by itself (`detail`). It takes a few seconds, 10 or
+  more with a high `detail` (60 and up), which gives finer folds and no more stretch.
 - `pins` keep points where they are: `[[-0.5, 2, 0], [0.5, 2, 0]]` hangs a
   curtain or a flag by its corners.
 - `throughOthers`, `throughCloth` or `throughItself` in the result mean it isn't
-  clean: look closely there, and try a higher `detail` or `thickness`.
+  clean: look closely there, and try a higher `detail` or `thickness`. `stretched`
+  means it is caught on something, as on the point of a cone. Silk that slides
+  off and crumples in a heap may not come to rest: `atRest` is false then.
 - Several `objects` fall together and lie on each other, a napkin on a
   tablecloth: begin with one above the other. What was draped by an operation
   before lies there like any other thing. Linked copies among them get a mesh

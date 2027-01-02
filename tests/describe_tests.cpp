@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 
 #include "backend.h"
+#include "builtinrecipes.h"
 #include "describe.h"
 #include "describeparts.h"
 #include "meshes.h"
@@ -476,6 +477,20 @@ private slots:
     }
 
     // The scene at a frame, the stored scene left as it was.
+    // Of many in the picture it is told that they are, and each by itself only where it is cut.
+    void manyInThePictureAreToldTogether() {
+        QJsonArray objects{item("Eye", "camera", v3(0, 0, 20)), item("Cut", "cube", v3(0, 9, 0), v3(1, 2, 1))};
+        for (int i = 0; i < 9; ++i)
+            objects << item(QString("Box %1").arg(i), "cube", v3(2 * i - 8, 0, 0));
+        const QString text = describeText(describe(objects));
+        const QString sees = text.section("  sees ", 1).section('\n', 0, 0);
+        QVERIFY2(sees.startsWith("9 in full, together x 0.") && sees.contains("Cut [1] partial (x ") && !sees.contains("Box 4"), qPrintable(sees));
+        QJsonArray few;
+        for (int i = 0; i < 5; ++i)
+            few << objects[i];
+        QVERIFY(describeText(describe(few)).contains("Box 1 [3] full (x "));
+    }
+
     void aFrameShowsTheAnimation() {
         QJsonObject cube = item("Mover", "cube", v3(0, 0.5, 0));
         cube.insert("tracks", QJsonArray{QJsonObject{
@@ -600,6 +615,110 @@ private slots:
             QVERIFY(!value.toObject().value("message").toString().isEmpty());
     }
 
+    // A mesh says whether it is a solid and how much it holds, and is told of when
+    // its faces look inward. What has no inside, or is rightly drawn so, isn't.
+    void aMeshInsideOutIsToldOf() {
+        const auto box = [](double low, double high, bool inward, int from = 0) {
+            const QJsonArray corners{v3(low, low, low), v3(high, low, low), v3(high, high, low), v3(low, high, low),
+                                     v3(low, low, high), v3(high, low, high), v3(high, high, high), v3(low, high, high)};
+            QJsonArray faces;
+            for (const QList<int> &face : {QList<int>{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {2, 3, 7, 6}, {1, 2, 6, 5}, {0, 4, 7, 3}}) {
+                QJsonArray points;
+                for (int i = 0; i < 4; ++i)
+                    points << from + face[inward ? 3 - i : i];
+                faces << points;
+            }
+            return QJsonObject{{"vertices", corners}, {"faces", faces}};
+        };
+        const auto both = [](const QJsonObject &a, const QJsonObject &b) {
+            QJsonObject all = a;
+            for (const char *list : {"vertices", "faces"}) {
+                QJsonArray joined = a.value(QLatin1String(list)).toArray();
+                for (const QJsonValue &one : b.value(QLatin1String(list)).toArray())
+                    joined << one;
+                all.insert(QLatin1String(list), joined);
+            }
+            return all;
+        };
+        const auto mesh = [](const char *name, double x, const QJsonObject &shape, const QJsonArray &scale = v3(1, 1, 1)) {
+            return with(item(name, "mesh", v3(x, 0, 0), scale), "mesh", shape);
+        };
+        QJsonObject open = box(0, 1, true);
+        QJsonArray five = open.value("faces").toArray();
+        five.removeLast();
+        open.insert("faces", five);
+        const QJsonObject sheet{{"vertices", QJsonArray{v3(0, 0, 0), v3(1, 0, 0), v3(1, 1, 0.3), v3(0, 1, 0.3)}},
+                                {"faces", QJsonArray{QJsonArray{0, 1, 2, 3}, QJsonArray{3, 2, 1, 0}}}};
+        const QJsonArray objects{
+            mesh("Right", 0, box(0, 1, false), v3(2, 1, 1)),
+            mesh("Wrong", 4, box(0, 1, true)),
+            mesh("Mirrored", 8, box(0, 1, false), v3(-1, 1, 1)),
+            mesh("Wrong and mirrored", 12, box(0, 1, true), v3(-1, 1, 1)),
+            mesh("Open", 16, open),
+            mesh("Hollow", 20, both(box(0, 1, false), box(0.25, 0.75, true, 8))),
+            mesh("Half", 24, both(box(0, 1, false), box(2, 3, true, 8))),
+            mesh("Sheet", 30, sheet),
+        };
+        const QJsonObject d = describe(objects);
+        QStringList told;
+        for (const QJsonValue &value : d.value("warnings").toArray())
+            if (value.toObject().value("code").toString() == "inside-out")
+                told << value.toObject().value("objects").toArray()[0].toObject().value("name").toString();
+        QCOMPARE(told, (QStringList{"Wrong", "Wrong and mirrored", "Half"}));
+        QCOMPARE(named(d, "Half").value("insideOut").toInt(), 1);
+        QVERIFY(named(d, "Right").value("closed").toBool() && !named(d, "Right").contains("insideOut"));
+        QCOMPARE(named(d, "Right").value("volume").toDouble(), 2.0);
+        QCOMPARE(named(d, "Mirrored").value("volume").toDouble(), 1.0);
+        QCOMPARE(named(d, "Hollow").value("volume").toDouble(), 0.875);
+        QVERIFY(!named(d, "Open").value("closed").toBool());
+        QCOMPARE(named(d, "Open").value("looseEdges").toInt(), 4);
+        const QString text = describeText(d);
+        QVERIFY2(text.contains("closed, volume 0.875") && text.contains("open, 4 loose edges"), qPrintable(text));
+        QVERIFY2(text.contains("Wrong [1] is inside out") && text.contains("1 of the 2 pieces of Half [6] is inside out"), qPrintable(text));
+
+        // check says the same of the file, and is well all the same: a warning is no failure.
+        QVERIFY(write("turned.omablend", sceneBytes(objects)));
+        const Result checked = run({"check", "turned.omablend", "--json"});
+        QCOMPARE(checked.code, 0);
+        QVERIFY(checked.out.startsWith("{\n\"ok\": true,\n\"warnings\": ["));
+        QCOMPARE(checked.json().value("warnings").toArray().size(), 3);
+        QVERIFY(run({"check", "turned.omablend"}).out.contains("Wrong [1] is inside out"));
+    }
+
+    // Nothing the program makes itself is inside out.
+    void nothingMadeHereIsInsideOut() {
+        QJsonArray objects;
+        int at = 0;
+        const QJsonArray modifiers{
+            QJsonArray{}, QJsonArray{QJsonObject{{"type", "mirror"}, {"axes", QJsonArray{true, true, true}}}},
+            QJsonArray{QJsonObject{{"type", "subdivision"}, {"levels", 2}}}, QJsonArray{QJsonObject{{"type", "bevel"}, {"width", 0.05}, {"segments", 3}}},
+            QJsonArray{QJsonObject{{"type", "solidify"}, {"thickness", 0.05}}}, QJsonArray{QJsonObject{{"type", "solidify"}, {"thickness", 0.05}, {"side", 1}}},
+            QJsonArray{QJsonObject{{"type", "array"}, {"count", 3}, {"offset", v3(0.5, 0, 0)}}}};
+        for (const char *kind : {"cube", "sphere", "cylinder", "cone", "torus", "plane"})
+            for (const QJsonValue &stack : modifiers) {
+                ++at;
+                objects << with(item(QString("Thing %1").arg(at), kind, v3(4 * at, 0, 0)), "modifiers", stack);
+            }
+        QVERIFY(write("made.omablend", sceneBytes(objects)));
+        QByteArray ops = "[{'op': 'lathe', 'name': 'Down', 'profile': [[0, 1], [0.3, 1], [0.5, 0], [0, 0]]},"
+                         "{'op': 'lathe', 'name': 'Up', 'profile': [[0, 0], [0.5, 0], [0.3, 1], [0, 1]]},"
+                         "{'op': 'lathe', 'name': 'Shell', 'profile': [[0.1, 0], [0.5, 1]], 'thickness': 0.02},"
+                         "{'op': 'extrude', 'name': 'One way', 'outline': [[0, 0], [1, 0], [1, 1], [0, 1]], 'holes': [[[0.2, 0.2], [0.4, 0.2], [0.4, 0.4]]]},"
+                         "{'op': 'extrude', 'name': 'The other', 'outline': [[0, 1], [1, 1], [1, 0], [0, 0]], 'holes': [[[0.4, 0.4], [0.4, 0.2], [0.2, 0.2]]]},"
+                         "{'op': 'curve', 'name': 'Pipe', 'points': [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]], 'radius': 0.1},"
+                         "{'op': 'text', 'name': 'Word', 'string': 'Bog 80'},"
+                         "{'op': 'blend', 'name': 'Body', 'parts': [{'name': 'a', 'ball': 0.5}, {'name': 'b', 'ball': 0.3, 'at': [0.5, 0.2, 0]}]}";
+        for (const QString &name : builtinrecipes::names())
+            ops += ", {'op': 'add', 'kind': 'cube', 'name': '" + name.toUtf8() + "', 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:" + name.toUtf8() + "'}]}";
+        ops += "]";
+        QVERIFY(write("ops.json", ops.replace('\'', '"')));
+        const Result made = run({"edit", "made.omablend", "--ops", "ops.json"});
+        QVERIFY2(made.code == 0, made.err.constData());
+        const Result checked = run({"check", "made.omablend", "--json"});
+        QVERIFY(checked.json().value("objects").toArray().size() > 42 + 20);
+        QCOMPARE(checked.json().value("warnings").toArray(), QJsonArray());
+    }
+
     // Every key agentcommands.h promises, at every level, for a scene with
     // a mesh, a light and a camera.
     void theJsonHasEveryKeyTheContractLists() {
@@ -697,6 +816,8 @@ private slots:
         QVERIFY2(floats.contains("Post 41") && !floats.contains("Post 40"), floats.constData());
         const Result whole = run({"describe", "many.omablend", "--json"});
         QCOMPARE(whole.json().value("objects").toArray().size(), 121);
+        // An object to a line, so that its first lines say something.
+        QVERIFY(whole.out.startsWith("{\n\"file\": ") && whole.out.count('\n') < 400);
         QVERIFY(whole.json().contains("reading"));
         QCOMPARE(run({"describe", "many.omablend", "--list", "flots"}).code, 1);
         QCOMPARE(run({"describe", "many.omablend", "--brief", "--all"}).code, 1);

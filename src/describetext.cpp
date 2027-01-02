@@ -269,6 +269,12 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                                  c.value("renders").toBool() ? "  renders" : "");
             }
         }
+        // A primitive, a curve and a text are what they are; a mesh that was given or cut may have come out with a gap.
+        if (o.value("kind").toString() == "mesh" && o.contains("closed") && !o.contains("curve") && !o.contains("blend")) {
+            const qint64 loose = o.value("looseEdges").toInteger();
+            line += o.value("closed").toBool() ? QString("  closed, volume %1").arg(QString::number(o.value("volume").toDouble(), 'g', 5))
+                                               : QString("  open, %1 loose edge%2").arg(loose).arg(loose == 1 ? "" : "s");
+        }
         const QString view = o.value("inCameraView").toString();
         if (view == "partial")
             line += "  partly in view";
@@ -514,13 +520,27 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
     if (d.value("camera").isObject()) {
         const QJsonObject c = d.value("camera").toObject();
         QStringList seen;
-        for (const QJsonValue &value : c.value("sees").toArray()) {
+        // Where each of many is in the picture is seldom asked; that they are all in it, and where they are together, is.
+        constexpr int toldOneByOne = 6;
+        int whole = 0;
+        double low[2] = {1, 1}, high[2] = {0, 0};
+        const QJsonArray sees = c.value("sees").toArray();
+        for (const QJsonValue &value : sees) {
             const QJsonObject s = value.toObject();
             const QJsonArray lo = s.value("screen").toObject().value("min").toArray(), hi = s.value("screen").toObject().value("max").toArray();
+            if (sees.size() > toldOneByOne && s.value("view").toString() == "full") {
+                ++whole;
+                for (int i = 0; i < 2; ++i)
+                    low[i] = std::min(low[i], lo[i].toDouble()), high[i] = std::max(high[i], hi[i].toDouble());
+                continue;
+            }
             seen << QString("%1 %2 (x %3-%4, y %5-%6)")
                         .arg(refText(s), s.value("view").toString(), num(lo[0].toDouble()), num(hi[0].toDouble()),
                              num(lo[1].toDouble()), num(hi[1].toDouble()));
         }
+        if (whole > 0)
+            seen.prepend(QString("%1 in full, together x %2-%3, y %4-%5 (--list view has each)")
+                             .arg(whole == sees.size() ? QString("all %1").arg(whole) : QString::number(whole), num(low[0]), num(high[0]), num(low[1]), num(high[1])));
         lines << QString("camera %1 at %2 looking %3, %4 (%5 across)")
                      .arg(refText(c), vecText(c.value("position")), vecText(c.value("direction")),
                           lensText(c), num(c.value(c.contains("height") ? "width" : "horizontalFieldOfView").toDouble()));

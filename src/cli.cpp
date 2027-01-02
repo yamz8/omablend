@@ -23,6 +23,8 @@
 #include "backend.h"
 #include "environment.h"
 #include "envprobe.h"
+#include "describe.h"
+#include "jsonlines.h"
 #include "gltfexport.h"
 #include "objexport.h"
 #include "objimport.h"
@@ -381,13 +383,15 @@ int check(const QStringList &arguments) {
                 entry.insert("tracks", tracksJson(object.tracks));
             objects << entry;
         }
-        print({{"ok", true},
+        // Whether it is well comes first, for who reads no further.
+        const QStringList verdict{"ok", "warnings", "missingImages", "file", "version"};
+        fputs(jsonLines({{"ok", true},
                {"file", backend.filePath()},
                {"version", sceneVersion},
                {"objects", objects},
                {"collections", collectionsToJson(backend.collections())},
                {"rules", rulesReport(SceneState::of(backend))},
-               {"warnings", QJsonArray::fromStringList(leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()))},
+               {"warnings", QJsonArray::fromStringList(leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()) + insideOutMeshes(backend.storedObjects()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
@@ -402,7 +406,7 @@ int check(const QStringList &arguments) {
                                          {"fps", timing.fps},
                                          {"animatedObjects", animatedObjects},
                                          {"keys", keys}}},
-               {"environment", EnvironmentFile::describe(backend.environment())}});
+               {"environment", EnvironmentFile::describe(backend.environment())}}, verdict).constData(), stdout);
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
@@ -513,7 +517,7 @@ int check(const QStringList &arguments) {
     // is drawn without it.
     for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))
         print(stdout, "  warning: " + missing + "; it is drawn without it.");
-    for (const QString &unknown : leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()))
+    for (const QString &unknown : leftOutForRoom(backend.storedObjects()) + unknownFields(backend.storedObjects(), backend.extraFields()) + insideOutMeshes(backend.storedObjects()))
         print(stdout, "  warning: " + unknown);
     return 0;
 }
@@ -1523,17 +1527,33 @@ int guide(const QStringList &arguments) {
     }
     if (wanted == QStringList{"all"})
         wanted = topics;
-    for (const QString &topic : std::as_const(wanted))
-        if (!topics.contains(topic))
-            return fail(QString("There is no topic \"%1\". There are: %2.").arg(topic, topics.join(", ")));
+    // A word for what a topic is about finds it, and one that finds none doesn't keep
+    // back the others, which would have to be asked for again.
+    static const QHash<QString, QString> about{
+        {"cloth", "physics"}, {"drape", "physics"}, {"simulate", "physics"}, {"simulation", "physics"}, {"fabric", "physics"}, {"fur", "hair"}, {"grass", "hair"},
+        {"camera", "lights"}, {"cameras", "lights"}, {"light", "lights"}, {"lighting", "lights"}, {"texture", "materials"}, {"textures", "materials"}, {"material", "materials"},
+        {"uv", "modifiers"}, {"modifier", "modifiers"}, {"boolean", "operations"}, {"edit", "operations"}, {"collections", "operations"}, {"mesh", "file"}, {"format", "file"}, {"check", "file"}, {"json", "file"},
+        {"bones", "characters"}, {"skin", "characters"}, {"rig", "characters"}, {"rigging", "characters"}, {"walk", "characters"}, {"pose", "characters"}, {"keys", "animation"}, {"key", "animation"}, {"motion", "animation"},
+        {"formula", "formulas"}, {"drive", "formulas"}, {"recipe", "recipes"}, {"environment", "picture"}, {"sky", "picture"}, {"exposure", "picture"}, {"video", "render"}, {"traced", "render"}, {"variant", "variants"}};
+    QStringList unknown;
+    for (QString &topic : wanted) {
+        if (topics.contains(topic))
+            continue;
+        if (const QString meant = about.value(topic.toLower()); !meant.isEmpty())
+            topic = meant;
+        else
+            unknown << QString("There is no topic \"%1\".").arg(topic);
+    }
     wanted.removeDuplicates();
+    wanted.removeIf([&](const QString &topic) { return !topics.contains(topic); });
     for (qsizetype i = 0; i < wanted.size(); ++i) {
         QFile file(":/guide/" + wanted[i] + ".md");
         if (!file.open(QIODevice::ReadOnly))
             return fail("This build of omablend has no guide bundled.");
         fputs((i ? "\n" : "") + file.readAll(), stdout);
     }
-    return 0;
+    fflush(stdout);
+    return unknown.isEmpty() ? 0 : fail(QString("%1 There are: %2.").arg(unknown.join(" "), topics.join(", ")));
 }
 
 // As Hype does: one shared copy, linked into Claude Code, found directly by Codex.

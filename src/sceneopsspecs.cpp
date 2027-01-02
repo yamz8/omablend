@@ -107,7 +107,7 @@ const QVector<OpSpec> &specs() {
         add += ends;
         add += {
             {"parent", Type::Ref, 0, 0, "link it to a parent"},
-            {"collection", Type::Group, 0, 0, "the collection it goes in"},
+            {"collection", Type::Group, 0, 0, "the collection it goes in, made if there is none"},
             {"mesh", Type::Mesh, 0, 0, "kind mesh: {\"vertices\": [[x,y,z], ...], \"faces\": [[0,1,2,3], ...]}"},
             {"modifiers", Type::Modifiers, 0, 0, "[{\"type\": \"array\", \"count\": 2, \"offset\": [x,y,z]}, ...] as modifier takes them"},
         };
@@ -228,7 +228,7 @@ const QVector<OpSpec> &specs() {
                        {"rotation", Type::Vec3, 0, 0, "degrees, about the file's origin"},
                        {"scale", Type::Number, 0.000001, 1000000, "default 1; a file in millimetres is 0.001"},
                        {"parent", Type::Ref, 0, 0, "link all of them to a parent; those the file has under one of its own stay there"},
-                       {"collection", Type::Group, 0, 0, "the collection they go in"}},
+                       {"collection", Type::Group, 0, 0, "the collection they go in, made if there is none"}},
                       "{\"op\": \"import\", \"file\": \"chair.glb\", \"position\": [1, 0, 0]}"};
         ops << OpSpec{"bevel", "Cut edges back, flat or rounded; a little of it makes hard shapes look real.",
                       {objectField(), objectsField(),
@@ -379,7 +379,7 @@ const QVector<OpSpec> &specs() {
         set += {
             {"name", Type::Text, 0, 0, "one object only"},
             {"parent", Type::RefOrNull, 0, 0, "link to a parent, or null to unlink"},
-            {"collection", Type::GroupOrNull, 0, 0, "put in a collection, or null to take out"},
+            {"collection", Type::GroupOrNull, 0, 0, "put in a collection, made if there is none, or null to take out"},
         };
         ops << OpSpec{"set", "Change objects; move, rotate and scaleBy are relative.", set,
                       "{\"op\": \"set\", \"objects\": [\"Leg\", 3], \"move\": [0, 0.5, 0], \"color\": \"#333333\"}"};
@@ -520,7 +520,7 @@ const QVector<OpSpec> &specs() {
                         "required: name and tail of each, head unless it goes on from its parent's tail, parent by name, and roll about its length"},
                        {"mirror", Type::True, 0, 0, "a .R across x = 0 for every .L that has none, and the other way"},
                        {"parent", Type::Ref, 0, 0, "what those without a parent of their own hang from"},
-                       {"collection", Type::Group, 0, 0, "the collection they go in"}},
+                       {"collection", Type::Group, 0, 0, "the collection they go in, made if there is none"}},
                       "{\"op\": \"skeleton\", \"mirror\": true, \"bones\": [{\"name\": \"Hips\", \"head\": [0, 1, 0], \"tail\": [0, 1.15, 0]}, "
                       "{\"name\": \"Thigh.L\", \"parent\": \"Hips\", \"head\": [0.1, 1, 0], \"tail\": [0.1, 0.52, 0.02]}, "
                       "{\"name\": \"Shin.L\", \"parent\": \"Thigh.L\", \"tail\": [0.1, 0.08, 0]}]}"};
@@ -1037,6 +1037,7 @@ static QString operationFor(const QString &name) {
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
         {"metaball", "blend"}, {"metaballs", "blend"}, {"smoothunion", "blend"}, {"fillet", "blend"}, {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"terrain", "ground"}, {"footplant", "ground"}, {"walkcycle", "walk"}, {"gait", "walk"}, {"trot", "walk"}, {"run", "walk"}, {"step", "walk"}, {"steps", "walk"}, {"plant", "ground"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
+        {"channel", "key"}, {"channels", "key"}, {"keys", "key"}, {"keyframes", "key"}, {"ease", "key"}, {"uv", "unwrap"}, {"uvs", "unwrap"}, {"vary", "add"}, {"shading", "add"}, {"merge", "boolean"}, {"profile", "lathe"}, {"outline", "extrude"}, {"weights", "skin"}, {"armature", "skeleton"}, {"rig", "skeleton"}, {"fabric", "cloth"},
         {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"sparks", "particles"}, {"rain", "particles"}, {"snow", "particles"}, {"dust", "particles"}, {"smoke", "particles"},
         {"panel", "inset"}, {"panels", "inset"}, {"tile", "inset"}, {"tiles", "inset"}, {"windows", "inset"}, {"insetfaces", "inset"}, {"individual", "inset"}, {"raise", "inset"}, {"extrudeindividual", "extrudeFaces"},
         {"grid", "divide"}, {"subdivide", "divide"}, {"split", "divide"}, {"mask", "paint"}, {"assign", "paint"}, {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
@@ -1057,8 +1058,11 @@ QString opsReference(const QStringList &parts, QString *error) {
         }
         if (!names.contains(part)) {
             // One wrong name doesn't keep back the rest, which would have to be asked for again.
+            static const QStringList commands{"bake", "check", "describe", "diff", "export", "look", "match", "variant"};
             const QString meant = operationFor(part);
-            if (meant.isEmpty())
+            if (commands.contains(part))
+                said << QString("%1 is no operation and a command of its own: omablend %2 --help, omablend guide.").arg(quoted(part), part);
+            else if (meant.isEmpty())
                 unknown << QString("There is no operation %1.%2").arg(quoted(part), didYouMean(part, names));
             else if (!parts.contains(meant))
                 said << QString("There is no operation %1: this is for %2.\n").arg(quoted(part), meant) + opLines(*specFor(meant)).join("\n");
@@ -1068,7 +1072,8 @@ QString opsReference(const QStringList &parts, QString *error) {
     }
     said.removeDuplicates();
     if (!unknown.isEmpty())
-        *error = unknown.join(" ") + " --ops-help takes " + names.join(", ") + ".";
+        *error = unknown.join(" ") + (std::all_of(unknown.cbegin(), unknown.cend(), [](const QString &one) { return one.contains("Did you mean"); })
+                                          ? QString(" --ops-help alone lists them all.") : " --ops-help takes " + names.join(", ") + ".");
     return said.join("\n\n");
 }
 

@@ -157,6 +157,7 @@ walk:
  {"op": "add", "kind": "cube", "name": "Step 2", "position": [2.15, 0.12, 0], "scale": [0.5, 0.24, 1.6]},
  {"op": "add", "kind": "cube", "name": "Step 3", "position": [3.4, 0.18, 0], "scale": [2, 0.36, 1.6]},
  {"op": "add", "kind": "plane", "name": "Floor", "scale": [12, 1, 8]},
+ {"op": "scene", "first": 1, "last": 192},
  {"op": "walk", "object": "Body", "points": [[3.1, 0]], "speed": 0.45, "stride": 1},
  {"op": "ground", "objects": ["Step.HL", "Step.HR", "Step.FL", "Step.FR"], "on": ["Step 1", "Step 2", "Step 3", "Floor"], "stride": 10}]
 ```

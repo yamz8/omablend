@@ -417,7 +417,7 @@ private slots:
         Scene scene;
         QVERIFY(blocks.size() >= 7 && blocks[1].startsWith("json") && blocks[3].startsWith("json") && blocks[5].startsWith("json"));
         QVERIFY2(scene.apply(ops(blocks[1].mid(4))), qPrintable(scene.error));
-        QVERIFY2(scene.apply(ops(blocks[5].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
+        QVERIFY2(scene.apply(ops(blocks[6].mid(4)) + ops("[{'op': 'scene', 'first': 1, 'last': 25, 'fps': 24}]")), qPrintable(scene.error));
         QVERIFY(scene.at("Step.L", 25).position.y() > scene.at("Step.L", 1).position.y() + 0.1f);
         QVERIFY2(kinds(scene).isEmpty(), said(scene));
         Scene goes;

@@ -25,10 +25,10 @@ several in one call, and not before.
 
 ## The loop
 
-1. Ask for the fields of the operations you will use, all in one call:
-   `omablend edit --ops-help add lathe modifier`. `omablend edit --ops-help`
-   alone lists every operation in a line each. Send nothing long to your screen:
-   what a shell can't show at once costs another call.
+1. The fields below are enough for most scenes. Only for others ask, all in one
+   call: `omablend edit --ops-help curve hair`. `omablend edit --ops-help` alone
+   lists every operation in a line each. Send nothing long to your screen: what
+   a shell can't show at once costs another call.
 2. Build the whole scene in one `edit`, from a script when there are numbers to
    work out. It is all or nothing: an error names the operation, counted from 0,
    and nothing is written.
@@ -39,7 +39,8 @@ omablend edit scene.omablend --new --ops ops.json &&
 omablend describe scene.omablend && omablend look scene.omablend sheet.png
 ```
 
-4. Mend what is wrong with another `edit` (without `--new`), and check again.
+4. Mend what is wrong with another `edit` (without `--new`), and check again. To
+   build your own scene anew from a changed script, give `--replace` for `--new`.
 
 ```json
 [
@@ -56,6 +57,24 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 ]
 ```
 
+## Fields
+
+- All objects: `name`, `position`, `rotation`, `scale` (a number or three),
+  `parent`, `collection` (made when there is none), `visible`.
+- `add`: `kind` is cube, sphere, cylinder, cone, torus, plane, mesh, sun, point,
+  spot, area, camera or bone. A mesh takes `"mesh": {"vertices": [[x, y, z], ...],
+  "faces": [[0, 1, 2, 3], ...]}`, a face's points counter-clockwise seen from
+  outside. A camera takes `fov` (up and down, 50), a light `color` and `shadows`.
+- `lathe`: `profile` of `[radius, height]`, `segments` (32), `degrees`, `thickness`
+  for an open shell. `extrude`: `outline` of `[x, y]`, `holes` (a list of outlines),
+  `depth` along Z, half to each side; `"rotation": [-90, 0, 0]` lays it flat, its y to
+  the back. Both take every field of `add`.
+- `boolean`: `object`, `with` (a list, removed after), `how`: difference, union or intersection.
+- `set`, `remove`, `duplicate` (`count`, `offset`, `linked`): `object` or `objects`.
+- `key` starts a movement: `object`, `channel` (position, rotation, scale, color, visible, ...),
+  `"keys": [{"frame": 1, "value": [0, 1, 0], "ease": "linear"}, ...]`.
+- `scene`: `width`, `height`, `first`, `last`, `fps`, `camera`, `background`, `exposure`.
+
 ## Naming and placing
 
 - An object is named by its name when only one has it, its index, or `"#id"`.
@@ -67,8 +86,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - `lookAt` turns a camera or a light to a point or an object. They look along
   their own -Z.
 - A rotation `[x, y, z]` turns about the scene's axes: Z first, then X, then Y.
-- `set` changes what is there: any field, or `move`, `rotate` and `scaleBy` from
-  where it is. A `parent` carries its children along.
+- `set` takes any field, or `move`, `rotate` and `scaleBy` from where it is. A
+  `parent` carries its children along.
 - For an existing scene, `describe` it first, and change only what was asked.
 
 ## Which operation
@@ -82,31 +101,28 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - Holes and cuts: `boolean`, both solid, the cutter passing a little beyond the
   surface; `"live": true` when it may move later.
 - Many of one thing: `duplicate` with `"linked": true`, or an `array` modifier.
-- Rows, stairs, fences, books, scattered things, whole furniture: a `recipe`,
-  a shape made from numbers. `omablend recipe` lists those there are,
-  and `omablend recipe stairs sofa` what those take.
+- Rows, stairs, fences, books, scattered things, whole furniture: a `recipe`, a
+  shape made from numbers. `omablend recipe` lists them, `omablend recipe stairs
+  sofa` says what those take.
 - A title whose letters come in one by one: a `text` with the recipe
   `builtin:letters` as a modifier (guide `recipes`).
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
-- Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
+- Smooth but for some edges: `"shading": "smooth"` and `sharpen`.
 - Two colours on one thing: `paint` gives some faces a material of their own, by
   side, number or place (`{"where": "y > 2 and up > 0.7"}`, `near`, `inside`).
 - Panels, tiles, keys, rows of windows: `divide`, then `inset` with `each` and `depth`,
   or the recipe `builtin:panels`.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
-  `drive`. What goes by where another object is (a piston, a door, a needle, a
-  focus): their `reads`.
+  `drive`. What goes by where another object is (a piston, a needle): their `reads`.
 - Materials are fields of `add` and `set`: `color`, `metallic`, `roughness`,
   `emission`, `transmission` (1 is glass), `clearcoat`, `texture`
   (`{"image": "builtin:wood"}`).
 - Anything that walks, on two legs, four or more, and up stairs: bones, then `walk`
   and `ground`, which plan every step (guide `characters`). Don't work steps out yourself.
-- Movement: `key` starts it, a `channel` with `keys` of `frame`, `value` and
-  `ease`. `linear` for what turns evenly, `through` to pass keys without
-  stopping; left out, it stops at each. For a timing of your own, `ease` is a
-  curve of four numbers as in CSS, `[0.7, 0, 0.1, 1]` (guide `animation`). `scene` sets `first`, `last` and `fps`.
-- Group more than a dozen objects with `collection`, so that the person finds
-  their way.
+- Movement: `key`. `ease` is `linear` for what turns evenly, `through` to pass keys
+  without stopping; left out, it stops at each. Or four numbers, as a curve in CSS:
+  `[0.7, 0, 0.1, 1]` (guide `animation`).
+- Group more than a dozen objects by `collection`, so that the person finds their way.
 
 ## Light
 
@@ -122,7 +138,8 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
 - `describe` gives sizes, places and what touches what. "floats 0.03 above
   Floor", "sunk 0.015 into Floor" and "0.015 short of Seat above" say by how much
   to move a thing. "overlap A and B, 0.1 deep" may be meant, or a mistake. A thing
-  on a wall "floats" rightly. `--frame N` for a moment of an animation,
+  on a wall "floats" rightly. A mesh is "closed, volume 0.53" or "open, 12 loose
+  edges", and is told of when it is inside out. `--frame N` for a moment of an animation,
   and `--frames` for all of it: what moves, touches and overlaps, and when.
 - After animating anything, `describe scene.omablend --motion`: feet that slide,
   jumps, stops, what goes into what, what hangs in the air, joints that cave in,
@@ -133,8 +150,8 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
   little each.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
-  reads it: it is long. A command that fails with `--json` prints
-  `{"ok": false, "error": "..."}` on stdout, the same words as on stderr, and exits 1.
+  reads it: it is long. A command exits 1 when it couldn't do its work, never for a
+  warning, and then prints `{"ok": false, "error": "..."}` on stdout with `--json`.
 - `look` draws the front, right, top, a three-quarter view and the camera's, with
   each object's index. `--object Name` looks closer, `--frame N` at a moment.
 - `render scene.omablend out.png --size 960x540` is the finished picture.
@@ -160,8 +177,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `operations`: what `--ops-help` leaves out about each operation, and `edit`'s options
 - `modifiers`: mirror, array, subdivision, boolean, bevel, solidify; attributes
 - `materials`: textures, and several materials on one object
-- `vary`: surfaces that change by formulas, among them `edge(0.05)` for worn edges and `hollow(0.1)` for dirt in corners. The traced render runs them; the quick one and the window look up pictures, and `describe` says when a scene's pictures don't fit
-- `hair`: fur, hair, grass, brushes: what grows on a surface, in colours of its own; `wind` has it sway; USD takes it along, `.glb` and `.obj` don't
+- `vary`: surfaces that change by formulas: worn edges, dirt in corners, stripes, bumps
+- `hair`: fur, hair, grass, brushes: what grows on a surface, and sways in the wind
 - `particles`: sparks, rain, snow, dust, embers, confetti, leaves, smoke, swarms
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows
@@ -184,8 +201,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `diff`: what changed between two versions
 - `variants`: trying ideas on copies, and taking what is good
 - `person`: working on a scene that is open in the window
-- `import`: glTF, FBX, USD and OBJ in. An OBJ's `s` groups are read when it has no normals
+- `import`: glTF, FBX, USD and OBJ in
 - `bake`: an object's look, or a more detailed one's, as pictures on a light
   one, for games and other programs
-- `export`: OBJ, glTF, USD and STL out, and what each leaves out. OBJ writes `s` groups for the same split as its normals
+- `export`: OBJ, glTF, USD and STL out, and what each leaves out
 - `file`: the scene file itself, and `check`

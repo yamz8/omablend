@@ -85,6 +85,7 @@ void joinHollows(Form &form, const QVector<Box> &boxes) {
         }
         (volume < 0 ? hollows : solids) << p;
         form.pieces[p].inward = volume < 0;
+        form.pieces[p].volume = volume / 6;
     }
     // One that faces inwards all over is inside out, and has no hollows for that.
     if (solids.isEmpty())
@@ -104,10 +105,42 @@ void joinHollows(Form &form, const QVector<Box> &boxes) {
         Piece &solid = form.pieces[around];
         solid.faces << wall.faces;
         solid.triangles += wall.triangles;
+        solid.volume += wall.volume;
         solid.plain = false;
         wall.wall = true;
         wall.closed = wall.plain = false;
     }
+}
+
+// Whether a closed piece that holds less than nothing is inside out. Two sheets
+// back to back hold nothing, give or take a rounding, and a skin that passes
+// through itself may hold less than nothing and still look outward all round; so
+// its outermost places are asked as well, one each way along each axis.
+bool looksInward(const PolyMesh &mesh, const Piece &piece, const Box &box) {
+    double area = 0;
+    double steepest[6] = {}; // How much the outermost face there looks outward, by the axis.
+    for (int f : piece.faces) {
+        const Face face = mesh.faces[f];
+        QVector3D normal;
+        for (int c = 1; c + 1 < face.size(); ++c)
+            normal += QVector3D::crossProduct(mesh.vertices[face[c]] - mesh.vertices[face[0]], mesh.vertices[face[c + 1]] - mesh.vertices[face[0]]);
+        const float length = normal.length();
+        if (!(length > 0))
+            continue;
+        area += length / 2;
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int end = 0; end < 2; ++end) {
+                const float outermost = end ? box.max[axis] : box.min[axis];
+                if (std::none_of(face.begin(), face.end(), [&](int v) { return mesh.vertices[v][axis] == outermost; }))
+                    continue;
+                const double outward = double(normal[axis] / length) * (end ? 1 : -1);
+                if (std::abs(outward) > std::abs(steepest[2 * axis + end]))
+                    steepest[2 * axis + end] = outward;
+            }
+        }
+    }
+    const auto inward = std::count_if(std::begin(steepest), std::end(steepest), [](double outward) { return outward < 0; });
+    return inward > 3 && -piece.volume > 1e-5 * area * std::sqrt(area);
 }
 
 // The pieces of a mesh: vertices joined by sharing a face. Numbered in the
@@ -196,6 +229,10 @@ std::shared_ptr<const Form> formOfMesh(const PolyMesh &mesh) {
             piece.seams = {};
     }
     joinHollows(*form, boxes);
+    for (int p = 0; p < pieces; ++p)
+        if (Piece &piece = form->pieces[p]; piece.closed && piece.inward)
+            piece.insideOut = looksInward(form->mesh, piece, boxes[p]);
+    form->measured = true;
     return form;
 }
 
@@ -363,12 +400,6 @@ std::shared_ptr<const Form> formOfLetters(const PolyMesh &mesh) {
     return form;
 }
 
-std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
-    if (std::shared_ptr<const Form> letters = formOfLetters(mesh))
-        return letters;
-    return formOfMesh(mesh);
-}
-
 // Whether a closed piece is its own hull: each two faces that share an edge lean
 // away from each other all the way round.
 bool bendsNowhereInwards(const PolyMesh &mesh, const Piece &piece, bool inward, float longest) {
@@ -534,6 +565,34 @@ void place(Shape &shape, const SceneObject &object) {
 } // namespace
 
 namespace describing {
+
+std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
+    if (std::shared_ptr<const Form> letters = formOfLetters(mesh))
+        return letters;
+    return formOfMesh(mesh);
+}
+
+Soundness soundnessOf(const Form &form) {
+    Soundness sound;
+    for (const Piece &piece : form.pieces) {
+        if (piece.wall)
+            continue;
+        ++sound.pieces;
+        sound.insideOut += piece.insideOut;
+        sound.looseEdges += piece.rim.size();
+        sound.volume += piece.volume;
+    }
+    return sound;
+}
+
+QString insideOutText(const QString &object, const Soundness &sound) {
+    if (sound.insideOut == 0)
+        return {};
+    const bool all = sound.insideOut == sound.pieces;
+    return QString("%1 inside out: seen from outside, the points of its faces go clockwise. A boolean, an export and other programs take its inside for "
+                   "its outside. Give each face its points in the opposite order.")
+        .arg(all ? object + " is" : QString("%1 of the %2 pieces of %3 %4").arg(sound.insideOut).arg(sound.pieces).arg(object, sound.insideOut == 1 ? "is" : "are"));
+}
 
 PartsByPlace::PartsByPlace(const QVector<Part> &parts) : m_order(size_t(parts.size())) {
     std::iota(m_order.begin(), m_order.end(), 0);
@@ -807,3 +866,22 @@ QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> 
 }
 
 } // namespace describing
+
+QStringList insideOutMeshes(const QVector<SceneObject> &stored) {
+    QStringList said;
+    // Hundreds of copies may share one mesh, which is looked at once. Held here, so
+    // that no other can come to stand where it was.
+    QHash<const void *, QVector<std::pair<PolyMesh, Soundness>>> known;
+    for (int row = 0; row < stored.size(); ++row) {
+        if (!stored[row].hasMesh())
+            continue;
+        const PolyMesh mesh = evaluatedMesh(stored[row]);
+        QVector<std::pair<PolyMesh, Soundness>> &here = known[mesh.vertices.constData()];
+        auto found = std::find_if(here.cbegin(), here.cend(), [&](const auto &one) { return one.first.faces.isSameAs(mesh.faces); });
+        if (found == here.cend())
+            found = here.insert(here.cend(), {mesh, soundnessOf(*formOf(mesh))});
+        if (const QString text = insideOutText(QString("%1 [%2]").arg(stored[row].name).arg(row), found->second); !text.isEmpty())
+            said << text;
+    }
+    return said;
+}
