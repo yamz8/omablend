@@ -227,6 +227,7 @@ void SculptTool::sync() {
             const PolyMesh sized = as.sized(m_from);
             m_sculptor = std::make_unique<Sculptor>(sized, as.inward());
             m_sculptor->setMask(mask);
+            m_sculptor->ready();
             // To two figures, as it is there to be read and changed.
             const double usual = double(usualRemeshSize(sized)), figure = std::pow(10, std::floor(std::log10(std::max(usual, 1e-9))) - 1);
             m_usualSize = std::round(usual / figure) * figure;
@@ -484,9 +485,10 @@ void SculptTool::drawRing() {
         const float radius = m_stroking ? m_stroke.radius : float(m_size * m_camera->unitsPerPixel(as.pointOut(hit.at)));
         const QVector3D side = unitVector(QVector3D::crossProduct(hit.normal, std::abs(hit.normal.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(1, 0, 0)));
         const QVector3D up = QVector3D::crossProduct(hit.normal, side);
+        Sculptor::Hit edge;
         for (int i = 0; i <= steps; ++i) {
             const double turn = 2 * M_PI * (i % steps) / steps;
-            const Sculptor::Hit edge = m_sculptor->nearest(hit.at + (side * float(std::cos(turn)) + up * float(std::sin(turn))) * radius);
+            edge = m_sculptor->nearest(hit.at + (side * float(std::cos(turn)) + up * float(std::sin(turn))) * radius, edge);
             bool ahead = false;
             const QPointF at = m_camera->project(as.pointOut(m_sculptor->shownAt(edge)), &ahead);
             if (ahead)

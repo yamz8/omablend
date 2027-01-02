@@ -18,6 +18,22 @@ public:
     // another; they stay with the corners as those move.
     bool update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs = {});
     const Mesh &drawn() const { return m_drawn; }
+    // Makes what the first move would otherwise have to wait for.
+    void ready() {
+        m_mesh.vertices.detach();
+        m_drawn.indices.detach();
+        // With room for the positions that are made where a surface is creased.
+        const qsizetype room = m_drawn.positions.size() + m_drawn.positions.size() / 16 + 1000;
+        for (QVector<QVector3D> *each : {&m_drawn.positions, &m_drawn.normals, &m_drawn.tangents, &m_drawn.binormals})
+            if (!each->isEmpty())
+                each->reserve(room);
+        if (!m_drawn.texcoords.isEmpty())
+            m_drawn.texcoords.reserve(room);
+        m_nextOf.reserve(size_t(room));
+        m_vertexOf.reserve(size_t(room));
+        m_faceSeen.resize(size_t(m_mesh.faces.size()));
+        m_vertexSeen.resize(size_t(m_mesh.vertices.size()));
+    }
     // The same for a stroke of a brush, which says which vertices have moved, to
     // where place(vertex) is, so that the rest are never looked at.
     template <typename Place>

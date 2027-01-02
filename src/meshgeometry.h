@@ -93,6 +93,8 @@ public:
     static constexpr qsizetype manyToSculpt = 60000;
     // How many blocks have been searched for a position that changed. A test counts these.
     qint64 blocksSearched() const { return m_searched; }
+    // And how many blocks have been put together from all their triangles.
+    qint64 blocksFilled() const { return m_filled; }
 
 signals:
     void meshChanged();
@@ -124,8 +126,11 @@ private:
         QVector<int> positions; // Those its triangles use, in order.
     };
     void fill(int number, const Mesh &surface);
+    void isIn(int number, int position, int place);
+    int placeIn(int number, int position) const;
+    bool recut(int number, const std::vector<int> &triangles, const Mesh &surface);
     void place(const Block &block, const Mesh &surface);
-    void mend(const Block &block, const std::vector<int> &places, const Mesh &surface);
+    void mend(int number, const std::vector<int> &places, const Mesh &surface);
     void showChanges(const Mesh &surface, qsizetype before);
     int floatsIn(const Mesh &surface) const;
     float *write(float *out, const Mesh &surface, qsizetype i) const;
@@ -137,9 +142,10 @@ private:
     // the blocks it is in.
     static constexpr int noBlock = -1, someBlocks = -2;
     std::vector<int> m_blockOfPosition;
+    std::vector<int> m_placeInBlock; // Each position's in it, when it is in one alone.
     std::vector<QVarLengthArray<int, 4>> m_shared;
     std::vector<int> m_seen; // For fill(), all 0 between.
-    qint64 m_searched = 0;
+    qint64 m_searched = 0, m_filled = 0;
     QPointer<SculptTool> m_brushes;
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.

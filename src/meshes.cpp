@@ -4,8 +4,8 @@
 
 #include <vector>
 
+#include "keptthreads.h"
 #include "livesurface.h"
-#include "parallel.h"
 #include "recent.h"
 #include "smoothing.h"
 #include "topology.h"
@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 
 namespace {
@@ -677,7 +678,13 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
         build(mesh, shading, uvs);
         return false;
     }
+    // Its points stay its own, or the next move() would copy them all.
+    QVector<QVector3D> own = std::exchange(m_mesh.vertices, {});
     m_mesh = mesh;
+    QVector3D *to = own.data();
+    for (int v : moved)
+        to[v] = after[v];
+    m_mesh.vertices = std::move(own);
     advance(moved);
     return true;
 }
@@ -695,7 +702,28 @@ void LiveSurface::advance(const std::vector<int> &moved) {
             to->push_back(number);
     };
     const auto settle = [](std::vector<char> *seen, std::vector<int> *numbers) {
-        std::sort(numbers->begin(), numbers->end());
+        if (!numbers->empty()) {
+            const auto [low, high] = std::minmax_element(numbers->begin(), numbers->end());
+            const size_t first = size_t(*low), last = size_t(*high);
+            if ((last - first) / 64 < numbers->size()) {
+                // Close together, as under a brush: read off in order sooner than sorted.
+                size_t count = 0;
+                for (size_t i = first; i <= last;) {
+                    quint64 eight = 1;
+                    if (i + 8 <= last)
+                        std::memcpy(&eight, seen->data() + i, 8);
+                    if (!eight) {
+                        i += 8;
+                        continue;
+                    }
+                    if ((*seen)[i])
+                        (*numbers)[count++] = int(i);
+                    ++i;
+                }
+            } else {
+                std::sort(numbers->begin(), numbers->end());
+            }
+        }
         for (int number : *numbers)
             (*seen)[size_t(number)] = 0;
     };
@@ -716,7 +744,7 @@ void LiveSurface::advance(const std::vector<int> &moved) {
             add(vertex, &m_vertexSeen, &touched);
     settle(&m_faceSeen, &faces);
     settle(&m_vertexSeen, &touched);
-    inRuns(qsizetype(faces.size()), 500, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(faces.size()), 500, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i) {
             const int f = faces[size_t(i)];
             m_ways[size_t(f)] = faceNormal(mesh, f);
@@ -732,7 +760,7 @@ void LiveSurface::advance(const std::vector<int> &moved) {
     for (size_t i = 0; i < touched.size(); ++i)
         firstNormal[i + 1] = firstNormal[i] + int(around->at(touched[i]).size());
     std::vector<QVector3D> normals(static_cast<size_t>(firstNormal.back()));
-    inRuns(qsizetype(touched.size()), 300, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(touched.size()), 300, [&](qsizetype begin, qsizetype end, int) {
         QVarLengthArray<FanCorner, 32> corners;
         QVarLengthArray<QVector3D, 32> some;
         for (qsizetype t = begin; t < end; ++t) {
@@ -845,7 +873,7 @@ void LiveSurface::advance(const std::vector<int> &moved) {
     if (turned.empty())
         return;
     QVector3D *tangents = m_drawn.tangents.data(), *binormals = m_drawn.binormals.data();
-    inRuns(qsizetype(turned.size()), 500, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(turned.size()), 500, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i) {
             const auto &[vertex, position] = turned[size_t(i)];
             setTangent(vertex, position, *around, tangents + position, binormals + position);

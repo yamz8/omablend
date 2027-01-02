@@ -92,6 +92,16 @@ QVector<QVector<float>> cornersOf(const MeshGeometry &geometry) {
         all += cornersOf(*qobject_cast<QQuick3DGeometry *>(block));
     return all;
 }
+// Each triangle's three corners, by where they are: a mesh that has changed may
+// be drawn in other blocks when it is drawn anew.
+QVector<QVector<float>> trianglesOf(const MeshGeometry &geometry) {
+    const QVector<QVector<float>> corners = cornersOf(geometry);
+    QVector<QVector<float>> triangles;
+    for (qsizetype i = 0; i + 2 < corners.size(); i += 3)
+        triangles << corners[i].first(3) + corners[i + 1].first(3) + corners[i + 2].first(3) + corners[i].sliced(3) + corners[i + 1].sliced(3) + corners[i + 2].sliced(3);
+    std::sort(triangles.begin(), triangles.end());
+    return triangles;
+}
 // The farthest a number of the one is from the other's.
 double apart(const QVector<QVector<float>> &a, const QVector<QVector<float>> &b) {
     if (a.size() != b.size())
@@ -494,6 +504,7 @@ private slots:
         camera.setViewHeight(600);
         camera.setTarget({});
         camera.setDistance(4);
+        camera.view("front");
         SculptTool tool;
         tool.setCamera(&camera);
         tool.setScene(&backend);
@@ -502,18 +513,87 @@ private slots:
         shown.setInBlocks(true);
         shown.setBrushes(&tool);
         shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
-        QVERIFY(shown.blocks().size() > 20);
+        QVERIFY(shown.blocks().size() >= 8);
         qint64 told = 0;
         connect(&tool, &SculptTool::shifted, this, [&](const std::vector<int> &vertices) { told += qint64(vertices.size()); });
-        // Over the middle, where blocks meet.
+        // Over the middle, where blocks meet: there are two across, or more.
         QVERIFY(tool.press({380, 280}));
         for (int i = 0; i < 12; ++i) {
             tool.move({380.0 + 4 * i, 280.0 + 4 * i});
             tool.bringUpToDate();
         }
         tool.release();
-        QVERIFY(told > 1000 && shown.blocksSearched() > 0);
+        QVERIFY2(told > 1000 && shown.blocksSearched() > 0, qPrintable(QString("%1 for %2 points").arg(shown.blocksSearched()).arg(told)));
         QVERIFY2(shown.blocksSearched() < 2 * told, qPrintable(QString("%1 for %2 points").arg(shown.blocksSearched()).arg(told)));
+    }
+
+    // Where the surface bends its faces are cut along their other diagonal, and
+    // where it creases it gets more positions. Neither has a block put together
+    // anew from all its triangles, mirrored or not.
+    void aBendIsOnlyPatched() {
+        for (float side : {1.0f, -1.0f}) {
+            Backend backend;
+            const int id = addBall(backend, 250);
+            backend.setTransform(id, {}, {}, {side, 1, 1});
+            OrbitCamera camera;
+            camera.setViewWidth(800);
+            camera.setViewHeight(600);
+            camera.setTarget({});
+            camera.setDistance(4);
+            SculptTool tool;
+            tool.setCamera(&camera);
+            tool.setScene(&backend);
+            backend.setSculpting(true);
+            const auto dress = [&](MeshGeometry &geometry) {
+                geometry.setInBlocks(true);
+                geometry.setShading("auto");
+                geometry.setObjectScale(stored(backend, id).scale);
+                geometry.setBrushes(&tool);
+                geometry.setMesh(QVariant::fromValue(stored(backend, id).mesh));
+            };
+            MeshGeometry shown;
+            dress(shown);
+            const auto size = [&] {
+                qsizetype bytes = 0;
+                for (QObject *block : shown.blocks())
+                    bytes += qobject_cast<QQuick3DGeometry *>(block)->vertexData().size();
+                return bytes;
+            };
+            const auto corners = [&] {
+                QVector<QByteArray> all;
+                for (QObject *block : shown.blocks())
+                    all << qobject_cast<QQuick3DGeometry *>(block)->indexData();
+                return all;
+            };
+            const qint64 filled = shown.blocksFilled();
+            QCOMPARE(filled, qint64(shown.blocks().size()));
+            const qsizetype before = size();
+            const QVector<QByteArray> cut = corners();
+            tool.setBrush("grab");
+            QVERIFY(tool.press({400, 300}));
+            for (int i = 1; i <= 12; ++i) {
+                tool.move({400.0 + 12 * i, 300.0 + 5 * i});
+                tool.bringUpToDate();
+            }
+            QVERIFY(corners() != cut);
+            QVERIFY2(size() > before, "nothing was creased");
+            QCOMPARE(shown.blocksFilled(), filled);
+            tool.release();
+            shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
+            MeshGeometry whole;
+            dress(whole);
+            const double off = apart(trianglesOf(shown), trianglesOf(whole));
+            QVERIFY2(off < 2e-3, qPrintable(QString::number(off)));
+        }
+    }
+
+    // However many triangles there are, each block is one more thing to draw in
+    // every frame.
+    void aVeryLargeMeshIsInFewBlocks() {
+        MeshGeometry shown;
+        shown.setInBlocks(true);
+        shown.setMesh(QVariant::fromValue(ball(600)));
+        QVERIFY2(shown.blocks().size() >= 8 && shown.blocks().size() <= 64, qPrintable(QString::number(shown.blocks().size())));
     }
 
     // The end of a stroke, and its undoing, are told to many that each ask what

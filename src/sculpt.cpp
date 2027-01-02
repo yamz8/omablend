@@ -9,7 +9,7 @@
 #include <numeric>
 #include <utility>
 
-#include "parallel.h"
+#include "keptthreads.h"
 
 namespace {
 using V = QVector3D;
@@ -340,7 +340,7 @@ void Sculptor::refit(const std::vector<int> &moved) {
     for (size_t l = 0; l < stale.size(); ++l)
         if (stale[l])
             list.push_back(m_leaves[l]);
-    inRuns(qsizetype(list.size()), 16, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(list.size()), 16, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i)
             enclose(&m_nodes[size_t(list[size_t(i)])]);
     });
@@ -418,11 +418,29 @@ Sculptor::Hit Sculptor::first(const QVector3D &from, const QVector3D &way) const
     return hit;
 }
 
-Sculptor::Hit Sculptor::nearest(const QVector3D &point) const {
+Sculptor::Hit Sculptor::nearest(const QVector3D &point) const { return nearestWithin(point, inf); }
+
+Sculptor::Hit Sculptor::nearest(const QVector3D &point, const Hit &neighbour) const {
+    if (neighbour.hits()) {
+        // A little over, so that one just as far off is still found.
+        const float least = (neighbour.at - point).lengthSquared() * 1.01f;
+        if (const Hit hit = nearestWithin(point, least); hit.hits())
+            return hit;
+    }
+    return nearest(point);
+}
+
+// The nearest whose distance squared is under this.
+Sculptor::Hit Sculptor::nearestWithin(const QVector3D &point, float least) const {
     Hit hit;
-    float least = inf;
     if (m_nodes.empty())
         return hit;
+    const V *vertices = m_mesh.vertices.constData();
+    // What is found on a triangle may by rounding lie this far outside its box.
+    float hair = 0;
+    for (int i = 0; i < 3; ++i)
+        hair = std::max({hair, std::abs(point[i]), std::abs(m_nodes[0].low[i]), std::abs(m_nodes[0].high[i])});
+    const V off = V(1, 1, 1) * (hair * 1e-6f);
     std::array<int, mostLevels> stack;
     int waiting = 0;
     stack[size_t(waiting++)] = 0;
@@ -440,6 +458,12 @@ Sculptor::Hit Sculptor::nearest(const QVector3D &point) const {
         }
         for (int i = node.first; i < node.first + node.count; ++i) {
             const int face = m_order[size_t(i)];
+            // Most of a leaf's faces are out of the question by their boxes alone.
+            V low(inf, inf, inf), high(-inf, -inf, -inf);
+            for (int vertex : m_mesh.faces.at(face))
+                take(&low, &high, vertices[vertex]);
+            if (awaySquared(low - off, high + off, point) >= least)
+                continue;
             eachTriangle(m_mesh, face, [&](const V &a, const V &b, const V &c) {
                 const V on = nearestOn(a, b, c, point);
                 if (const float away = (on - point).lengthSquared(); away < least)
@@ -561,7 +585,7 @@ void Sculptor::wake(const std::vector<int> &leaves) {
         if (m_wokenAt[size_t(leaf)] != m_state)
             asleep.push_back(leaf);
     // A point is one leaf's alone, so no two threads write the same.
-    inRuns(qsizetype(asleep.size()), 12, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(asleep.size()), 12, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype l = begin; l < end; ++l) {
             const size_t leaf = size_t(asleep[size_t(l)]);
             for (int i = m_firstPoint[leaf]; i < m_firstPoint[leaf + 1]; ++i)
@@ -580,7 +604,7 @@ void Sculptor::orient(Path *path, const Stroke &stroke, size_t from) const {
     const float reach = flatten ? stroke.radius : stroke.radius * 0.6f;
     path->normal.resize(path->at.size());
     path->lift.resize(path->at.size());
-    inRuns(qsizetype(path->at.size() - from), 4, [&](qsizetype begin, qsizetype end, int) {
+    inKeptRuns(qsizetype(path->at.size() - from), 4, [&](qsizetype begin, qsizetype end, int) {
         std::array<int, mostLevels> stack;
         for (size_t s = from + size_t(begin); s < from + size_t(end); ++s) {
             const V at = path->at[s], facing = nearest(at).normal;
@@ -631,7 +655,7 @@ Sculptor::Pushed Sculptor::push(const Stroke &stroke, const std::vector<Path> &p
     const float radius = stroke.radius, tip = left(stroke.falloff, blunt);
     const float *mask = m_mask.isEmpty() || stroke.brush == Brush::Mask ? nullptr : m_mask.constData();
     std::vector<Pushed> found(static_cast<size_t>(mostRuns()));
-    inRuns(qsizetype(leaves.size()), 6, [&](qsizetype begin, qsizetype end, int run) {
+    inKeptRuns(qsizetype(leaves.size()), 6, [&](qsizetype begin, qsizetype end, int run) {
         Pushed &pushed = found[size_t(run)];
         std::vector<std::vector<int>> pieces(paths.size());
         for (qsizetype l = begin; l < end; ++l) {
@@ -764,11 +788,16 @@ void Sculptor::begin(const Stroke &stroke) {
     m_stroke.pressure.clear();
     m_unlaid.clear();
     m_paths = pathsOf(m_stroke);
+    ready();
+    m_shownMask = m_mask;
+}
+
+void Sculptor::ready() {
     m_isTouched.resize(size_t(m_mesh.vertices.size()));
     // Each kept from the last stroke, as it is again what the mesh has.
     if (m_shown.size() != m_mesh.vertices.size())
         m_shown = m_mesh.vertices;
-    m_shownMask = m_mask;
+    m_shown.detach();
 }
 
 std::vector<int> Sculptor::extend(const QVector<QVector3D> &places, const QVector<float> &pressure, const QVector3D &move) {
@@ -952,7 +981,7 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
     // Added up as whole millionths of the radius, which come to the same in any
     // order: how many threads there are mustn't change how often it is smoothed.
     std::vector<qint64> lengths(static_cast<size_t>(mostRuns()));
-    const int runs = inRuns(count, 1000, [&](qsizetype begin, qsizetype end, int run) {
+    const int runs = inKeptRuns(count, 1000, [&](qsizetype begin, qsizetype end, int run) {
         std::vector<int> &all = found[size_t(run)];
         std::vector<int> around;
         for (qsizetype i = begin; i < end; ++i) {
@@ -1020,22 +1049,40 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
             now.push_back(four(others[-1 - neighbour]));
             neighbour = int(now.size()) - 1;
         }
+    // What is the same in every pass is worked out once.
+    struct Share {
+        int first, count;
+        float share, way;
+    };
+    std::vector<Share> shares(static_cast<size_t>(count));
+    for (size_t i = 0; i < shares.size(); ++i) {
+        const int some = firstOf[i + 1] - firstOf[i];
+        shares[i] = {firstOf[i], some, some ? 1 / float(some) : 0, 0.5f * weights[i]};
+    }
     std::vector<Four> next = now;
     Four *const both[2] = {now.data(), next.data()};
-    m_started += inRounds(count, 1000, passes, [&](qsizetype begin, qsizetype end, int pass) {
+    const Share *const all = shares.data();
+    const int *const near = neighbours.data();
+    m_started += inRounds(count, 1000, passes, [=](qsizetype begin, qsizetype end, int pass) {
         const Four *from = both[pass % 2];
         Four *to = both[1 - pass % 2];
         for (qsizetype i = begin; i < end; ++i) {
-            const int first = firstOf[size_t(i)], last = firstOf[size_t(i) + 1];
-            if (last <= first)
+            const Share of = all[i];
+            if (!of.count)
                 continue;
+            const int *const one = near + of.first;
             Four sum{};
-            for (int k = first; k < last; ++k)
-                for (int n = 0; n < 4; ++n)
-                    sum.at[n] += from[neighbours[size_t(k)]].at[n];
-            const float share = 1 / float(last - first), way = 0.5f * weights[size_t(i)];
+            if (of.count == 4) { // As nearly all have, and quicker for being known.
+                for (int k = 0; k < 4; ++k)
+                    for (int n = 0; n < 4; ++n)
+                        sum.at[n] += from[one[k]].at[n];
+            } else {
+                for (int k = 0; k < of.count; ++k)
+                    for (int n = 0; n < 4; ++n)
+                        sum.at[n] += from[one[k]].at[n];
+            }
             for (int n = 0; n < 4; ++n)
-                to[i].at[n] = from[i].at[n] + (sum.at[n] * share - from[i].at[n]) * way;
+                to[i].at[n] = from[i].at[n] + (sum.at[n] * of.share - from[i].at[n]) * of.way;
         }
     });
     const Four *done = both[passes % 2];

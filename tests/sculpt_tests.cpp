@@ -6,16 +6,19 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTest>
+#include <atomic>
 #include <cmath>
 #include <map>
+#include <new>
 
 #include "attributes.h"
 #include "backend.h"
+#include "keptthreads.h"
+#include "livesurface.h"
 #include "meshedit.h"
 #include "meshes.h"
 #include "meshshape.h"
 #include "remesh.h"
-#include "parallel.h"
 #include "sceneops.h"
 #include "sculpt.h"
 #include "slower.h"
@@ -376,6 +379,79 @@ private slots:
         QVERIFY(run(backend, QByteArray(line) + "[1]}]}]").contains("one for each place"));
         QVERIFY(run(backend, QByteArray(line) + "[1, 2]}]}]").contains("0 to 1"));
         QCOMPARE(run(backend, QByteArray(line) + "[1, 0.2]}]}]"), QString());
+    }
+
+    // A place found beside another is the one found by itself, to the last bit,
+    // as the circle under the pointer is drawn from these.
+    void nearestBesideAnotherIsTheSame() {
+        for (const PolyMesh &mesh : {ball(60), sheet(90), makePrimitive("cube")}) {
+            const Sculptor sculptor(mesh);
+            Sculptor::Hit last;
+            for (int i = 0; i < 2000; ++i) {
+                const float turn = 0.05f * float(i);
+                // Along points and edges too, where several faces are as near.
+                const QVector3D at = i % 3 ? QVector3D(std::sin(turn), 0.4f * std::cos(turn * 0.3f), std::cos(turn)) * (0.8f + 0.1f * float(i % 5)) : mesh.vertices[i * 7 % mesh.vertices.size()];
+                const Sculptor::Hit alone = sculptor.nearest(at);
+                last = sculptor.nearest(at, last);
+                QVERIFY(alone.hits());
+                QCOMPARE(last.face, alone.face);
+                QVERIFY(last.at == alone.at && last.normal == alone.normal && last.distance == alone.distance);
+            }
+        }
+    }
+
+    // The threads a brush works with are started once, each run is done once,
+    // and what one throws comes out here.
+    void threadsAreKept() {
+        inKeptRuns(mostRuns(), 1, [](qsizetype, qsizetype, int) {});
+        const int started = KeptThreads::started();
+        QVERIFY(started < mostRuns());
+        for (int time = 0; time < 300; ++time) {
+            std::vector<int> done(1000);
+            inKeptRuns(1000, 10, [&](qsizetype begin, qsizetype end, int) {
+                for (qsizetype i = begin; i < end; ++i)
+                    ++done[size_t(i)];
+            });
+            QVERIFY(std::all_of(done.begin(), done.end(), [](int times) { return times == 1; }));
+        }
+        // From within one another, as they may be from several threads.
+        std::atomic<int> sum{0};
+        inKeptRuns(8, 1, [&](qsizetype begin, qsizetype end, int) {
+            for (qsizetype i = begin; i < end; ++i)
+                inKeptRuns(8, 1, [&](qsizetype from, qsizetype to, int) { sum += int(to - from); });
+        });
+        QCOMPARE(sum.load(), 64);
+        QVERIFY_THROWS_EXCEPTION(std::bad_alloc, inKeptRuns(1000, 10, [](qsizetype, qsizetype end, int) {
+            if (end == 1000)
+                throw std::bad_alloc();
+        }));
+        Sculptor sculptor(ball(200));
+        sculptor.apply(strokeOf(Brush::Draw, {{0, 0, 1}, {0.3f, 0, 1}}, 0.5f, 0.1f));
+        QCOMPARE(KeptThreads::started(), started);
+    }
+
+    // The first step of a stroke moves its points where they are: what is as
+    // large as the mesh has been copied before.
+    void theFirstMoveCopiesNothingWhole() {
+        const PolyMesh round = ball(100);
+        LiveSurface live;
+        live.update(round, Shading::Auto);
+        live.ready();
+        const void *points = live.mesh().vertices.constData(), *positions = live.drawn().positions.constData(), *normals = live.drawn().normals.constData(),
+                   *corners = live.drawn().indices.constData();
+        std::vector<int> moved{5000, 5001, 5002};
+        live.move(moved, [&](int vertex) { return round.vertices[vertex] * 1.3f; });
+        QVERIFY(live.drawn().positions.size() > round.vertices.size());
+        QVERIFY(live.mesh().vertices.constData() == points && live.drawn().positions.constData() == positions);
+        QVERIFY(live.drawn().normals.constData() == normals && live.drawn().indices.constData() == corners);
+        // Nor after the mesh it came to is stored and given back.
+        PolyMesh after = round;
+        for (int vertex : moved)
+            after.vertices[vertex] = round.vertices[vertex] * 1.3f;
+        QVERIFY(live.update(after, Shading::Auto));
+        QVERIFY(live.mesh() == after);
+        live.move(moved, [&](int vertex) { return round.vertices[vertex]; });
+        QVERIFY(live.mesh().vertices.constData() == points && live.mesh() == round);
     }
 
     // Smoothing a fine mesh goes over the points some hundred times, with the
