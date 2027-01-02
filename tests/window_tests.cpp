@@ -1304,6 +1304,48 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // A render is the same however many came before it in the window. Each has a
+    // view of its own, and Quick 3D could take a new one's effects for those of
+    // one that had gone: every fourth or so was far too bright (see glow.frag).
+    void rendersAfterOneAnotherAreTheSame() {
+        QTemporaryDir folder;
+        Flow w;
+        QVERIFY(w.load());
+        QByteArray ops = "[{'op': 'scene', 'first': 11, 'last': 12, 'width': 320, 'height': 180},"
+                         "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -2], 'scale': [16, 9, 0.1], 'color': '#506080'},"
+                         "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'color': '#c03020'},"
+                         "{'op': 'add', 'kind': 'camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'fov': 40}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt));
+        auto *run = qvariant_cast<AnimationRender *>(w.item("renderAnimation")->property("render"));
+        run->setGpu(true);
+        const auto apart = [&](const QImage &one, const QImage &other) {
+            if (one.size() != other.size())
+                return 255.0;
+            const QImage a = one.convertToFormat(QImage::Format_RGB888), b = other.convertToFormat(QImage::Format_RGB888);
+            double sum = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < 3 * a.width(); ++x)
+                    sum += std::abs(int(a.constScanLine(y)[x]) - int(b.constScanLine(y)[x]));
+            return sum / (3.0 * a.height() * a.width());
+        };
+        for (const double shutter : {0.0, 0.5}) {
+            w.backend.setShutter(shutter);
+            QImage first;
+            for (int i = 0; i < 12; ++i) {
+                QVERIFY2(run->startFrames(folder.filePath("all.png"), {12}), qPrintable(run->error()));
+                QTRY_VERIFY_WITH_TIMEOUT(!run->running(), 60000);
+                const QImage got(folder.filePath("all-0012.png"));
+                QVERIFY(!got.isNull());
+                if (i == 0)
+                    first = got;
+                QVERIFY2(apart(got, first) < 1, qPrintable(QStringLiteral("render %1, shutter %2: %3").arg(i).arg(shutter).arg(apart(got, first))));
+            }
+        }
+    }
+
     // The material preview through the camera is what a render will be. The floor
     // fills the picture, so neither the grid nor the background is in it. A render
     // darkens creases, and the floor a little, which the view does without.

@@ -3136,7 +3136,7 @@ private:
             if (const Body &shines = m_bodies[size_t(hit.body)];
                 seeing && (glows || largest(shines.glow) > 0) && (!shines.grains || shines.grains->shape == Grains::Copies)) {
                 // Where a picture says what glows, only what is brighter than
-                // a lit surface has a halo, as in glowdownsample.frag.
+                // a lit surface has a halo, as in glow.frag.
                 const float over = std::clamp((largest(hit.glow) - 0.9f) / 0.6f, 0.0f, 1.0f);
                 pixel->shining += carried * hit.glow * (shines.glowing.isSet() ? over * over * (3 - 2 * over) : 1);
                 // An object that glows with its image is one where that is dark too.
