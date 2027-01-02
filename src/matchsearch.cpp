@@ -49,7 +49,9 @@ public:
         talk("search: as given %.3f, by edges alone %.3f", most, onIt(viewOf(std::vector<double>(m_own.size(), 0))));
         bool moved = false;
         const std::vector<Values> best = apart(found, 8);
-        for (size_t k = 0; k < best.size() && !m_fitter.spent(0.7); ++k) {
+        // The things need the most of the work: what nothing found with a third of it, more
+        // of the same hardly will.
+        for (size_t k = 0; k < best.size() && !m_fitter.spent(0.35); ++k) {
             Values other = best[k];
             m_fitter.settle(&other, m_part, 0.5, 60);
             const Fitter::Share here = m_fitter.finely(other, m_part);

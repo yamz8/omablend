@@ -630,7 +630,7 @@ Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool
 
     // Each to a fraction of a pixel, with the way across it.
     std::vector<Edge> edges(kept.size());
-    std::vector<char> good(kept.size(), 0);
+    std::vector<char> good(kept.size(), 0), corner(kept.size(), 0);
     inRuns(qsizetype(kept.size()), 16, [&](qsizetype from, qsizetype to, int) {
         for (qsizetype i = from; i < to; ++i) {
             const Found &one = kept[size_t(i)];
@@ -673,8 +673,10 @@ Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool
                     whole += weight * std::sqrt(squared) * std::min(stepX, stepY);
                 }
             const double size = std::hypot(sumX, sumY);
-            if (size < 0.5 * whole) // A straight edge has 2/π.
+            if (size < 0.5 * whole) { // A straight edge has 2/π.
+                corner[size_t(i)] = edge.kind == Edge::Outline;
                 continue;
+            }
             edge.nx = float(sumX / size), edge.ny = float(sumY / size);
             edge.x = float((middleX + 0.5) * stepX), edge.y = float((middleY + 0.5) * stepY);
             double at = 0;
@@ -698,7 +700,180 @@ Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool
     for (size_t i = 0; i < edges.size(); ++i)
         if (good[i])
             seen.edges << edges[i];
+        else if (corner[i])
+            seen.corners << Seen::Corner{kept[i].owner, float((kept[i].x + !kept[i].down / 2.0 + 0.5) * stepX), float((kept[i].y + kept[i].down / 2.0 + 0.5) * stepY)};
     return seen;
+}
+
+QVector<Scene::End> Scene::ends(const View &view, int number, const Seen &seen, double *rays) const {
+    // An outline is gone along in steps of a pixel or so, as an end may be no wider than a few.
+    constexpr double stride = 1.5;
+    struct Point {
+        double x, y, nx, ny;
+    };
+    const double widest = view.size.height() / 3.0;
+    const auto inside = [&](int row, double x, double y) {
+        ++*rays;
+        return x >= 0 && y >= 0 && x < view.size.width() && y < view.size.height() && m->hit(view, x, y, 0).row == row;
+    };
+    // Where the thing ends on the line from the one point, which it covers, to the other, which it doesn't.
+    const auto border = [&](int row, double inX, double inY, double outX, double outY, double *x, double *y) {
+        for (int halving = 0; halving < 6; ++halving) {
+            const double midX = (inX + outX) / 2, midY = (inY + outY) / 2;
+            if (inside(row, midX, midY))
+                inX = midX, inY = midY;
+            else
+                outX = midX, outY = midY;
+        }
+        *x = (inX + outX) / 2, *y = (inY + outY) / 2;
+    };
+    // From a point of the outline along it, to the left of its way out or to the right, as
+    // far as it goes on without a corner.
+    const auto trace = [&](int row, Point from, int side) {
+        std::vector<Point> run;
+        Point at = from;
+        for (double gone = 0; gone < widest; gone += stride) {
+            const double alongX = -at.ny * side, alongY = at.nx * side;
+            const double x = at.x + alongX * stride, y = at.y + alongY * stride;
+            const double inX = x - at.nx * stride, inY = y - at.ny * stride, outX = x + at.nx * stride, outY = y + at.ny * stride;
+            if (!inside(row, inX, inY) || inside(row, outX, outY))
+                break;
+            Point next{0, 0, at.nx, at.ny};
+            border(row, inX, inY, outX, outY, &next.x, &next.y);
+            // Which way it runs by now, from a few steps back.
+            const Point &back = run.size() >= 3 ? run[run.size() - 3] : from;
+            const double dx = (next.x - back.x) * side, dy = (next.y - back.y) * side, size = std::hypot(dx, dy);
+            if (run.size() >= 1 && size > stride)
+                next.nx = dy / size, next.ny = -dx / size;
+            if (next.nx * from.nx + next.ny * from.ny < 0.3)
+                break;
+            run.push_back(next), at = next;
+        }
+        return run;
+    };
+
+    QVector<End> ends;
+    QHash<int, std::vector<Point>> been;
+    const auto known = [&](int row, double x, double y, double nx, double ny) {
+        const std::vector<Point> &points = been[row];
+        return std::any_of(points.cbegin(), points.cend(), [&](const Point &p) { return std::abs(p.x - x) < 2.5 && std::abs(p.y - y) < 2.5 && p.nx * nx + p.ny * ny > 0.7; });
+    };
+    const auto from = [&](int row, double x, double y, double nx, double ny) {
+        if (known(row, x, y, nx, ny))
+            return;
+        const double back = 1.5 * stride;
+        if (!inside(row, x - nx * back, y - ny * back) || inside(row, x + nx * back, y + ny * back))
+            return;
+        Point start{0, 0, nx, ny};
+        border(row, x - nx * back, y - ny * back, x + nx * back, y + ny * back, &start.x, &start.y);
+        std::vector<Point> run = trace(row, start, -1);
+        std::reverse(run.begin(), run.end());
+        run.push_back(start);
+        const std::vector<Point> other = trace(row, start, 1);
+        run.insert(run.end(), other.begin(), other.end());
+        std::vector<Point> &points = been[row];
+        points.insert(points.end(), run.begin(), run.end());
+        const Point &left = run.front(), &right = run.back();
+        End end;
+        end.row = row, end.wide = std::hypot(right.x - left.x, right.y - left.y);
+        if (run.size() < 3 || end.wide < 3 || end.wide > widest)
+            return;
+        end.outX = (right.y - left.y) / end.wide, end.outY = -(right.x - left.x) / end.wide;
+        if (end.outX * start.nx + end.outY * start.ny < 0)
+            end.outX = -end.outX, end.outY = -end.outY;
+        end.x = (left.x + right.x) / 2, end.y = (left.y + right.y) / 2;
+        // How far the run reaches out at most, as round ones do, and behind its corners
+        // the thing, which goes back at least half as far as it is wide.
+        const double deep = std::max(6.0, end.wide / 2);
+        for (const double share : {0.3, 0.6, 1.0})
+            if (!inside(row, end.x - end.outX * deep * share, end.y - end.outY * deep * share))
+                return;
+        double wides[2] = {};
+        for (const int side : {0, 1}) {
+            const Point &corner = side == 0 ? left : right;
+            double sideX = corner.x - end.x, sideY = corner.y - end.y;
+            const double size = std::hypot(sideX, sideY);
+            sideX /= size, sideY /= size;
+            double x[3], y[3];
+            for (int k = 0; k < 3; ++k) {
+                const double in = deep * (0.3 + 0.35 * k), midX = end.x - end.outX * in, midY = end.y - end.outY * in, far = end.wide / 2 + std::max(3.0, 0.7 * in);
+                if (inside(row, midX + sideX * far, midY + sideY * far))
+                    return;
+                border(row, midX, midY, midX + sideX * far, midY + sideY * far, &x[k], &y[k]);
+            }
+            End::Flank &flank = end.flanks[side];
+            const double by = 0.7 * deep;
+            flank.alongX = (x[0] - x[2]) / by, flank.alongY = (y[0] - y[2]) / by;
+            // One that isn't straight isn't the side of something that ends here.
+            if (std::hypot((x[0] + x[2]) / 2 - x[1], (y[0] + y[2]) / 2 - y[1]) > std::max(1.5, 0.05 * deep))
+                return;
+            flank.x = x[0] + flank.alongX * 0.3 * deep, flank.y = y[0] + flank.alongY * 0.3 * deep;
+            const double run = std::hypot(flank.alongX, flank.alongY);
+            flank.nx = flank.alongY / run, flank.ny = -flank.alongX / run;
+            if (flank.nx * sideX + flank.ny * sideY < 0)
+                flank.nx = -flank.nx, flank.ny = -flank.ny;
+            wides[side] = std::hypot(x[2] - (end.x - end.outX * deep), y[2] - (end.y - end.outY * deep));
+        }
+        if (wides[0] + wides[1] < 0.4 * end.wide)
+            return;
+        // Where another thing's edge goes by, as a seat's does over a leg, that is what
+        // there is to see, and how far this one goes on behind it isn't.
+        int by = 0;
+        for (const int side : {0, 1}) {
+            const Point &corner = side == 0 ? left : right, &opposite = side == 0 ? right : left;
+            const double x = corner.x + (corner.x - opposite.x) / end.wide * 5, y = corner.y + (corner.y - opposite.y) / end.wide * 5;
+            const int before = m->hit(view, x - end.outX * 3, y - end.outY * 3, 0).row, beyond = m->hit(view, x + end.outX * 3, y + end.outY * 3, 0).row;
+            by += before != beyond && beyond >= 0 && beyond == m->hit(view, end.x + end.outX * 3, end.y + end.outY * 3, 0).row;
+            *rays += 3;
+        }
+        if (by == 2)
+            return;
+        // Its edges, those at the corners left out, where a picture is rounder.
+        const int count = std::clamp(int(end.wide / 4), 3, 12);
+        int hidden = 0;
+        for (int k = 0; k < count; ++k) {
+            const Point &at = run[size_t(std::lround((0.15 + 0.7 * (k + 0.5) / count) * double(run.size() - 1)))];
+            constexpr double aside = 0.3;
+            const double inX = at.x - at.nx * aside, inY = at.y - at.ny * aside, outX = at.x + at.nx * aside, outY = at.y + at.ny * aside;
+            if (outX < 1 || outY < 1 || outX > view.size.width() - 1 || outY > view.size.height() - 1) {
+                ++hidden;
+                continue;
+            }
+            const Hit own = m->hit(view, inX, inY, 0), other = m->hit(view, outX, outY, 0);
+            *rays += 3;
+            if (own.row != row || other.row == row)
+                continue;
+            const Step step = between(view, own, inX, inY, other, outX, outY, 2 * aside);
+            if (!other.nothing() && !step.firstOwns && !step.meets) {
+                ++hidden;
+                continue;
+            }
+            Edge edge;
+            edge.kind = Edge::Outline, edge.view = number, edge.owner = row, edge.on = other.row, edge.body = own.body, edge.meets = step.meets;
+            edge.x = float(at.x), edge.y = float(at.y), edge.nx = float(at.nx), edge.ny = float(at.ny);
+            edge.smoothA = own.smooth, edge.smoothB = other.smooth, edge.point = own.point, edge.depth = own.depth;
+            const Hit next = m->hit(view, inX - at.ny, inY + at.nx, 0);
+            if (next.row == row && length(next.point - own.point) < 12 * view.pixel(double(own.depth)))
+                edge.along = next.point - own.point;
+            end.edges << edge;
+        }
+        if (end.edges.size() >= 2 && hidden * 4 <= count)
+            ends << end;
+    };
+    for (const Seen::Corner &corner : seen.corners) {
+        // Which ways are out of it, seen from close by: an end and the two beside it.
+        constexpr int ways = 16;
+        bool in[ways];
+        for (int k = 0; k < ways; ++k)
+            in[k] = inside(corner.owner, corner.x + 2.5 * std::cos(2 * M_PI * k / ways), corner.y + 2.5 * std::sin(2 * M_PI * k / ways));
+        for (int k = 0; k < ways; ++k)
+            if (in[(k + ways / 2) % ways] && !in[k])
+                from(corner.owner, corner.x, corner.y, std::cos(2 * M_PI * k / ways), std::sin(2 * M_PI * k / ways));
+    }
+    for (const Edge &edge : seen.edges)
+        if (edge.kind == Edge::Outline)
+            from(edge.owner, double(edge.x), double(edge.y), double(edge.nx), double(edge.ny));
+    return ends;
 }
 
 #else
@@ -719,6 +894,7 @@ Scene::Spot Scene::spot(const Hit &) const { return {}; }
 bool Scene::hasFaces(int, const PolyMesh &) const { return false; }
 bool Scene::follow(const View &, const Edge &, double, double, int, double *) const { return false; }
 Scene::Seen Scene::look(const View &, int, int, int, bool, bool) const { return {}; }
+QVector<Scene::End> Scene::ends(const View &, int, const Seen &, double *) const { return {}; }
 
 #endif
 

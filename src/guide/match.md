@@ -87,7 +87,8 @@ What it says of each number:
 - `DOUBTFUL`, `NOT TO BE TRUSTED`: too little, or nothing, of what tells it is
   found in the picture, or what stays put isn't where the camera has it. Look at
   the sheet, and mend that thing's form first. How long a pipe or a leg is only
-  its end tells: where that is hidden, pin it.
+  its end tells: where that is hidden, cut off by the picture's edge or under
+  something, pin it.
 - What repeats itself, shelves, slats, a row of books, can come to lie one step
   off and look sure. The sheet shows it; a pin on a corner settles it.
 - `TAKING SHAPE`, `so far`: the scene covers what the pictures show, but few of its

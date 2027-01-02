@@ -164,6 +164,13 @@ public:
         QVector<float> depths;
         QVector<Hit> hits;
         QVector<Edge> edges;
+        // Where there is an outline too, but one that the grid is too coarse for to
+        // say which way it runs: at corners, and where things are thin.
+        struct Corner {
+            int owner = -1;
+            float x = 0, y = 0;
+        };
+        QVector<Corner> corners;
         // By the object's place in the scene: how many of the grid's points show it.
         QHash<int, int> counts;
     };
@@ -171,6 +178,25 @@ public:
     // `each` of them for one object at most, evenly spread. `alone`: on this
     // thread only, for who looks at many scenes side by side.
     Seen look(const View &view, int number, int coarse, int each, bool shadows = true, bool alone = false) const;
+
+    // Where a thing ends, as a pipe, a leg or a bottle does: a short edge across,
+    // with the thing behind it and an edge that runs back from each of its two corners.
+    struct End {
+        int row = -1;
+        double x = 0, y = 0;        // Its middle, in the picture,
+        double outX = 0, outY = 1;  // and the way out of the thing there.
+        double wide = 0;            // From corner to corner, in pixels.
+        QVector<Edge> edges;        // Along it, without what is next to the corners.
+        // The edges that run back: a point of each beside the end, which way it goes
+        // on outward for each pixel that the end would, and the way across it.
+        struct Flank {
+            double x = 0, y = 0, alongX = 0, alongY = 1, nx = 1, ny = 0;
+        };
+        Flank flanks[2];
+    };
+    // The ends of what was looked at, but for those that something is before or that the
+    // picture cuts off. How many rays it took is added to *rays.
+    QVector<End> ends(const View &view, int number, const Seen &seen, double *rays) const;
 
 private:
     struct Inside;

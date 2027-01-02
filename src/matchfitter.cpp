@@ -378,9 +378,22 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part, 
         place(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, group.places, reach, &group.match, &group.pulls, reach > 0 ? &all[group.view].laid : nullptr, coarsest);
         // A side can be elsewhere by itself.
         group.sides = sidesOf(std::as_const(seen)[group.view].edges, group.places);
+        const double within = group.shadow ? 0 : reach > 0 ? std::clamp(reach, 32.0, 96.0) : 32;
         for (OwnSide &side : group.sides)
-            judgeSide(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, group.shadow ? 0 : reach > 0 ? std::clamp(reach, 32.0, 96.0) : 32, &group.pulls, &side);
+            judgeSide(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, within, &group.pulls, &side);
+        for (OwnSide &curve : curvesOf(std::as_const(seen)[group.view].edges, group.sides)) {
+            judgeSide(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, within, &group.pulls, &curve);
+            if (!curve.led)
+                continue;
+            // It takes the place of what it is made of.
+            const QSet<int> its(curve.places.cbegin(), curve.places.cend());
+            for (OwnSide &side : group.sides)
+                side.places.removeIf([&](int i) { return its.contains(i); });
+            group.sides.removeIf([](const OwnSide &side) { return side.places.isEmpty(); });
+            group.sides << curve;
+        }
     });
+    Asked asked;
     for (size_t v = 0; v < m_sights.size(); ++v) {
         // All of a view in one list, and each side's pulls back to where they were.
         QVector<OwnSide *> sides;
@@ -392,7 +405,7 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part, 
                     for (const int i : std::as_const(side.places))
                         pulls[size_t(i)] = group.pulls[size_t(i)];
                 }
-        settleClaims(std::as_const(seen)[v].edges, sides, &pulls);
+        asked.slipped += settleClaims(std::as_const(seen)[v].edges, sides, &pulls, part.slips ? &m_sights[v].picture : nullptr, m_changing);
         for (Group &group : groups)
             if (group.view == v)
                 for (const OwnSide &side : std::as_const(group.sides))
@@ -400,7 +413,6 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part, 
                         group.pulls[size_t(i)] = pulls[size_t(i)];
     }
 
-    Asked asked;
     size_t next = 0;
     for (size_t v = 0; v < m_sights.size(); ++v) {
         const Picture &picture = m_sights[v].picture;
@@ -453,6 +465,45 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part, 
                 asked.scale.push_back(led.value(i, scale));
                 asked.lost.push_back(lost.contains(i));
             }
+        }
+        // And where things end, which few edges tell.
+        if (part.outlines) {
+            const size_t mine = asked.scale.size();
+            double rays = 0;
+            for (const Scene::End &end : now.scene->ends(now.views[v], int(v), std::as_const(seen)[v], &rays)) {
+                // What nothing moves has enough to say with its other edges.
+                if (part.without.contains(end.row) || !m_changing.contains(end.row))
+                    continue;
+                const EndPull pull = seekEnd(picture, end, now.views[v].size.width() / 16.0);
+                rays += 2000;
+                // A wide one has edges of its own among those above, which are as good unless
+                // it is elsewhere.
+                int had = 0;
+                for (size_t i = first; i < mine; ++i) {
+                    const Edge &edge = asked.edges[qsizetype(i)];
+                    const double x = double(edge.x) - end.x, y = double(edge.y) - end.y;
+                    if (edge.kind != Edge::Outline || edge.owner != end.row || double(edge.nx) * end.outX + double(edge.ny) * end.outY < 0.7
+                        || std::abs(x * end.outY - y * end.outX) > end.wide / 2 || std::abs(x * end.outX + y * end.outY) > 3 + 0.35 * end.wide)
+                        continue;
+                    ++had;
+                    if (pull.found && std::abs(pull.off) > 3)
+                        asked.trusted[i] = 0, asked.lost[i] = 1;
+                }
+                if (had >= 3 && std::abs(pull.off) <= 3)
+                    continue;
+                const int cluster = asked.clusters++;
+                talk("end: of %d at %.0f %.0f, %.0f wide, %s %.1f", end.row, end.x, end.y, end.wide, pull.found ? "found" : "lost", pull.off);
+                for (size_t i = 0; i < pull.pulls.size(); ++i) {
+                    asked.edges << end.edges[qsizetype(i)];
+                    asked.wanted.push_back(pull.pulls[i].at);
+                    asked.trusted.push_back(pull.pulls[i].found ? 1 : 0);
+                    asked.astray.push_back(pull.found && std::abs(pull.off) > 3);
+                    asked.cluster.push_back(cluster);
+                    asked.scale.push_back(std::max(1.0, 2 * std::abs(pull.off)));
+                    asked.lost.push_back(!pull.found);
+                }
+            }
+            add(rays * 0.15);
         }
         // Where the picture tells what is nothing, few edges can be taken
         // for others, so those far off have the most to say: what lies well
@@ -1005,6 +1056,47 @@ bool Fitter::isBelied(const Values &values, bool shadows) {
     return any && led * 8 > all;
 }
 
+bool Fitter::isBetterUnshadowed(Values *values, const Values &with, Part *eyes, double enough, double reach) {
+    Part thrown = *eyes, bare = *eyes;
+    thrown.outlines = false, bare.shadows = bare.farShadows = false;
+    if (finely(with, thrown).good())
+        return false;
+    settle(values, bare, enough, reach);
+    const Share was = finely(with, bare), is = finely(*values, bare);
+    talk("its shadows aren't found: %.3f more than by chance with them, %.3f without", was.more(), is.more());
+    if (!is.good() || is.more() <= was.more())
+        return false;
+    *eyes = bare;
+    return true;
+}
+
+bool Fitter::slip(Values *values) {
+    if (spent(0.7))
+        return false;
+    Part part = only({Eyes, Things});
+    part.slips = true;
+    Values other = *values;
+    Try now = attempt(other);
+    if (!now.good)
+        return false;
+    Asked asked = ask(now, 0, 1, part);
+    if (asked.slipped == 0)
+        return false;
+    // All the way at once: from half of it, either line is as near.
+    asked.far = std::max(asked.far, 64.0);
+    double moved = 0;
+    if (!improve(&other, asked, slopes(now, other, asked, false, part), part.open, &moved, 1, &now))
+        return false;
+    part.slips = false;
+    settle(&other, part, 0.1, 16);
+    const Share was = finely(*values, everything()), is = finely(other, everything());
+    talk("slipped: %d, moved %.1f, %.3f of %.3f, was %.3f of %.3f", asked.slipped, moved, is.on, is.byChance, was.on, was.byChance);
+    if (is.more() <= was.more() + 0.002)
+        return false;
+    *values = other;
+    return true;
+}
+
 QVector<ViewMatch> Fitter::compareAll(const Values &values) {
     QVector<ViewMatch> matches;
     const Try now = attempt(values);
@@ -1029,9 +1121,11 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
     std::vector<double> normal(n * n, 0), scores(size_t(asked.clusters) * n, 0);
     double squares = 0, weights = 0;
     // A side of a thing can lie a little off all along it, as light and
-    // blur have it, which its edges agree about and so don't tell.
+    // blur have it, which its edges agree about and so don't tell. Where they are
+    // seen to lie farther off than that, all to one side, it is as much as they do.
     constexpr double aside = 0.25; // Pixels.
     std::map<std::array<int, 4>, std::vector<double>> sides;
+    std::map<std::array<int, 4>, std::pair<double, double>> off; // What they want, and by what weight.
     // Which objects the picture hasn't, and how much of what each number does is with them.
     QSet<int> gone, hardly;
     for (const ViewMatch &match : after)
@@ -1068,7 +1162,9 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         const double weight = asked.weight(i, asked.wanted[i]);
         squares += weight * asked.wanted[i] * asked.wanted[i], weights += weight;
         const Edge &edge = asked.edges[qsizetype(i)];
-        std::vector<double> &side = sides[{edge.view, edge.owner, int(edge.kind), int(std::floor((std::atan2(edge.ny, edge.nx) / M_PI + 1) * 4 + 0.5)) % 8}];
+        const std::array<int, 4> which{edge.view, edge.owner, int(edge.kind), int(std::floor((std::atan2(edge.ny, edge.nx) / M_PI + 1) * 4 + 0.5)) % 8};
+        off[which].first += weight * asked.wanted[i], off[which].second += weight;
+        std::vector<double> &side = sides[which];
         side.resize(n, 0);
         for (size_t a = 0; a < n; ++a) {
             side[a] += weight * row[a] * aside;
@@ -1077,6 +1173,9 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
                 normal[a * n + b] += weight * row[a] * row[b];
         }
     }
+    for (const auto &[which, wanted] : off)
+        for (double &one : sides[which])
+            one *= std::max(1.0, std::abs(wanted.first) / std::max(wanted.second, 1e-9) / aside);
     const double noise = weights > 0 ? squares / weights + 0.01 : 1; // A tenth of a pixel at the least.
     constexpr double usual = 0.01; // How much a lens bends, of what is half the picture's height from its middle.
     for (size_t a = 0; a < n; ++a)
