@@ -98,14 +98,16 @@ bool Fitter::begin(Values *start, QString *error) {
             return false;
         sight.fillWhenCovered(scene, view);
         Side side;
+        const auto add = [&](const char *what, double least, double most) {
+            m_numbers << OpenNumber{sight.file + ' ' + what, -1, least, most, 0};
+            start->push_back(0);
+            return int(m_numbers.size()) - 1;
+        };
+        if (!sight.side && !view.parallel)
+            side.lens = add("lens", -0.05, 0.05);
         if (sight.side) {
             side.view = view;
             const double tall = 2 * view.halfHeight;
-            const auto add = [&](const char *what, double least, double most) {
-                m_numbers << OpenNumber{sight.file + ' ' + what, -1, least, most, 0};
-                start->push_back(0);
-                return int(m_numbers.size()) - 1;
-            };
             if (!sight.middle)
                 side.right = add("right", -tall / 3, tall / 3), side.up = add("up", -tall / 3, tall / 3);
             if (sight.height <= 0)
@@ -131,9 +133,10 @@ bool Fitter::begin(Values *start, QString *error) {
 }
 
 Part Fitter::only(const QVector<Of> &those) const {
-    Part part = everything();
+    Part part;
+    part.open.assign(m_of.size(), 0);
     for (size_t k = 0; k < m_of.size(); ++k)
-        part.open[k] = those.contains(m_of[k]);
+        part.open[k] = m_of[k] == Lens ? m_bends && those.contains(Eyes) : those.contains(m_of[k]);
     return part;
 }
 
@@ -198,6 +201,23 @@ std::vector<double> Fitter::pins(const Values &values) {
         off.push_back(std::isnan(y) ? nowhere : std::clamp(y - pin.y * m_sights[v].picture.smaller, -nowhere, nowhere));
     }
     return off;
+}
+
+std::vector<double> Fitter::pinsAgainst(const std::vector<double> &off, double most, std::vector<double> *counts, std::vector<double> *weights) const {
+    std::vector<double> costs;
+    for (size_t p = 0; p < off.size(); p += 2) {
+        const double free = m_sights[size_t(m_pinned[qsizetype(p / 2)])].picture.size().width() / 100.0, wide = 4 * free;
+        const double far = std::hypot(off[p], off[p + 1]), over = std::max(0.0, far - free), grown = std::sqrt(1 + over * over / (wide * wide));
+        const double each = 2 * most / double(off.size());
+        costs.push_back(2 * each * (grown - 1));
+        for (size_t q = p; q < p + 2; ++q) {
+            if (counts)
+                counts->push_back(far > 0 ? off[q] * over / far : 0);
+            if (weights)
+                weights->push_back(over > 0 ? each / (wide * wide * grown) : 0);
+        }
+    }
+    return costs;
 }
 
 double Fitter::pinsOff(const Values &values) {
@@ -300,7 +320,7 @@ bool Fitter::lay(const Values &values, Laying *laying) {
     return true;
 }
 
-Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) {
+Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part, bool forgiving) {
     // The edges of each view, and which are of one object: where the picture has
     // those is looked for together.
     struct Group {
@@ -309,6 +329,7 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
         QVector<int> places;
         ObjectMatch match;
         std::vector<Pull> pulls;
+        QVector<OwnSide> sides;
     };
     std::vector<Scene::Seen> seen;
     std::vector<QVector<int>> every(m_sights.size());
@@ -322,13 +343,17 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
         QMap<QPair<int, bool>, QVector<int>> own;
         for (int i = 0; i < int(edges.size()); ++i) {
             const bool shadow = edges[i].kind == Edge::Shadow;
-            if ((shadow ? !part.shadows : !part.outlines) || part.without.contains(edges[i].owner))
+            // Shadows that aren't heeded are looked for too, as they say which of the
+            // picture's lines are theirs.
+            const bool heeded = (shadow ? part.shadows : part.outlines) && !part.without.contains(edges[i].owner);
+            if (!heeded && !(shadow && part.outlines))
                 continue;
             own[{edges[i].owner, shadow}] << i;
-            every[v] << i;
+            if (heeded)
+                every[v] << i;
         }
         for (auto it = own.cbegin(); it != own.cend(); ++it)
-            groups.push_back({v, it.key().second, it.value(), {}, {}});
+            groups.push_back({v, it.key().second, it.value(), {}, {}, {}});
         add(double(seen.back().hits.size()) * 0.15 + double(edges.size()) * (reach > 0 ? 130 : 5));
     }
     const auto share = [](size_t count, const auto &work) {
@@ -351,7 +376,29 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
         Group &group = groups[k];
         group.pulls.resize(size_t(seen[group.view].edges.size()));
         place(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, group.places, reach, &group.match, &group.pulls, reach > 0 ? &all[group.view].laid : nullptr, coarsest);
+        // A side can be elsewhere by itself.
+        group.sides = sidesOf(std::as_const(seen)[group.view].edges, group.places);
+        for (OwnSide &side : group.sides)
+            judgeSide(m_sights[group.view].picture, std::as_const(seen)[group.view].edges, group.shadow ? 0 : reach > 0 ? std::clamp(reach, 32.0, 96.0) : 32, &group.pulls, &side);
     });
+    for (size_t v = 0; v < m_sights.size(); ++v) {
+        // All of a view in one list, and each side's pulls back to where they were.
+        QVector<OwnSide *> sides;
+        std::vector<Pull> pulls(size_t(seen[v].edges.size()));
+        for (Group &group : groups)
+            if (group.view == v)
+                for (OwnSide &side : group.sides) {
+                    sides << &side;
+                    for (const int i : std::as_const(side.places))
+                        pulls[size_t(i)] = group.pulls[size_t(i)];
+                }
+        settleClaims(std::as_const(seen)[v].edges, sides, &pulls);
+        for (Group &group : groups)
+            if (group.view == v)
+                for (const OwnSide &side : std::as_const(group.sides))
+                    for (const int i : side.places)
+                        group.pulls[size_t(i)] = pulls[size_t(i)];
+    }
 
     Asked asked;
     size_t next = 0;
@@ -363,6 +410,8 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
         for (; next < groups.size() && groups[next].view == v; ++next) {
             const Group &group = groups[next];
             const ObjectMatch &match = group.match;
+            if (group.shadow && (!part.shadows || part.without.contains(edges[group.places.first()].owner)))
+                continue;
             double trust = group.places.size() < 4 ? 0 : match.edges && match.verdict != ObjectMatch::Little
                                      ? std::clamp((match.found - match.byChance) / std::max(0.2, 1 - match.byChance) * 1.3, 0.03, 1.0) : 0.1;
             if (group.shadow && !part.farShadows) {
@@ -376,6 +425,19 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
                     off.push_back(std::abs(group.pulls[size_t(i)].at));
             // One that is far off as a whole counts as a whole.
             const double scale = std::max(1.0, 2 * middleOf(off, 0.6));
+            QHash<int, double> led;
+            QSet<int> lost, astray;
+            for (const OwnSide &side : group.sides)
+                for (const int i : side.places) {
+                    // What is off all along is no noise, so it counts in full on
+                    // the way there; at the end it may be what the scene hasn't.
+                    if (side.led || (side.isAstray() && !forgiving))
+                        led.insert(i, std::max(scale, 2 * std::abs(side.off)));
+                    if (side.isAstray(3))
+                        astray.insert(i);
+                    if (side.lost)
+                        lost.insert(i);
+                }
             everyOff.insert(everyOff.end(), off.begin(), off.end());
             QHash<QPair<int, int>, int> squares;
             for (const int i : group.places) {
@@ -385,9 +447,11 @@ Asked Fitter::ask(const Try &now, double reach, int coarsest, const Part &part) 
                     squares.insert(square, asked.clusters++);
                 asked.edges << edge;
                 asked.wanted.push_back(group.pulls[size_t(i)].at);
-                asked.trusted.push_back(group.pulls[size_t(i)].found ? trust : 0);
+                asked.trusted.push_back(!group.pulls[size_t(i)].found ? 0 : led.contains(i) ? std::max(trust, 0.5) : trust);
+                asked.astray.push_back(astray.contains(i));
                 asked.cluster.push_back(squares.value(square));
-                asked.scale.push_back(scale);
+                asked.scale.push_back(led.value(i, scale));
+                asked.lost.push_back(lost.contains(i));
             }
         }
         // Where the picture tells what is nothing, few edges can be taken
@@ -614,7 +678,7 @@ std::vector<double> Fitter::follow(const Try &made, const Asked &asked, const st
     return at;
 }
 
-bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved, double rough, Try *there) {
+bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float> &rows, const std::vector<char> &open, double *moved, double rough, Try *there) {
     const size_t count = size_t(asked.edges.size()), n = values->size();
     std::vector<double> normal(n * n, 0), against(n, 0);
     double before = 0;
@@ -630,6 +694,44 @@ bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float
             against[a] += weight * row[a] * asked.wanted[i];
             for (size_t b = 0; b <= a; ++b)
                 normal[a * n + b] += weight * row[a] * row[b];
+        }
+    }
+    // Somebody has seen where the pins are, so edges that lie as well on something
+    // else don't lead away from there.
+    double held = 0;
+    std::vector<double> pinned;
+    const auto pinsHold = [&](const std::vector<double> &off) {
+        double sum = 0;
+        for (const double one : pinsAgainst(off, held))
+            sum += one;
+        return sum;
+    };
+    if (!m_pinned.isEmpty()) {
+        for (size_t i = 0; i < count; ++i)
+            held += asked.trusted[i] * asked.scale[i];
+        pinned = pins(*values);
+        before += pinsHold(pinned);
+        std::vector<double> counts, weights;
+        pinsAgainst(pinned, held, &counts, &weights);
+        if (std::any_of(weights.cbegin(), weights.cend(), [](double one) { return one > 0; })) {
+            std::vector<double> goes(pinned.size() * n, 0);
+            for (size_t a = 0; a < n; ++a) {
+                if (!open[a])
+                    continue;
+                const OpenNumber &number = m_numbers[qsizetype(a)];
+                const double step = (number.most - number.least) * 1e-4 * ((*values)[a] > (number.least + number.most) / 2 ? -1 : 1);
+                Values other = *values;
+                other[a] += step;
+                const std::vector<double> there = pins(other);
+                for (size_t p = 0; p < pinned.size(); ++p)
+                    goes[p * n + a] = (there[p] - pinned[p]) / step;
+            }
+            for (size_t p = 0; p < pinned.size(); ++p)
+                for (size_t a = 0; a < n; ++a) {
+                    against[a] -= weights[p] * goes[p * n + a] * counts[p];
+                    for (size_t b = 0; b <= a; ++b)
+                        normal[a * n + b] += weights[p] * goes[p * n + a] * goes[p * n + b];
+                }
         }
     }
     Values size(n);
@@ -711,6 +813,8 @@ bool Fitter::improve(Values *values, const Asked &asked, const std::vector<float
             }
         if (gone > used * 2 / 5)
             continue;
+        if (!m_pinned.isEmpty())
+            after += pinsHold(pins(to));
         if (after < before) {
             *values = to;
             *moved = std::min(shift, most);
@@ -735,11 +839,11 @@ int Fitter::settle(Values *values, const Part &part, double enough, double reach
             now = attempt(*values, rough);
         if (!now.good)
             break;
-        const Asked asked = ask(now, reach, coarsest, part);
+        const Asked asked = ask(now, reach, coarsest, part, fine && settled >= 2);
         say(asked.on);
         const std::vector<float> rows = slopes(now, *values, asked, fine, part);
         double moved = 0;
-        const bool better = improve(values, asked, rows, &moved, roughly, &now);
+        const bool better = improve(values, asked, rows, part.open, &moved, roughly, &now);
         talk("%.0f M done, round %d reach %.0f coarsest %d edges %d typical %.2f far %.2f on %.3f moved %.3f %s", m_work / 1e6, round, reach, coarsest, int(asked.edges.size()), asked.typical,
                     asked.far, asked.on, moved, better ? "" : "no better");
         if (fine) {
@@ -759,6 +863,37 @@ int Fitter::settle(Values *values, const Part &part, double enough, double reach
         }
     }
     return round;
+}
+
+bool Fitter::findBends(Values *values) {
+    if (!has(Eyes) || !has(Lens) || spent())
+        return false;
+    const auto off = [&](const Values &those) {
+        const Try now = attempt(those);
+        if (!now.good)
+            return 1e9;
+        const Part part = only({Eyes, Things});
+        const Asked asked = ask(now, 0, 1, part);
+        double sum = 0;
+        for (size_t i = 0; i < asked.wanted.size(); ++i) {
+            const double squared = asked.wanted[i] * asked.wanted[i];
+            sum += asked.trusted[i] > 0 ? squared / (squared + 1) : 1;
+        }
+        return sum / double(std::max<size_t>(asked.wanted.size(), 1));
+    };
+    const double straight = off(*values);
+    Values other = *values;
+    m_bends = true;
+    settle(&other, only({Eyes, Things}), 0.04, 12);
+    const double bent = off(other);
+    talk("bends: %.4f off straight, %.4f bent by %.4f", straight, bent, bendOf(other, 0));
+    // One number more always finds a little to mend.
+    if (bent > 0.96 * straight) {
+        m_bends = false;
+        return false;
+    }
+    *values = other;
+    return true;
 }
 
 std::vector<double> Fitter::roughly(const std::vector<Values> &all, const Part &part) {
@@ -848,6 +983,28 @@ Fitter::Share Fitter::finely(const Values &values, const Part &part) {
     return {sum.on / count, sum.byChance / count};
 }
 
+bool Fitter::isBelied(const Values &values, bool shadows) {
+    Part still = only({Eyes});
+    still.shadows = still.farShadows = shadows || !has(Lights), still.without = m_changing;
+    const Try now = attempt(values);
+    if (!now.good || !has(Eyes))
+        return false;
+    const Asked asked = ask(now, 0, 1, still);
+    QHash<int, QPair<int, int>> each;
+    for (qsizetype i = 0; i < asked.edges.size(); ++i) {
+        auto &[led, all] = each[asked.edges[i].owner];
+        led += asked.astray[size_t(i)], ++all;
+    }
+    // One edge of one thing may be taken for something else; where it is seen from
+    // moves more than that.
+    int led = 0, all = 0;
+    bool any = false;
+    for (const auto &one : std::as_const(each))
+        led += one.first, all += one.second, any |= one.first >= 8 && one.first * 3 > one.second;
+    talk("belied: %d of %d that stay are astray%s", led, all, any ? ", most of one thing" : "");
+    return any && led * 8 > all;
+}
+
 QVector<ViewMatch> Fitter::compareAll(const Values &values) {
     QVector<ViewMatch> matches;
     const Try now = attempt(values);
@@ -861,8 +1018,13 @@ QVector<ViewMatch> Fitter::compareAll(const Values &values) {
 void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMatch> &after, QVector<FittedNumber> *list) {
     const size_t n = values.size();
     const Try now = attempt(values);
-    const Asked asked = ask(now, 0, 1, everything());
-    const std::vector<float> rows = slopes(now, values, asked, true, everything());
+    // A lens may bend by less than could be told, and where it is seen from is then
+    // as much less sure.
+    Part part = everything();
+    for (size_t k = 0; k < n; ++k)
+        part.open[k] |= m_of[k] == Lens && has(Eyes);
+    const Asked asked = ask(now, 0, 1, part);
+    const std::vector<float> rows = slopes(now, values, asked, true, part);
     const size_t count = size_t(asked.edges.size());
     std::vector<double> normal(n * n, 0), scores(size_t(asked.clusters) * n, 0);
     double squares = 0, weights = 0;
@@ -885,6 +1047,8 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         shadowed = finely(values, lights).good();
     }
     std::vector<double> all(n, 0), withGone(n, 0), withHardly(n, 0);
+    // How many edges of sides found farther off want more of each number, and less.
+    std::vector<int> more(n, 0), less(n, 0);
     for (size_t i = 0; i < count; ++i) {
         const float *row = &rows[i * n];
         for (size_t a = 0; a < n; ++a) {
@@ -894,7 +1058,12 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
             if (hardly.contains(asked.edges[qsizetype(i)].owner))
                 withHardly[a] += std::abs(row[a]);
         }
-        if (asked.trusted[i] <= 0)
+        if (asked.trusted[i] > 0 && asked.astray[i])
+            for (size_t a = 0; a < n; ++a)
+                if (const double way = double(row[a]) * asked.wanted[i]; way != 0)
+                    ++(way > 0 ? more : less)[a];
+        // What few of a side found is as well something else.
+        if (asked.trusted[i] <= 0 || asked.lost[i])
             continue;
         const double weight = asked.weight(i, asked.wanted[i]);
         squares += weight * asked.wanted[i] * asked.wanted[i], weights += weight;
@@ -909,6 +1078,13 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         }
     }
     const double noise = weights > 0 ? squares / weights + 0.01 : 1; // A tenth of a pixel at the least.
+    constexpr double usual = 0.01; // How much a lens bends, of what is half the picture's height from its middle.
+    for (size_t a = 0; a < n; ++a)
+        if (part.open[a] && m_of[a] == Lens) {
+            normal[a * n + a] += noise / (usual * usual);
+            std::vector<double> &lens = sides[{-1, int(a), 0, 0}];
+            lens.assign(n, 0), lens[a] = noise / usual;
+        }
     Values size(n);
     for (size_t a = 0; a < n; ++a)
         size[a] = std::sqrt(normal[a * n + a]);
@@ -930,6 +1106,47 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         for (size_t a = 0; a < n; ++a)
             for (size_t b = 0; b < n; ++b)
                 inverse[a * n + b] += vectors[a * n + j] * vectors[b * n + j] / eigenvalues[j];
+    }
+    // All else is measured from where it is seen from.
+    const bool belied = isBelied(values, true);
+    // How much of what would tell each number apart from the others is found: how long
+    // a pipe is only its end tells, however well its sides lie.
+    std::vector<double> told(n, 1);
+    {
+        // Those not found as well, which the slopes else leave out.
+        Asked whether = asked;
+        std::fill(whether.trusted.begin(), whether.trusted.end(), 1);
+        const std::vector<float> every = slopes(now, values, whether, true, part);
+        std::vector<double> whole(n * n, 0), wide(n, 0), strengths, ways;
+        for (size_t i = 0; i < count; ++i)
+            for (size_t a = 0; a < n; ++a)
+                for (size_t b = 0; b < n; ++b)
+                    whole[a * n + b] += double(every[i * n + a]) * every[i * n + b];
+        for (size_t a = 0; a < n; ++a)
+            wide[a] = std::sqrt(whole[a * n + a]);
+        for (size_t a = 0; a < n; ++a)
+            for (size_t b = 0; b < n; ++b)
+                whole[a * n + b] = wide[a] > 0 && wide[b] > 0 ? whole[a * n + b] / (wide[a] * wide[b]) : 0;
+        eigen(whole, n, &strengths, &ways);
+        std::vector<double> apart(n * n, 0);
+        for (size_t j = 0; j < n; ++j)
+            for (size_t a = 0; a < n && strengths[j] > 1e-7; ++a)
+                for (size_t b = 0; b < n; ++b)
+                    apart[a * n + b] += ways[a * n + j] * ways[b * n + j] / strengths[j];
+        for (size_t a = 0; a < n; ++a) {
+            double found = 0, both = 0;
+            for (size_t i = 0; i < count; ++i) {
+                double one = 0;
+                for (size_t b = 0; b < n; ++b)
+                    if (wide[b] > 0)
+                        one += apart[a * n + b] * every[i * n + b] / wide[b];
+                both += one * one;
+                if (asked.trusted[i] > 0 && !asked.lost[i])
+                    found += one * one;
+            }
+            if (both > 0)
+                told[a] = found / both;
+        }
     }
     for (int k = 0; k < int(own()); ++k) {
         const size_t a = size_t(k);
@@ -954,10 +1171,17 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         }
         const bool dead = blind[a] || size[a] <= 0 || size[a] * range < 0.5 * std::sqrt(std::max(weights, 1.0)) * 0.2;
         const double error = dead ? range : std::sqrt(std::max(squared, 3 * noise * inverse[a * n + a])) / size[a];
-        fitted.giveOrTake = std::min(2 * error, range);
+        // Where some of what tells it isn't found, what is may as well be something else's:
+        // over many scenes the error grew about so with what was missing.
+        fitted.giveOrTake = std::min(2 * error * (1 + 4 * (1 - told[a])), range);
         const double toBound = std::min(values[a] - number.least, number.most - values[a]);
+        // What it changes lies farther off, past where it may go.
+        const int past = values[a] - number.least < number.most - values[a] ? less[a] : more[a];
+        const bool held = toBound < 1e-6 * range && past >= 8 && past * 4 > (more[a] + less[a]) * 3;
         // Where a quarter of its room is left open, the picture hardly tells.
-        if (fitted.giveOrTake > 0.125 * range) {
+        if (held) {
+            fitted.state = FittedNumber::AtBound;
+        } else if (fitted.giveOrTake > 0.125 * range) {
             fitted.state = FittedNumber::Unsure;
             // Those it goes together with, along the ways the edges tell least.
             for (size_t j = 0; j < n; ++j)
@@ -970,8 +1194,13 @@ void Fitter::judge(const Values &values, const Values &was, const QVector<ViewMa
         }
         if (m_of[a] == Lights ? !shadowed : all[a] > 0 && withGone[a] > 0.5 * all[a])
             fitted.state = FittedNumber::Unmatched;
+        else if (belied && (fitted.state == FittedNumber::Found || fitted.state == FittedNumber::AtBound))
+            fitted.state = FittedNumber::Doubtful;
         else if (m_of[a] != Lights && fitted.state != FittedNumber::Unsure && withGone[a] + withHardly[a] > 0.5 * all[a])
             fitted.state = FittedNumber::Doubtful;
+        else if (fitted.state == FittedNumber::Found && told[a] < 0.7)
+            fitted.state = FittedNumber::Doubtful;
+        talk("told: %s %.2f", qPrintable(number.name), told[a]);
         *list << fitted;
     }
 }
@@ -984,6 +1213,7 @@ bool Fitter::eyeAt(const QVector<SceneObject> &objects, const Values &values, si
             return false;
         *view = View::through(PathTrace::Eye::of(objects[row], objects), m_sights[v].picture.size());
         view->name = objects[row].name;
+        view->bend = bendOf(values, v);
         return true;
     }
     const Side &side = m_sides[v];
@@ -1078,7 +1308,7 @@ void Fitter::sort(const Values &start) {
     for (size_t k = 0; k < n; ++k) {
         const OpenNumber &number = m_numbers[qsizetype(k)];
         if (number.op < 0)
-            m_of[k] = Eyes;
+            m_of[k] = std::any_of(m_sides.cbegin(), m_sides.cend(), [&](const Side &side) { return side.lens == int(k); }) ? Lens : Eyes;
         if (known[k] || number.op < 0)
             continue;
         Values other = start;

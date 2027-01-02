@@ -80,6 +80,21 @@ private slots:
         QCOMPARE(smoke(glass(1, {0, 0, 0}, {2, 2, 2}), {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}), 1);
     }
 
+    // Many small things of glass are a box as well, but hide the glass behind
+    // them, and are on the side of a pane that most of them are.
+    void manyThingsOfGlassAreOneMore() {
+        const SceneObject eye = eyeAt({0, 0, 12}), pane = glass(1, {0, 0, 0}, {2, 2, 0.02f});
+        const auto asked = [&](float from, float to, bool isGlass) {
+            const GlassOrder order = glassOrder({pane}, eye, 1.5, {{-1, {-1, -1, from}, {1, 1, to}, isGlass}});
+            return Levels{order.deepest, order.levels.value(1), order.levels.value(-1)};
+        };
+        QCOMPARE(asked(1, 2, true), (Levels{1, 1, 0}));
+        QCOMPARE(asked(1, 2, false), (Levels{0, 0, 0}));
+        QCOMPARE(asked(-2, -1, true), (Levels{1, 0, 1}));
+        QCOMPARE(asked(-3, 1, true), (Levels{1, 0, 1}));
+        QCOMPARE(asked(-1, 3, true), (Levels{1, 1, 0}));
+    }
+
     void whatIsBesideIsNotBehind() {
         QCOMPARE(levels({glass(1, {-2, 0, 2}), glass(2, {2, 0, -2})}, eyeAt({0, 0, 10})), (Levels{0, 0, 0}));
         // One alone, and what isn't glass, hidden or out of the picture.

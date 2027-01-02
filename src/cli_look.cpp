@@ -15,6 +15,7 @@
 #include "look.h"
 #include "particlescene.h"
 #include "lookrender.h"
+#include "shownparticles.h"
 
 // `omablend look`: the scene from several sides on one sheet, for an agent
 // to see what it built. The views are worked out in look.cpp, drawn one
@@ -202,6 +203,7 @@ int lookCommand(const QStringList &arguments) {
         return fail(backend.error());
 
     const QString image = QFileInfo(output).absoluteFilePath();
+    const QString fewerDrawn = ShownParticles::notAllDrawn(backend);
     if (!json) {
         print(stdout, QString("Drew %1 (%2x%3): %4, grid %5")
                           .arg(output)
@@ -217,6 +219,8 @@ int lookCommand(const QStringList &arguments) {
             print(stdout, QString("Objects that show but had no room for a label: %1. Look closer at some with --object "
                                   "<index or name>, repeatable; --json lists them per tile.")
                               .arg(dropped.join(", ")));
+        if (!fewerDrawn.isEmpty())
+            print(stdout, fewerDrawn);
         return 0;
     }
     QJsonArray tiles;
@@ -271,7 +275,7 @@ int lookCommand(const QStringList &arguments) {
     QJsonArray focusList;
     for (int row : std::as_const(focus))
         focusList << QJsonObject{{"index", row}, {"name", objects[row].name}};
-    const QJsonObject result{{"ok", true},
+    QJsonObject result{{"ok", true},
                              {"file", file},
                              {"image", image},
                              {"width", sheet.width()},
@@ -288,6 +292,8 @@ int lookCommand(const QStringList &arguments) {
                              {"bounds", QJsonObject{{"min", toJson(box.min)}, {"max", toJson(box.max)}}},
                              {"tiles", tiles},
                              {"labels", labelList}};
+    if (!fewerDrawn.isEmpty())
+        result.insert("warnings", QJsonArray{fewerDrawn});
     fprintf(stdout, "%s", QJsonDocument(result).toJson().constData());
     return 0;
 }

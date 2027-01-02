@@ -46,12 +46,19 @@ bool along(const View &view, const double way[2], Far place, double *at) {
     if (depth <= 1e-9)
         return false;
     const double by = view.halfHeight * (view.parallel ? 1 : depth) * 2 / view.size.height();
+    if (view.bend != 0) {
+        const double half = view.size.height() / 2.0;
+        double right = dot(away, view.right) / (by * half), up = dot(away, view.up) / (by * half);
+        view.bent(&right, &up);
+        *at = (right * way[0] - up * way[1]) * half;
+        return true;
+    }
     *at = (dot(away, view.right) * way[0] - dot(away, view.up) * way[1]) / by;
     return true;
 }
 bool sameView(const View &a, const View &b) {
     const auto same = [](V3 p, V3 q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
-    return same(a.place, b.place) && same(a.right, b.right) && same(a.up, b.up) && same(a.ahead, b.ahead) && a.halfHeight == b.halfHeight;
+    return same(a.place, b.place) && same(a.right, b.right) && same(a.up, b.up) && same(a.ahead, b.ahead) && a.halfHeight == b.halfHeight && a.bend == b.bend;
 }
 } // namespace
 

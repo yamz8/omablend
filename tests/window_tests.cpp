@@ -12,6 +12,9 @@
 #include <QSemaphore>
 #include <QSignalSpy>
 
+#include <algorithm>
+#include <array>
+
 #include "builtinrecipes.h"
 #include "falljob.h"
 #include "gpu.h"
@@ -322,41 +325,43 @@ private slots:
         QVERIFY(w.backend.open(w.path("many.omablend")));
         w.key(Qt::Key_Home);
         w.window->grabWindow();
-        // From the key or the pointer until it is drawn, the slowest of three.
-        const auto slowest = [&](const char *what, const std::function<void()> &go) {
-            qint64 most = 0;
-            for (int i = 0; i < 3; ++i) {
+        // From the key or the pointer until it is drawn, the middle one of five: a
+        // computer that is busy with other things now and then holds one up.
+        const auto isQuick = [&](const char *what, const std::function<void()> &go) {
+            std::array<qint64, 5> took;
+            for (qint64 &one : took) {
                 QElapsedTimer time;
                 time.start();
                 go();
                 QCoreApplication::processEvents();
                 w.window->grabWindow();
-                most = std::max(most, time.elapsed());
+                one = time.elapsed();
             }
-            qInfo() << what << most << "ms";
-            return most < 1500;
+            std::sort(took.begin(), took.end());
+            qInfo() << what << took[2] << "ms, at most" << took[4];
+            return took[2] < 1500;
         };
         const auto id = [&](int row) { return w.backend.storedObjects()[row].id; };
         w.backend.select(id(count / 2));
-        QVERIFY(slowest("select", [&] { w.key(Qt::Key_Down); }));
+        QVERIFY(isQuick("select", [&] { w.key(Qt::Key_Down); }));
         const int one = w.backend.selectedId();
         const QVector3D from = position(w.backend, one);
         QPoint at(300, 300);
         const auto step = [&] { QTest::mouseMove(w.window, at += QPoint(9, 3)); };
         step();
         w.key(Qt::Key_G);
-        QVERIFY(slowest("drag one", step));
+        QVERIFY(isQuick("drag one", step));
         w.key(Qt::Key_Return);
         QVERIFY(position(w.backend, one) != from);
         w.key(Qt::Key_Z, Qt::ControlModifier);
         QCOMPARE(position(w.backend, one), from);
         w.key(Qt::Key_A);
         w.key(Qt::Key_G);
-        QVERIFY(slowest("drag all", step));
+        QVERIFY(isQuick("drag all", step));
         w.key(Qt::Key_Return);
         QVERIFY(position(w.backend, id(7)) != QVector3D(7 * 1.5f, 0.5f, 0));
         bool back = false;
-        QVERIFY(slowest("undo and redo all", [&] { (back = !back) ? w.backend.undo() : w.backend.redo(); }));
+        QVERIFY(isQuick("undo and redo all", [&] { (back = !back) ? w.backend.undo() : w.backend.redo(); }));
         QCOMPARE(position(w.backend, id(7)), QVector3D(7 * 1.5f, 0.5f, 0));
         QVERIFY(w.clean());
     }

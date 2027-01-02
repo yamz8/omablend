@@ -65,11 +65,16 @@ are, where, and how many hit; `describe` has the same as `now`, and `--frame 80`
 asks about another. None alive, none hitting what they should, or all of them far
 below the floor are seen there, before any picture is.
 
-**Seeing it.** `look`, `render` and the window draw them, at most 200,000 of each
-set. `render --traced` draws all, lights the scene by those that glow, lets light
-into smoke. With a `shutter` both renders blur them along their way. In the plain one
-glowing ones light nothing, and smoke casts no shadow.
+**Seeing it.** `look` and `render` draw all of them, up to four million in a scene,
+and fewer copies of a thing with many triangles; the window draws 200,000 of each
+set. Where there are more, some stand for all: denser smoke, larger drops, so that
+about as much is covered. `render` and `look` say so with the numbers, and
+`describe` has `drawnInRender` and `drawnInWindow`. `render --traced` draws all,
+lights the scene by those that glow, lets light into smoke. With a `shutter` both
+renders blur them along their way. In the plain one glowing ones light nothing, and
+smoke casts no shadow.
 
 What hits something is worked out from the start, so the first look at a late frame
-of a hundred thousand takes some seconds; the ones after it are quick. Exports leave
-particles out.
+of a hundred thousand takes some seconds, and of a million a minute or so; the ones
+after it are quick. Traced smoke takes longer the more puffs lie over each other.
+Exports leave particles out.

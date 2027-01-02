@@ -35,12 +35,16 @@ bool change(Type *held, const Type &value) {
 
 void InstanceTable::put(const std::vector<Entry> &entries) {
     const qsizetype size = qsizetype(entries.size() * sizeof(Entry));
-    if (entries.empty() && !m_count)
+    if (size == m_data.size() && (!size || !memcmp(m_data.constData(), entries.data(), size_t(size))))
         return;
-    if (size == m_data.size() && !memcmp(m_data.constData(), entries.data(), size_t(size)))
+    put(QByteArray(reinterpret_cast<const char *>(entries.data()), size));
+}
+
+void InstanceTable::put(const QByteArray &entries) {
+    if (entries == m_data)
         return;
-    m_data = QByteArray(reinterpret_cast<const char *>(entries.data()), size);
-    const int before = std::exchange(m_count, int(entries.size()));
+    m_data = entries;
+    const int before = std::exchange(m_count, int(entries.size() / qsizetype(sizeof(Entry))));
     markDirty();
     if (before != m_count)
         emit countChanged();

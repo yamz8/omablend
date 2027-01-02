@@ -5,6 +5,7 @@
 #include <QRect>
 #include <QString>
 #include <QVector>
+#include <cmath>
 #include <vector>
 
 #include "matchpicture.h"
@@ -56,6 +57,28 @@ Laid lay(const Picture &picture, const QVector<Edge> &edges, const QVector<int> 
 // The share of the edges that have one of the picture's within `within` pixels
 // where that puts them, and what it would be, on average, a little to the side.
 double shareFound(const Picture &picture, const QVector<Edge> &edges, const QVector<int> &places, const Laid &laid, double within, double *byChance);
+
+// One side of an object: edges of one kind that run alike, in line with one another.
+// An object is laid as a whole, so one that is too wide by a tenth has three sides
+// in place and the fourth beside its own, where nothing is.
+struct OwnSide {
+    QVector<int> places; // In the list of edges.
+    bool lost = false;   // Most of it found nothing, or only strays.
+    bool led = false;    // It was lost, and found by itself farther off.
+    bool agrees = false; // Whether most of it is off by the same,
+    double off = 0;      // which is so much, in pixels. Of one led by a turn, about so much.
+    bool isAstray(double by = 1.5) const { return agrees && std::abs(off) > by; }
+};
+QVector<OwnSide> sidesOf(const QVector<Edge> &edges, const QVector<int> &places);
+// Says which sides are lost where their object lies. With `reach`, each of those is
+// looked for by itself, up to so many pixels across: where most of it has an
+// edge at one shift and turn, as grain and clutter don't, its pulls are made to lead there.
+void judgeSide(const Picture &picture, const QVector<Edge> &edges, double reach, std::vector<Pull> *pulls, OwnSide *side);
+
+// One line of the picture is one edge of the scene. Of two sides that lie apart and
+// both found the same line, as a dark frame's own edge and that of its shadow, the
+// one that is farther from it has found nothing.
+void settleClaims(const QVector<Edge> &edges, const QVector<OwnSide *> &sides, std::vector<Pull> *pulls);
 
 struct ObjectMatch {
     enum Verdict {

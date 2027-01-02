@@ -3,10 +3,14 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
+#include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 
 #include "backend.h"
+#include "glassorder.h"
 #include "parallel.h"
 
 namespace {
@@ -115,49 +119,143 @@ qsizetype trianglesOf(const SceneObject &object) {
     return triangles;
 }
 
-// How many of a cloud are drawn; triangles is of what they are copies of.
-qsizetype mostDrawn(const ParticleCloud &cloud, qsizetype triangles) {
-    if (cloud.look.look != Particles::Look::Copies)
-        return maxShownParticles;
-    return std::clamp<qsizetype>(ShownParticles::mostTriangles / std::max<qsizetype>(1, triangles), 1, maxShownParticles);
+// A number from 0 up to 1 for each, spread evenly over those born one after
+// another: with those below a share left, as many are gone everywhere.
+float turnOfChoice(quint32 id) { return float((id * 2654435769u) >> 8) * 0x1p-24f; }
+
+// How those are chosen that are drawn of a cloud with more than can be, and
+// what they do for the others. They are the same ones at every frame, and where
+// there come to be more or fewer, the next to go shrinks away rather than be
+// gone at once, which would flicker. Those that are on their way out come on
+// top of the share that is asked for.
+struct Thinning {
+    float whole, fading;
+    explicit Thinning(double share) : whole(float(share)), fading(float(share) / 20) {}
+    // How large one is drawn, as a share of its size.
+    float sizeOf(quint32 id) const { return std::clamp((whole + fading - turnOfChoice(id)) / fading, 0.0f, 1.0f); }
+    // How much of what all would cover they do.
+    float covers() const {
+        const float last = std::max(0.0f, (whole + fading - 1) / fading); // The size of the last there is.
+        return std::min(1.0f, whole) + fading / 3 * (1 - last * last * last);
+    }
+};
+
+// How much of the light that meets a puff it takes, its edge and its middle
+// together, by how opaque it is through the middle (see puffs.frag).
+float takenBy(float opacity) {
+    constexpr int rings = 24;
+    float through = 0;
+    for (int i = 0; i < rings; ++i) {
+        const float inside = (float(i) + 0.5f) / rings;
+        through += std::pow(1 - opacity, inside * std::sqrt(inside));
+    }
+    return 1 - through / rings;
 }
+
+// Where some puffs stand for all of them, each is denser, and, once it can't
+// be, larger, so that as much is seen through the smoke as through the whole.
+struct Denser {
+    static constexpr int steps = 256;
+    static constexpr float most = 0.99f;
+    std::array<float, steps> taken;
+    float covers;
+    explicit Denser(float covered) : covers(covered) {
+        for (int i = 0; i < steps; ++i)
+            taken[size_t(i)] = takenBy(most * float(i) / (steps - 1));
+    }
+    void make(float *opacity, float *size) const {
+        const float at = std::clamp(*opacity / most, 0.0f, 1.0f) * (steps - 1);
+        const size_t i = std::min(size_t(at), size_t(steps - 2));
+        const float wanted = (taken[i] + (taken[i + 1] - taken[i]) * (at - float(i))) / covers;
+        if (wanted >= taken.back()) {
+            *opacity = most, *size *= std::sqrt(wanted / taken.back());
+            return;
+        }
+        const size_t next = size_t(std::upper_bound(taken.begin(), taken.end(), wanted) - taken.begin());
+        *opacity = most * (float(next - 1) + (wanted - taken[next - 1]) / (taken[next] - taken[next - 1])) / (steps - 1);
+    }
+};
 } // namespace
 
-QString ShownParticles::notAllDrawn(const Backend &backend) {
+std::vector<qsizetype> ShownParticles::mostDrawn(const std::vector<ParticleCloud> &clouds, const QVector<SceneObject> &shown, bool window) {
+    std::vector<qsizetype> most;
+    qsizetype all = 0;
+    for (const ParticleCloud &cloud : clouds)
+        all += qsizetype(cloud.grains().size());
+    for (const ParticleCloud &cloud : clouds) {
+        const auto many = qsizetype(cloud.grains().size());
+        // In a render each has its part of what the whole scene may have.
+        qsizetype here = window || all <= maxDrawnParticles ? many : qsizetype(double(many) * maxDrawnParticles / double(all));
+        here = std::min(many, window ? qsizetype(maxShownParticles) : std::max<qsizetype>(here, maxShownParticles));
+        if (cloud.copied >= 0)
+            here = std::min(here, (window ? mostTriangles : mostTrianglesDrawn) / std::max<qsizetype>(1, trianglesOf(shown[cloud.copied])));
+        most.push_back(std::max<qsizetype>(here, 1));
+    }
+    return most;
+}
+
+QString ShownParticles::notAllDrawn(const Backend &backend, qint64 *leftOut) {
+    if (leftOut)
+        *leftOut = 0;
     std::vector<ParticleCloud> clouds;
     if (hasParticles(backend.storedObjects()))
         particleClouds(backend.storedObjects(), backend.objects(), backend.timing(), backend.currentFrame(), &clouds);
+    const std::vector<qsizetype> most = mostDrawn(clouds, backend.objects(), false);
     QStringList fewer;
-    for (const ParticleCloud &cloud : clouds) {
-        const qsizetype all = qsizetype(cloud.grains().size()), most = mostDrawn(cloud, cloud.copied < 0 ? 0 : trianglesOf(backend.objects()[cloud.copied]));
-        if (all > most)
-            fewer << QString("about %1 of the %2 of \"%3\"").arg(most).arg(all).arg(backend.objects()[cloud.row].name);
-    }
+    for (size_t i = 0; i < clouds.size(); ++i)
+        if (const qsizetype all = qsizetype(clouds[i].grains().size()); all > most[i]) {
+            fewer << QString("about %1 of the %2 of \"%3\"").arg(most[i]).arg(all).arg(backend.objects()[clouds[i].row].name);
+            if (leftOut)
+                *leftOut += all - most[i];
+        }
     return fewer.isEmpty() ? QString() : "Particles: only " + fewer.join(" and ") + " are drawn here. --traced has them all.";
 }
 
-void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles, double ahead) {
-    const bool same = ahead == m_ahead && cloud.state == m_cloud.state && cloud.time == m_cloud.time && cloud.ahead == m_cloud.ahead && cloud.seed == m_cloud.seed
+void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype most, double ahead) {
+    const bool same = ahead == m_ahead && most == m_most && cloud.state == m_cloud.state && cloud.time == m_cloud.time && cloud.ahead == m_cloud.ahead && cloud.seed == m_cloud.seed
         && cloud.look == m_cloud.look && cloud.middle == m_cloud.middle && cloud.scale == m_cloud.scale;
     if (same && object == m_object)
         return;
     const std::vector<particlesim::Grain> &grains = cloud.grains();
-    const bool copies = cloud.look.look == Particles::Look::Copies, streaks = cloud.look.look == Particles::Look::Streak;
-    // Where there are more than can be drawn it is the same ones at each frame.
-    const qsizetype most = mostDrawn(cloud, triangles);
-    // By its number, spread evenly: every one with a remainder below `kept`.
-    const quint64 kept = qsizetype(grains.size()) <= most ? 1000 : quint64(1000.0 * double(most) / double(grains.size()));
-    std::vector<InstanceTable::Entry> entries(grains.size());
-    std::vector<char> seen(grains.size());
-    inRuns(qsizetype(grains.size()), 2000, [&](qsizetype begin, qsizetype end, int) {
+    const bool copies = cloud.look.look == Particles::Look::Copies, streaks = cloud.look.look == Particles::Look::Streak, puffs = cloud.look.look == Particles::Look::Puff;
+    const bool all = qsizetype(grains.size()) <= most;
+    const Thinning thinning(all ? 1 : double(most) / double(grains.size()));
+    const std::optional<Denser> denser = puffs && !all ? std::optional<Denser>(thinning.covers()) : std::nullopt;
+    // Small things are larger, to cover as much as all of them did. A copy is
+    // something one knows the size of, so it makes up for half of that only.
+    const float larger = all || puffs ? 1 : std::pow(thinning.covers(), copies ? -0.25f : -0.5f);
+    // Written where they will lie, each run's behind those of the one before.
+    struct Run {
+        qsizetype first = 0, count = 0;
+        double glow = 0;
+    };
+    std::vector<Run> runs{size_t(mostRuns())};
+    if (!all)
+        inRuns(qsizetype(grains.size()), 2000, [&](qsizetype begin, qsizetype end, int run) {
+            for (qsizetype i = begin; i < end; ++i)
+                runs[size_t(run)].count += thinning.sizeOf(grains[size_t(i)].id) > 0;
+        });
+    qsizetype room = all ? qsizetype(grains.size()) : 0;
+    for (Run &run : runs)
+        run.first = std::exchange(room, room + run.count), run.count = 0;
+    QByteArray table(room * qsizetype(sizeof(InstanceTable::Entry)), Qt::Uninitialized);
+    auto *entries = reinterpret_cast<InstanceTable::Entry *>(table.data());
+    inRuns(qsizetype(grains.size()), 2000, [&](qsizetype begin, qsizetype end, int number) {
+        Run run;
+        run.first = all ? begin : runs[size_t(number)].first;
         for (size_t i = size_t(begin); i < size_t(end); ++i) {
-            if (kept < 1000 && (quint64(grains[i].id) * 7919) % 1000 >= kept)
+            const float drawn = all ? 1 : thinning.sizeOf(grains[i].id);
+            if (!(drawn > 0))
                 continue;
-            const GrainLook look = lookOf(cloud, grains[i]);
+            GrainLook look = lookOf(cloud, grains[i]);
+            if (!all) {
+                look.size *= drawn * larger;
+                if (denser)
+                    denser->make(&look.opacity, &look.size);
+            }
             if (!(look.size > 0))
                 continue;
-            seen[i] = 1;
-            InstanceTable::Entry &entry = entries[i];
+            InstanceTable::Entry &entry = entries[run.first + run.count++];
             entry.color = {look.rgb[0], look.rgb[1], look.rgb[2], 1};
             entry.instanceData = {look.glow, look.opacity, 0, 0};
             if (copies && !cloud.look.tints())
@@ -185,37 +283,60 @@ void GrainGroup::show(const ParticleCloud &cloud, const QVariantMap &object, qsi
             entry.row0 = {turn(0, 0) * scale.x(), turn(0, 1) * scale.y(), turn(0, 2) * scale.z(), place.x()};
             entry.row1 = {turn(1, 0) * scale.x(), turn(1, 1) * scale.y(), turn(1, 2) * scale.z(), place.y()};
             entry.row2 = {turn(2, 0) * scale.x(), turn(2, 1) * scale.y(), turn(2, 2) * scale.z(), place.z()};
+            run.glow += double(look.glow);
         }
+        runs[size_t(number)] = run;
     });
-    size_t count = 0;
-    float glow = 0;
-    for (size_t i = 0; i < entries.size(); ++i)
-        if (seen[i]) {
-            glow += entries[i].instanceData.x();
-            entries[count++] = entries[i];
-        }
-    entries.resize(count);
+    qsizetype count = 0;
+    double glow = 0;
+    for (const Run &run : runs) {
+        if (run.first != count)
+            std::copy(entries + run.first, entries + run.first + run.count, entries + count);
+        count += run.count, glow += run.glow;
+    }
+    table.truncate(count * qsizetype(sizeof(InstanceTable::Entry)));
     m_shape = shapeOf(cloud.look.look);
     m_cloud = cloud;
     m_ahead = ahead;
+    m_most = most;
     m_rough = count > 20000;
-    m_glow = count ? glow / float(count) : 0;
+    m_glow = count ? float(glow / double(count)) : 0;
     // Smoke is seen through, so what is behind must be drawn first.
     m_table->setDepthSortingEnabled(m_shape == "puff" || cloud.look.transmission > 0);
-    m_softBox.clear();
-    if (!entries.empty() && !copies && m_table->depthSortingEnabled()) {
-        constexpr float most = std::numeric_limits<float>::max();
-        QVector3D low(most, most, most), high = -low;
-        for (const InstanceTable::Entry &entry : entries) {
-            // Each is a unit across, and however it is turned no farther out than this.
-            const QVector3D around = 0.5f * QVector3D(entry.row0.toVector3D().length(), entry.row1.toVector3D().length(), entry.row2.toVector3D().length());
-            const QVector3D at(entry.row0.w(), entry.row1.w(), entry.row2.w());
-            for (int k = 0; k < 3; ++k)
-                low[k] = std::min(low[k], at[k] - around[k]), high[k] = std::max(high[k], at[k] + around[k]);
-        }
-        m_softBox = {low, high};
+    m_tint = Qt::white;
+    if (copies && count > 0 && cloud.look.tints()) {
+        double sum[3] = {};
+        for (qsizetype i = 0; i < count; ++i)
+            sum[0] += double(entries[i].color.x()), sum[1] += double(entries[i].color.y()), sum[2] += double(entries[i].color.z());
+        const auto share = [&](double all) { return float(std::clamp(all / double(count), 0.0, 1.0)); };
+        m_tint = QColor::fromRgbF(share(sum[0]), share(sum[1]), share(sum[2]));
     }
-    m_table->put(entries);
+    m_softBox.clear();
+    // Of a copy, what of the object is glass or soft; the others are a unit across,
+    // and a streak goes on from there to a unit behind, round at both ends.
+    const QVariantList clear = object.value("clear").toList();
+    if (count > 0 && (copies ? clear.size() == 3 : m_table->depthSortingEnabled())) {
+        constexpr float farthest = std::numeric_limits<float>::max();
+        QVector3D low(farthest, farthest, farthest), high = -low;
+        const QVector3D from = copies ? clear[0].value<QVector3D>() : QVector3D(), to = copies ? clear[1].value<QVector3D>() : QVector3D();
+        const QVector3D middle = streaks ? QVector3D(0, 0, -0.5f) : (from + to) / 2, half = (to - from) / 2;
+        for (qsizetype i = 0; i < count; ++i) {
+            const InstanceTable::Entry &entry = entries[i];
+            const QVector3D rows[3] = {entry.row0.toVector3D(), entry.row1.toVector3D(), entry.row2.toVector3D()};
+            const QVector3D place(entry.row0.w(), entry.row1.w(), entry.row2.w());
+            const float wide = streaks ? QVector3D(rows[0].x(), rows[1].x(), rows[2].x()).length() : 0;
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D &row = rows[k];
+                // However one a unit across is turned it is no farther out than this.
+                const float around = copies ? std::abs(row.x()) * half.x() + std::abs(row.y()) * half.y() + std::abs(row.z()) * half.z()
+                    : streaks ? 0.5f * (std::abs(row.z()) + wide) : 0.5f * row.length();
+                const float at = place[k] + QVector3D::dotProduct(row, middle);
+                low[k] = std::min(low[k], at - around), high[k] = std::max(high[k], at + around);
+            }
+        }
+        m_softBox = {low, high, copies && clear[2].toBool()};
+    }
+    m_table->put(table);
     emit lookChanged();
     if (object != m_object) {
         m_object = object;
@@ -275,6 +396,7 @@ void ShownParticles::updatePolish() {
         emit workingChanged();
     }
     m_clouds = clouds;
+    const std::vector<qsizetype> most = backend ? mostDrawn(clouds, backend->objects(), m_patient) : std::vector<qsizetype>();
     QVector<GrainGroup *> groups, old = m_groups;
     for (const ParticleCloud &cloud : clouds) {
         const auto found = std::find_if(old.cbegin(), old.cend(), [&](const GrainGroup *group) { return group->isFor(cloud); });
@@ -282,7 +404,6 @@ void ShownParticles::updatePolish() {
         if (found != old.cend())
             old.erase(found);
         QVariantMap object;
-        qsizetype triangles = 0;
         if (cloud.copied >= 0) {
             const auto role = [&](int which) { return backend->data(backend->index(cloud.copied), which); };
             const SceneObject &from = backend->objects()[cloud.copied];
@@ -291,9 +412,10 @@ void ShownParticles::updatePolish() {
                       {"color", from.color}, {"metallic", from.material.metallic}, {"roughness", from.material.roughness},
                       {"emission", from.material.emission}, {"transmission", from.material.transmission}, {"ior", from.material.ior},
                       {"clearcoat", from.material.layers.clearcoat}, {"clearcoatRoughness", from.material.layers.clearcoatRoughness}, {"vary", role(Backend::VaryRole)}};
-            triangles = trianglesOf(from);
+            if (const ClearBox box = clearBox(from); box.any)
+                object.insert("clear", QVariantList{box.low, box.high, box.glass});
         }
-        group->show(cloud, object, triangles, backend->momentAhead());
+        group->show(cloud, object, most[size_t(&cloud - clouds.data())], backend->momentAhead());
         groups << group;
     }
     if (groups == m_groups)

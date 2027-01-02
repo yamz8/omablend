@@ -125,6 +125,8 @@ enum Use : std::uint32_t { ForSize = 50000, ForColor, ForAxis, ForAxis2, ForPhas
 // The speed of air that swirls: how fast it goes is about 1 on the whole, the
 // swirls are about 1 across, and as much air comes to every place as leaves it.
 Vec swirl(const Vec &at);
+// The same without what only some processors can, for tests: to the bit.
+Vec swirlOneByOne(const Vec &at);
 
 class Sim {
 public:
@@ -147,6 +149,13 @@ public:
 private:
     struct Walls;
     struct Leaving;
+    // What one is born with, of those that go their way undisturbed.
+    struct Birth {
+        std::int64_t index = -1;
+        double born = 0;
+        float place[3] = {}, speed[3] = {};
+        float life = 0;
+    };
     std::shared_ptr<const Stances> stances(int frame);
     std::shared_ptr<const State> directly(int frame, const std::function<bool()> &enough);
     void advance(State *state);
@@ -168,6 +177,7 @@ private:
     std::shared_ptr<Walls> m_walls;
     std::shared_ptr<const State> m_last;
     std::vector<std::shared_ptr<const State>> m_kept; // By frame.
+    std::vector<Birth> m_births;
     int m_every = 4;
     std::vector<std::pair<int, std::shared_ptr<const Stances>>> m_stances;
 };

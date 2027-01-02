@@ -52,8 +52,10 @@ class GrainGroup : public QObject {
     Q_PROPERTY(double glow READ glow NOTIFY lookChanged)
     Q_PROPERTY(bool tinted READ tinted NOTIFY lookChanged)
     Q_PROPERTY(QVariantMap object READ object NOTIFY objectChanged)
+    // How those coloured one by one are, taken together; white for the others.
+    Q_PROPERTY(QColor tint READ tint NOTIFY lookChanged)
     // Of smoke and of what is clear: the least and the most of each axis they
-    // are in; empty for what is solid, and for copies.
+    // are in, and whether they are copies of glass; empty for what is solid.
     Q_PROPERTY(QVariantList softBox READ softBox NOTIFY lookChanged)
 
 public:
@@ -66,13 +68,16 @@ public:
     double transmission() const { return m_cloud.look.transmission; }
     double glow() const { return m_glow; }
     bool tinted() const { return m_cloud.look.tints(); }
+    QColor tint() const { return m_tint; }
     QVariantMap object() const { return m_object; }
     QVariantList softBox() const { return m_softBox; }
 
     // Whether it can be for this cloud with nothing made anew.
     bool isFor(const ParticleCloud &cloud) const { return m_shape == shapeOf(cloud.look.look); }
     // ahead is how many seconds each has gone straight on since.
-    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles, double ahead = 0);
+    // Of more than most, about so many stand for all: as much is covered by
+    // them, and hidden behind them where they are smoke.
+    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype most, double ahead = 0);
     static QString shapeOf(Particles::Look look);
 
 signals:
@@ -84,10 +89,12 @@ private:
     InstanceTable *m_table;
     ParticleCloud m_cloud;
     double m_ahead = 0;
+    qsizetype m_most = 0;
     QVariantMap m_object;
     QVariantList m_softBox;
     bool m_rough = false;
     float m_glow = 0;
+    QColor m_tint = Qt::white;
 };
 
 // The particles (particles.h) of a scene at the frame it is at, for a view that
@@ -114,13 +121,19 @@ public:
     bool working() const { return m_working; }
     QList<QObject *> groups() const { return QList<QObject *>(m_groups.cbegin(), m_groups.cend()); }
 
-    // A sentence where a scene has more at its frame than are drawn, or none.
-    static QString notAllDrawn(const Backend &backend);
+    // A sentence where a scene has more at its frame than a plain render draws,
+    // or none, and how many more.
+    static QString notAllDrawn(const Backend &backend, qint64 *leftOut = nullptr);
+    // How many of each of a scene's clouds are drawn at most, in the window or
+    // in a plain render.
+    static std::vector<qsizetype> mostDrawn(const std::vector<ParticleCloud> &clouds, const QVector<SceneObject> &shown, bool window);
 
     // Milliseconds at a time.
     static constexpr int slice = 25;
     // About as many triangles as a graphics card of its time turns at ease.
     static constexpr qsizetype mostTriangles = 24000000;
+    // And in a render, which may take some seconds.
+    static constexpr qsizetype mostTrianglesDrawn = 96000000;
 
 signals:
     void sceneChanged();

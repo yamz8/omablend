@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
+
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <immintrin.h>
+#define OMABLEND_FOUR_AT_ONCE
+#endif
 
 #include "parallel.h"
 
@@ -98,15 +104,92 @@ void noiseSlopes(const Vec &at, double (&slopes)[3][3]) {
         }
     }
 }
-} // namespace
 
-Vec swirl(const Vec &at) {
-    double d[3][3];
-    noiseSlopes(at, d);
-    // The curl of three noises, which nothing can flow out of, by what makes
-    // it 1 on the whole.
+// The curl of three noises, which nothing can flow out of, by what makes it 1
+// on the whole.
+Vec curl(const double (&d)[3][3]) {
     constexpr double even = 0.66;
     return Vec{d[2][1] - d[1][2], d[0][2] - d[2][0], d[1][0] - d[0][1]} * even;
+}
+
+#ifdef OMABLEND_FOUR_AT_ONCE
+// The same noise with four of a cell's corners worked out at once, on the
+// processors that can: most of the time of a swirling cloud goes here. Every
+// sum is taken in the order noiseSlopes() takes it, and nothing is fused, so
+// both give the same to the bit and a scene goes alike on every machine.
+__attribute__((target("avx2"))) void noiseSlopesByFour(const Vec &at, double (&slopes)[3][3]) {
+    const double fx = std::floor(at.x), fy = std::floor(at.y), fz = std::floor(at.z);
+    const auto cell = [](double f) { return std::uint64_t(std::int64_t(std::clamp(f, -1e15, 1e15))); };
+    const std::uint64_t cx = cell(fx), cy = cell(fy), cz = cell(fz);
+    const double t[3] = {at.x - fx, at.y - fy, at.z - fz};
+    double fade[3], slope[3];
+    for (int a = 0; a < 3; ++a) {
+        fade[a] = t[a] * t[a] * t[a] * (t[a] * (t[a] * 6 - 15) + 10);
+        slope[a] = 30 * t[a] * t[a] * (t[a] * (t[a] - 2) + 1);
+    }
+    const std::uint64_t hx[2] = {cx * 0x9e3779b97f4a7c15ull, (cx + 1) * 0x9e3779b97f4a7c15ull};
+    const std::uint64_t hy[2] = {cy * 0xc2b2ae3d27d4eb4full, (cy + 1) * 0xc2b2ae3d27d4eb4full};
+    const std::uint64_t hz[2] = {cz * 0x165667b19e3779f9ull, (cz + 1) * 0x165667b19e3779f9ull};
+    // What each of the 16 gradients of noiseSlopes() is along x, y and z.
+    const __m128i ways[3] = {_mm_setr_epi8(1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0), _mm_setr_epi8(1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1),
+                             _mm_setr_epi8(0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1)};
+    // Along x every other of the four is the far side, along y the last two.
+    const __m256d shareX = _mm256_setr_pd(1 - fade[0], fade[0], 1 - fade[0], fade[0]), bendX = _mm256_setr_pd(-slope[0], slope[0], -slope[0], slope[0]);
+    const __m256d shareY = _mm256_setr_pd(1 - fade[1], 1 - fade[1], fade[1], fade[1]), bendY = _mm256_setr_pd(-slope[1], -slope[1], slope[1], slope[1]);
+    const __m256d offX = _mm256_setr_pd(t[0], t[0] - 1, t[0], t[0] - 1), offY = _mm256_setr_pd(t[1], t[1], t[1] - 1, t[1] - 1);
+    const __m256d bendXY = _mm256_mul_pd(bendX, shareY), shareBendXY = _mm256_mul_pd(shareX, bendY), shareXY = _mm256_mul_pd(shareX, shareY);
+    __m256d sums[3] = {_mm256_setzero_pd(), _mm256_setzero_pd(), _mm256_setzero_pd()};
+    for (int far = 0; far < 2; ++far) {
+        const __m256d shareZ = _mm256_set1_pd(far ? fade[2] : 1 - fade[2]), bendZ = _mm256_set1_pd(far ? slope[2] : -slope[2]), offZ = _mm256_set1_pd(t[2] - far);
+        const __m256d whole = _mm256_mul_pd(shareXY, shareZ);
+        const __m256d changeX = _mm256_mul_pd(bendXY, shareZ), changeY = _mm256_mul_pd(shareBendXY, shareZ), changeZ = _mm256_mul_pd(shareXY, bendZ);
+        const auto hash = [&](int i, int j) { return int(mixed(hx[i] ^ hy[j] ^ hz[far])); };
+        const __m128i hashes = _mm_setr_epi32(hash(0, 0), hash(1, 0), hash(0, 1), hash(1, 1));
+        for (int n = 0; n < 3; ++n) {
+            // Which gradient each has, as the lowest byte of its number; the
+            // other three are told to give nothing.
+            const __m128i which = _mm_or_si128(_mm_and_si128(_mm_srl_epi32(hashes, _mm_cvtsi32_si128(n * 4)), _mm_set1_epi32(15)), _mm_set1_epi32(int(0x80808000u)));
+            __m256d g[3];
+            for (int a = 0; a < 3; ++a)
+                g[a] = _mm256_cvtepi32_pd(_mm_srai_epi32(_mm_slli_epi32(_mm_shuffle_epi8(ways[a], which), 24), 24));
+            const __m256d value = _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(g[0], offX), _mm256_mul_pd(g[1], offY)), _mm256_mul_pd(g[2], offZ));
+            const __m256d x = _mm256_add_pd(_mm256_mul_pd(changeX, value), _mm256_mul_pd(whole, g[0]));
+            const __m256d y = _mm256_add_pd(_mm256_mul_pd(changeY, value), _mm256_mul_pd(whole, g[1]));
+            const __m256d z = _mm256_add_pd(_mm256_mul_pd(changeZ, value), _mm256_mul_pd(whole, g[2]));
+            // Corner by corner, as x, y and z of each.
+            const __m256d xy02 = _mm256_unpacklo_pd(x, y), xy13 = _mm256_unpackhi_pd(x, y), z02 = _mm256_unpacklo_pd(z, z), z13 = _mm256_unpackhi_pd(z, z);
+            sums[n] = _mm256_add_pd(sums[n], _mm256_permute2f128_pd(xy02, z02, 0x20));
+            sums[n] = _mm256_add_pd(sums[n], _mm256_permute2f128_pd(xy13, z13, 0x20));
+            sums[n] = _mm256_add_pd(sums[n], _mm256_permute2f128_pd(xy02, z02, 0x31));
+            sums[n] = _mm256_add_pd(sums[n], _mm256_permute2f128_pd(xy13, z13, 0x31));
+        }
+    }
+    for (int n = 0; n < 3; ++n) {
+        double four[4];
+        _mm256_storeu_pd(four, sums[n]);
+        for (int a = 0; a < 3; ++a)
+            slopes[n][a] = four[a];
+    }
+}
+#endif
+} // namespace
+
+Vec swirlOneByOne(const Vec &at) {
+    double d[3][3];
+    noiseSlopes(at, d);
+    return curl(d);
+}
+
+Vec swirl(const Vec &at) {
+#ifdef OMABLEND_FOUR_AT_ONCE
+    static const bool four = __builtin_cpu_supports("avx2");
+    if (four) {
+        double d[3][3];
+        noiseSlopesByFour(at, d);
+        return curl(d);
+    }
+#endif
+    return swirlOneByOne(at);
 }
 
 std::size_t State::bytes() const {
@@ -508,8 +591,19 @@ void begin(const Way &way, std::uint64_t seed, const Vec &place, const Vec &norm
     grain->life = float(lifeOf(way, seed, id));
 }
 
+// How much of its speed through the air one has left after a while. Nearly all
+// of them go the same while, a step, so that one is kept.
+struct Slowing {
+    double h = -1, left = 1;
+    double after(double k, double time) {
+        if (time != h)
+            h = time, left = std::exp(-k * time);
+        return left;
+    }
+};
+
 // Where one that nothing stops comes to in a while, where the air goes so.
-void fly(const Way &way, const Vec &air, double h, const Vec &p, const Vec &v, Vec *q, Vec *w) {
+void fly(const Way &way, const Vec &air, double h, const Vec &p, const Vec &v, Vec *q, Vec *w, Slowing *slowing) {
     const double k = way.drag;
     if (k * h < 1e-6) {
         // Air as good as none: as in a vacuum, less the little it takes.
@@ -519,7 +613,7 @@ void fly(const Way &way, const Vec &air, double h, const Vec &p, const Vec &v, V
         return;
     }
     const Vec last = air + way.gravity * (1 / k), over = v - last;
-    const double left = std::exp(-k * h);
+    const double left = slowing->after(k, h);
     *w = last + over * left;
     *q = p + last * h + over * ((1 - left) / k);
 }
@@ -554,37 +648,63 @@ std::shared_ptr<const State> Sim::directly(int frame, const std::function<bool()
     state->frame = frame;
     const std::int64_t end = bornBefore(now), begins = std::clamp<std::int64_t>(bornBefore(now - longest) - 2, 0, end);
     state->born = end;
-    std::vector<std::vector<Grain>> runs{size_t(mostRuns())};
-    inRuns(qsizetype(end - begins), 2000, [&](qsizetype from, qsizetype to, int run) {
-        std::vector<Grain> &out = runs[size_t(run)];
-        out.reserve(size_t(to - from));
+    // What each is born with is the same at every frame, and takes most of the
+    // time, so it is kept where there is room: each in the place its number has
+    // going round and round, as those of a stream are ever others.
+    const auto range = size_t(end - begins);
+    if (m_births.size() < range && (range + range / 4) * sizeof(Birth) <= m_mostBytes)
+        m_births.assign(range + range / 4, {});
+    const bool keeps = range > 0 && m_births.size() >= range;
+    const auto birth = [&](std::int64_t index) {
+        Birth *kept = keeps ? &m_births[size_t(index) % m_births.size()] : nullptr;
+        if (kept && kept->index == index)
+            return *kept;
+        Leaving leaving;
+        leaving.time = bornAt(index);
+        const double at = leaving.time / m_setup.frameSeconds - first;
+        const size_t step = places.size() < 2 ? 0 : std::min(size_t(std::max(0.0, at)), places.size() - 2);
+        leave(*places[step], *places[places.size() < 2 ? 0 : step + 1], places.size() < 2 ? 0 : std::clamp(at - double(step), 0.0, 1.0), std::uint32_t(index), &leaving);
+        Grain grain;
+        make(index, leaving, &grain);
+        const Birth made{index, grain.born, {grain.place[0], grain.place[1], grain.place[2]}, {grain.speed[0], grain.speed[1], grain.speed[2]}, grain.life};
+        if (kept)
+            *kept = made;
+        return made;
+    };
+    // Those not born yet or gone are passed over without asking for more.
+    const auto isThere = [&](std::int64_t index) {
+        const double age = now - bornAt(index);
+        return !(age < 0 || age >= lifeOf(way, m_setup.seed, std::uint32_t(index)));
+    };
+    std::vector<std::int64_t> there(size_t(mostRuns()) + 1, 0);
+    inRuns(qsizetype(range), 2000, [&](qsizetype from, qsizetype to, int run) {
+        std::int64_t count = 0;
+        for (qsizetype i = from; i < to; ++i)
+            count += isThere(begins + i);
+        there[size_t(run) + 1] = count;
+    });
+    for (size_t run = 1; run < there.size(); ++run)
+        there[run] += there[run - 1];
+    std::vector<Grain> &all = state->grains[Own];
+    all.resize(size_t(there.back()));
+    inRuns(qsizetype(range), 2000, [&](qsizetype from, qsizetype to, int run) {
+        Grain *out = all.data() + there[size_t(run)];
+        Slowing slowing;
         for (qsizetype i = from; i < to; ++i) {
             const std::int64_t index = begins + i;
-            const double born = bornAt(index), age = now - born;
-            Grain grain;
-            grain.id = std::uint32_t(index);
-            if (age < 0 || age >= lifeOf(way, m_setup.seed, grain.id))
+            if (!isThere(index))
                 continue;
-            Leaving leaving;
-            leaving.time = born;
-            const double at = born / m_setup.frameSeconds - first;
-            const size_t step = places.size() < 2 ? 0 : std::min(size_t(std::max(0.0, at)), places.size() - 2);
-            leave(*places[step], *places[places.size() < 2 ? 0 : step + 1], places.size() < 2 ? 0 : std::clamp(at - double(step), 0.0, 1.0), grain.id, &leaving);
-            make(index, leaving, &grain);
+            const Birth one = birth(index);
+            const double age = now - one.born;
+            Grain &grain = *out++;
+            grain.id = std::uint32_t(index);
+            grain.born = one.born, grain.life = one.life;
             Vec p, v;
-            fly(way, way.wind, age, vec(grain.place), vec(grain.speed), &p, &v);
+            fly(way, way.wind, age, vec(one.place), vec(one.speed), &p, &v, &slowing);
             put(p, grain.place), put(v, grain.speed);
             grain.turned = float(way.spin * age);
-            out.push_back(grain);
         }
     });
-    size_t sum = 0;
-    for (const auto &run : runs)
-        sum += run.size();
-    std::vector<Grain> &all = state->grains[Own];
-    all.reserve(sum);
-    for (const auto &run : runs)
-        all.insert(all.end(), run.begin(), run.end());
     if (std::int64_t(all.size()) > m_setup.most)
         all.resize(size_t(m_setup.most)), state->crowded = true;
     return state;
@@ -672,6 +792,20 @@ struct Event {
     Vec place, normal, goes;
     double time;
 };
+
+// Takes out those that have ended, and leaves the others in their order.
+void dropEnded(std::vector<Grain> *grains) {
+    std::vector<std::pair<size_t, size_t>> kept(size_t(mostRuns()), {0, 0});
+    Grain *all = grains->data();
+    inRuns(qsizetype(grains->size()), 20000, [&](qsizetype begin, qsizetype end, int run) {
+        const Grain *last = std::remove_if(all + begin, all + end, [](const Grain &grain) { return grain.life <= 0; });
+        kept[size_t(run)] = {size_t(begin), size_t(last - all)};
+    });
+    Grain *to = all;
+    for (const auto &[begin, end] : kept)
+        to = all + begin == to ? all + end : std::copy(all + begin, all + end, to);
+    grains->resize(size_t(to - all));
+}
 } // namespace
 
 void Sim::advance(State *state) {
@@ -683,7 +817,7 @@ void Sim::advance(State *state) {
 
     // Takes one from a time to another within this frame, or to its end, which
     // it tells by a life of 0.
-    const auto move = [&](Kind kind, Grain *grain, double from, double to, std::vector<Event> *events, std::int64_t *hits) {
+    const auto move = [&](Kind kind, Grain *grain, double from, double to, std::vector<Event> *events, std::int64_t *hits, Slowing *slowing) {
         const Way &way = m_setup.ways[kind];
         const double ends = grain->born + double(grain->life);
         const bool dies = ends <= to;
@@ -750,7 +884,7 @@ void Sim::advance(State *state) {
                     air += swirl((p + v * (left / 2) - drift) * (1 / way.turbulenceSize)) * way.turbulence;
                 }
                 Vec q, w;
-                fly(way, air, left, p, v, &q, &w);
+                fly(way, air, left, p, v, &q, &w, slowing);
                 if (held) {
                     // On something it goes along it, slowed as hard as it is
                     // pressed on it.
@@ -867,19 +1001,27 @@ void Sim::advance(State *state) {
 
     std::vector<std::vector<Event>> told{size_t(mostRuns())};
     std::vector<std::int64_t> hits(size_t(mostRuns()), 0);
+    std::vector<char> ended(size_t(mostRuns()), 0);
+    bool someEnded[kinds] = {};
     std::vector<Event> events;
     const auto moveAll = [&](Kind kind, std::vector<Grain> *grains, size_t begin, const std::function<double(const Grain &)> &from, double to) {
         const auto one = [&](qsizetype first, qsizetype last, int run) {
+            Slowing slowing;
+            std::int64_t hit = 0;
+            bool gone = false;
             for (qsizetype i = first; i < last; ++i) {
                 Grain &grain = (*grains)[begin + size_t(i)];
-                move(kind, &grain, from(grain), to, &told[size_t(run)], &hits[size_t(run)]);
+                move(kind, &grain, from(grain), to, &told[size_t(run)], &hit, &slowing);
+                gone = gone || grain.life <= 0;
             }
+            hits[size_t(run)] = hit, ended[size_t(run)] = gone;
         };
         inRuns(qsizetype(grains->size() - begin), 1000, one);
         for (size_t run = 0; run < told.size(); ++run) {
             events.insert(events.end(), told[run].begin(), told[run].end());
             told[run].clear();
             state->hit += hits[run], hits[run] = 0;
+            someEnded[kind] = someEnded[kind] || ended[run], ended[run] = 0;
         }
     };
     for (int part = 0; part < m_parts; ++part) {
@@ -933,8 +1075,11 @@ void Sim::advance(State *state) {
         }
         for (int kind = Splash; kind < kinds; ++kind)
             moveAll(Kind(kind), &state->grains[kind], already[kind], atBirth, ends);
-        for (std::vector<Grain> &grains : state->grains)
-            grains.erase(std::remove_if(grains.begin(), grains.end(), [](const Grain &grain) { return grain.life <= 0; }), grains.end());
+        // To look at each of very many takes as long as to move them does, so
+        // that is left out where none has ended.
+        for (int kind = Own; kind < kinds; ++kind)
+            if (std::exchange(someEnded[kind], false))
+                dropEnded(&state->grains[kind]);
         ++m_steps;
     }
     ++state->frame;
@@ -974,17 +1119,21 @@ std::shared_ptr<const State> Sim::at(int frame, const std::function<bool()> &eno
         // Those born at the very beginning.
         const std::int64_t last = bornBefore(0);
         const std::shared_ptr<const Stances> first = stances(0);
-        for (std::int64_t i = 0; i < last && std::int64_t(state->grains[Own].size()) < m_setup.most; ++i) {
-            if (bornAt(i) > 0)
-                break;
-            Leaving leaving;
-            Grain grain;
-            grain.id = std::uint32_t(i);
-            leave(*first, *first, 0, grain.id, &leaving);
-            make(i, leaving, &grain);
-            state->grains[Own].push_back(grain);
-            ++state->born;
-        }
+        std::int64_t many = 0;
+        while (many < last && many < m_setup.most && !(bornAt(many) > 0))
+            ++many;
+        std::vector<Grain> &own = state->grains[Own];
+        own.resize(size_t(many));
+        inRuns(qsizetype(many), 2000, [&](qsizetype begin, qsizetype end, int) {
+            for (qsizetype i = begin; i < end; ++i) {
+                Leaving leaving;
+                Grain &grain = own[size_t(i)];
+                grain.id = std::uint32_t(i);
+                leave(*first, *first, 0, grain.id, &leaving);
+                make(i, leaving, &grain);
+            }
+        });
+        state->born += many;
     }
     from.reset();
     while (state->frame < frame) {
@@ -1019,7 +1168,7 @@ void Sim::forget(int frame) {
 }
 
 std::size_t Sim::bytes() const {
-    std::size_t sum = m_last ? m_last->bytes() : 0;
+    std::size_t sum = (m_last ? m_last->bytes() : 0) + m_births.size() * sizeof(Birth);
     for (const auto &kept : m_kept)
         sum += kept->bytes();
     for (const auto &[frame, stances] : m_stances)
@@ -1030,6 +1179,8 @@ std::size_t Sim::bytes() const {
 
 void Sim::allow(std::size_t mostBytes) {
     m_mostBytes = mostBytes;
+    if (m_births.size() * sizeof(Birth) > mostBytes)
+        m_births = {};
     thin();
 }
 

@@ -98,8 +98,8 @@ default:
   glass, tinted by the object's colour (white for clear). Give it a low
   roughness, and render it with `--traced`, which bends light properly: the
   quick render bends it only a little, shows at most five panes behind one another,
-  and gives it a grey shadow, or none where most of the light comes through. It leaves
-  out glass copies that are given off as particles where other glass is before them.
+  and gives it a grey shadow, or none where most of the light comes through.
+  Glass copies that one object gives off as particles aren't seen through each other there.
 - `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
   (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),

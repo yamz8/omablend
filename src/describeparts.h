@@ -15,6 +15,7 @@
 #include "cuts.h"
 #include "describe.h"
 #include "modifiers.h"
+#include "particlescene.h"
 #include "trianglecontact.h"
 
 // What the files that make up `omablend describe` share, and nothing else
@@ -380,8 +381,16 @@ int rowWith(const QVector<SceneObject> &objects, const QString &key);
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object);
 // What grows on it: each as the file has it, with what it comes to in words.
 QJsonArray hairJson(const SceneObject &object);
-// What it gives off, and where that is at the frame.
-QJsonArray particlesJson(const QVector<SceneObject> &stored, int row, const Timing &timing, int frame);
+// How many of each of a scene's clouds of particles a plain render and the
+// window draw, worked out when it is first asked for.
+struct ParticlesDrawn {
+    bool known = false;
+    std::vector<ParticleCloud> clouds;
+    std::vector<qsizetype> inRender, inWindow;
+};
+// What it gives off, and where that is at the frame. shown is the scene as it
+// is there.
+QJsonArray particlesJson(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, int row, const Timing &timing, int frame, ParticlesDrawn *drawn);
 
 void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &troubles, QJsonObject *entry);
 QJsonArray tracksJson(const QVector<Track> &tracks);

@@ -1052,8 +1052,15 @@ int render(const QStringList &arguments) {
     const auto blurJson = [&] { return QJsonObject{{"shutter", backend.shutter()}, {"moments", mostDrawn}, {"pixels", std::round(farthest * 10) / 10}}; };
     // What the scene has no room for is missing from every picture.
     const QStringList roomless = leftOutForRoom(backend.storedObjects());
-    // Of the frame that was drawn last.
-    const auto fewerNote = [&] { return traced ? QString() : ShownParticles::notAllDrawn(backend); };
+    // Of the frame that leaves out the most particles, of those drawn.
+    QString fewerDrawn;
+    qint64 mostLeftOut = 0;
+    const auto countDrawn = [&] {
+        qint64 left = 0;
+        const QString note = traced ? QString() : ShownParticles::notAllDrawn(backend, &left);
+        if (left > mostLeftOut)
+            mostLeftOut = left, fewerDrawn = note + (frames || video ? QString(" That is at frame %1, which leaves out the most.").arg(backend.currentFrame()) : QString());
+    };
     // How long it takes and what is left are for whoever waits, so on stderr.
     QElapsedTimer clock;
     clock.start();
@@ -1222,6 +1229,7 @@ int render(const QStringList &arguments) {
                 if (autoExposure && at == first)
                     backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
                 image = drawRaster(renderer, &problem, &detail);
+                countDrawn();
             }
             if (image.isNull()) {
                 animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
@@ -1296,7 +1304,7 @@ int render(const QStringList &arguments) {
             if (mostDrawn > 0)
                 result.insert("motionBlur", blurJson());
             QJsonArray warnings;
-            for (const QString &note : QStringList{layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
+            for (const QString &note : QStringList{layersNote, shutterNote(), bendsNote(), haloNote(), fewerDrawn} + roomless)
                 if (!note.isEmpty())
                     warnings << note;
             if (!warnings.isEmpty())
@@ -1328,7 +1336,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : QStringList{partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
+        for (const QString &note : QStringList{partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), bendsNote(), haloNote(), fewerDrawn} + roomless)
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1359,6 +1367,7 @@ int render(const QStringList &arguments) {
         if (autoExposure)
             backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
         image = drawRaster(renderer, &problem, &detail);
+        countDrawn();
         trace.view = backend.renderSettings().view;
     }
     if (problem == SceneError::RenderNeedsGpu)
@@ -1447,7 +1456,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : QStringList{environmentNote, roomNote, layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()} + roomless)
+        for (const QString &note : QStringList{environmentNote, roomNote, layersNote, shutterNote(), bendsNote(), haloNote(), fewerDrawn} + roomless)
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1484,8 +1493,8 @@ int render(const QStringList &arguments) {
                 print(stdout, note);
         if (const QString note = haloNote(); !note.isEmpty())
             print(stdout, note);
-        if (const QString fewer = fewerNote(); !fewer.isEmpty())
-            print(stdout, fewer);
+        if (!fewerDrawn.isEmpty())
+            print(stdout, fewerDrawn);
         for (const QString &one : roomless)
             print(stdout, one);
     }

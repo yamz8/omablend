@@ -5,6 +5,7 @@
 #include <QVector3D>
 #include <QVector>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -39,6 +40,10 @@ struct ParticleCloud {
     QVector3D middle;
     // That object's own size and turn, which a copy starts from.
     QVector3D scale{1, 1, 1};
+    // The colours of the look, linear: those over its life, those each has one
+    // of, or the one. Worked out here once, as it takes longer than all the
+    // rest of what one of a million looks like.
+    std::vector<std::array<float, 3>> colors;
     const std::vector<particlesim::Grain> &grains() const { return state->grains[int(look.born)]; }
 };
 

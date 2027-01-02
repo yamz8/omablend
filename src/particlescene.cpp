@@ -420,9 +420,17 @@ float mixed(const QVector<float> &shares, float age) {
     return shares[i] + (shares[j] - shares[i]) * (at - float(i));
 }
 
-void linear(const QColor &color, float (&rgb)[3]) {
+std::array<float, 3> linear(const QColor &color) {
     const auto one = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
-    rgb[0] = one(color.redF()), rgb[1] = one(color.greenF()), rgb[2] = one(color.blueF());
+    return {one(color.redF()), one(color.greenF()), one(color.blueF())};
+}
+
+std::vector<std::array<float, 3>> colorsOf(const Particles &look) {
+    const QVector<QColor> all = !look.colorOverLife.isEmpty() ? look.colorOverLife : !look.colors.isEmpty() ? look.colors : QVector<QColor>{look.ownColor()};
+    std::vector<std::array<float, 3>> colors;
+    for (const QColor &color : all)
+        colors.push_back(linear(color));
+    return colors;
 }
 
 float ageOf(const ParticleCloud &cloud, const Grain &grain) { return float(std::clamp((cloud.time - grain.born) / double(grain.life), 0.0, 1.0)); }
@@ -444,15 +452,12 @@ GrainLook lookOf(const ParticleCloud &cloud, const Grain &grain) {
     if (!set.colorOverLife.isEmpty()) {
         const float at = age * float(set.colorOverLife.size() - 1);
         const int i = std::min(int(at), int(set.colorOverLife.size()) - 1), j = std::min(i + 1, int(set.colorOverLife.size()) - 1);
-        float other[3];
-        linear(set.colorOverLife[i], look.rgb);
-        linear(set.colorOverLife[j], other);
-        for (int c = 0; c < 3; ++c)
-            look.rgb[c] += (other[c] - look.rgb[c]) * (at - float(i));
-    } else if (!set.colors.isEmpty()) {
-        linear(set.colors[std::min(int(chance(std::uint64_t(cloud.seed), grain.id, ForColor) * double(set.colors.size())), int(set.colors.size()) - 1)], look.rgb);
+        const std::array<float, 3> &one = cloud.colors[size_t(i)], &other = cloud.colors[size_t(j)];
+        for (size_t c = 0; c < 3; ++c)
+            look.rgb[c] = one[c] + (other[c] - one[c]) * (at - float(i));
     } else {
-        linear(set.ownColor(), look.rgb);
+        const size_t which = set.colors.isEmpty() ? 0 : std::min(size_t(chance(std::uint64_t(cloud.seed), grain.id, ForColor) * double(cloud.colors.size())), cloud.colors.size() - 1);
+        std::copy(cloud.colors[which].begin(), cloud.colors[which].end(), look.rgb);
     }
     look.glow = set.glow * mixed(set.glowOverLife, age);
     look.opacity = std::min(0.99f, set.opacity * mixed(set.opacityOverLife, age));
@@ -527,6 +532,7 @@ bool particleClouds(const QVector<SceneObject> &stored, const QVector<SceneObjec
                     return;
                 ParticleCloud cloud;
                 cloud.row = row, cloud.set = set, cloud.look = look, cloud.seed = one.seed, cloud.state = state;
+                cloud.colors = colorsOf(look);
                 cloud.ahead = float((at - whole) / timing.fps);
                 cloud.time = double(whole) / timing.fps + double(cloud.ahead);
                 if (look.look == Particles::Look::Copies) {

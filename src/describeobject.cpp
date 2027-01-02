@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <unordered_set>
+#include <utility>
 
 #include "curve.h"
 #include "attributes.h"
@@ -11,6 +12,7 @@
 #include "describe.h"
 #include "modifiers.h"
 #include "particlescene.h"
+#include "shownparticles.h"
 
 // What an object carries: its attributes, modifiers and keys.
 
@@ -124,14 +126,36 @@ QJsonArray hairJson(const SceneObject &object) {
     return list;
 }
 
-QJsonArray particlesJson(const QVector<SceneObject> &stored, int row, const Timing &timing, int frame) {
+QJsonArray particlesJson(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, int row, const Timing &timing, int frame, ParticlesDrawn *drawn) {
     QJsonArray list;
     for (int i = 0; i < stored[row].particles.size(); ++i) {
         QJsonObject entry = particlesNamed(particlesToJson(stored[row].particles[i]), [&](const QString &key) {
             const int other = rowWith(stored, key);
             return other < 0 ? QString() : stored[other].name;
         });
-        entry.insert("now", reportToJson(particleReport(stored, row, i, timing, frame)));
+        const Particles &set = stored[row].particles[i];
+        QJsonObject now = reportToJson(particleReport(stored, row, i, timing, frame));
+        // Where a picture shows fewer than there are, how many that is. So few
+        // that all are drawn for sure needn't be asked about.
+        const bool copies = set.look == Particles::Look::Copies || std::any_of(set.children.cbegin(), set.children.cend(), [](const Particles &child) { return child.look == Particles::Look::Copies; });
+        if (now["alive"].toInteger() > (copies ? 0 : maxShownParticles)) {
+            if (!std::exchange(drawn->known, true)) {
+                particleClouds(stored, shown, timing, frame, &drawn->clouds);
+                drawn->inRender = ShownParticles::mostDrawn(drawn->clouds, shown, false);
+                drawn->inWindow = ShownParticles::mostDrawn(drawn->clouds, shown, true);
+            }
+            qsizetype all = 0, inRender = 0, inWindow = 0;
+            for (size_t k = 0; k < drawn->clouds.size(); ++k)
+                if (const ParticleCloud &cloud = drawn->clouds[k]; cloud.row == row && cloud.set == i) {
+                    const auto many = qsizetype(cloud.grains().size());
+                    all += many, inRender += std::min(many, drawn->inRender[k]), inWindow += std::min(many, drawn->inWindow[k]);
+                }
+            if (inRender < all)
+                now.insert("drawnInRender", inRender);
+            if (inWindow < all)
+                now.insert("drawnInWindow", inWindow);
+        }
+        entry.insert("now", now);
         list << entry;
     }
     return list;

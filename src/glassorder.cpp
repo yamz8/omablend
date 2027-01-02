@@ -17,7 +17,7 @@ namespace {
 // axes, in the scene, and the part of the picture that is in.
 struct Pane {
     int id = 0;
-    bool glass = false;
+    bool glass = false, cloud = false;
     std::array<QVector3D, 8> corners;
     std::array<QVector3D, 3> axes;
     QVector3D middle;
@@ -106,9 +106,11 @@ int before(const Pane &a, const Pane &b, const QVector4D &eye) {
         ask(axis);
     if (found != 2)
         return found;
-    // Smoke that reaches round a pane, or through it, is where its middle is.
-    if (a.glass != b.glass) {
-        const Pane &glass = a.glass ? a : b, &soft = a.glass ? b : a;
+    // Smoke that reaches round a pane, or through it, is where its middle is, and
+    // so are many small things of glass.
+    if (a.glass != b.glass || a.cloud != b.cloud) {
+        const bool aStands = a.cloud != b.cloud ? b.cloud : a.glass;
+        const Pane &glass = aStands ? a : b, &soft = aStands ? b : a;
         QVector3D normal;
         float thinnest = std::numeric_limits<float>::max();
         bool within = true;
@@ -127,12 +129,23 @@ int before(const Pane &a, const Pane &b, const QVector4D &eye) {
         const float side = QVector3D::dotProduct(soft.middle - glass.middle, normal);
         const float eyes = QVector3D::dotProduct(eye.w() == 0 ? eye.toVector3D() : eye.toVector3D() - glass.middle, normal);
         const bool glassFirst = within || (side > 0) != (eyes > 0);
-        return glassFirst == a.glass ? 1 : -1;
+        return glassFirst == aStands ? 1 : -1;
     }
     // One is in the other, or they cross: the outer one comes nearest.
     return a.nearest == b.nearest ? (a.id < b.id ? 1 : -1) : a.nearest < b.nearest ? 1 : -1;
 }
 } // namespace
+
+ClearBox clearBox(const SceneObject &object) {
+    const QVector<MaterialPart> parts = shownParts(object);
+    const auto any = [&](bool (*is)(const SurfaceMaterial &)) {
+        return is(object.material) || std::any_of(parts.cbegin(), parts.cend(), [&](const MaterialPart &part) { return is(part.material); });
+    };
+    ClearBox box;
+    box.any = any(clear) && boxOf(object, &box.low, &box.high);
+    box.glass = box.any && any(glassy);
+    return box;
+}
 
 GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &camera, double aspect, const QVector<SoftCloud> &clouds) {
     GlassOrder order;
@@ -146,10 +159,10 @@ GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &came
     const QMatrix4x4 toEye = stands.inverted();
     const bool parallel = camera.parallelHeight > 0;
     const float tall = parallel ? camera.parallelHeight / 2 : std::tan(qDegreesToRadians(camera.fieldOfView) / 2), wide = tall * float(aspect);
-    const auto add = [&](int id, bool glass, const QMatrix4x4 &place, const QVector3D &low, const QVector3D &high) {
+    const auto add = [&](int id, bool glass, bool cloud, const QMatrix4x4 &place, const QVector3D &low, const QVector3D &high) {
         Pane pane;
         pane.id = id;
-        pane.glass = glass;
+        pane.glass = glass, pane.cloud = cloud;
         pane.left = pane.low = pane.nearest = std::numeric_limits<float>::max(), pane.right = pane.high = std::numeric_limits<float>::lowest();
         bool around = false, seen = false;
         for (int i = 0; i < 8; ++i) {
@@ -180,16 +193,11 @@ GlassOrder glassOrder(const QVector<SceneObject> &shown, const SceneObject &came
     for (const SceneObject &object : shown) {
         if (!object.visible || !object.hasMesh())
             continue;
-        const QVector<MaterialPart> parts = shownParts(object);
-        const auto any = [&](bool (*is)(const SurfaceMaterial &)) {
-            return is(object.material) || std::any_of(parts.cbegin(), parts.cend(), [&](const MaterialPart &part) { return is(part.material); });
-        };
-        QVector3D low, high;
-        if (any(clear) && boxOf(object, &low, &high))
-            add(object.id, any(glassy), objectTransform(object), low, high);
+        if (const ClearBox box = clearBox(object); box.any)
+            add(object.id, box.glass, false, objectTransform(object), box.low, box.high);
     }
     for (const SoftCloud &cloud : clouds)
-        add(cloud.id, false, QMatrix4x4(), cloud.low, cloud.high);
+        add(cloud.id, cloud.glass, true, QMatrix4x4(), cloud.low, cloud.high);
     for (const Pane &pane : panes)
         order.levels.insert(pane.id, 0);
     if (panes.size() < 2 || panes.size() > size_t(GlassOrder::mostObjects))

@@ -30,6 +30,11 @@ struct View {
     // no perspective, anywhere.
     double halfHeight = 1;
     bool parallel = false;
+    // How a lens bends what should be straight: how much farther from the middle
+    // things come, as a share, for each square of half the picture's height.
+    // Below 0 lines bulge outward, as most lenses have it. At the middle of the
+    // picture's top and bottom nothing moves, so the field of view stays what it is.
+    double bend = 0;
 
     static View through(const PathTrace::Eye &eye, const QSize &size);
     // Without perspective: looking along `ahead` with `middle` in the middle
@@ -40,6 +45,12 @@ struct View {
     void ray(double x, double y, V3 *from, V3 *way) const;
     // False for a point behind the eye.
     bool project(V3 point, double *x, double *y) const;
+    // From where a straight picture has a point to where this one does, both
+    // from the middle and in halves of the picture's height.
+    void bent(double *right, double *up) const {
+        const double by = 1 + bend * (*right * *right + *up * *up - 1);
+        *right *= by, *up *= by;
+    }
     // Every how manyth pixel to look at for about so many across.
     int every(int across) const { return std::max(1, int(size.width() / double(across) + 0.2)); }
     // How large a pixel is at that depth, in scene units.
