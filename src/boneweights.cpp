@@ -1018,6 +1018,16 @@ WeightResult automaticWeights(const PolyMesh &mesh, const QVector<BoneSegment> &
         for (size_t t = 0; t < triangles.size(); ++t)
             for (int corner : triangles[t])
                 around[size_t(next[size_t(corner)]++)] = int(t);
+        // A heel is as near to where the shin ends as to where the foot begins, which is one
+        // place. It is past the shin, and goes with the foot: where the next bone turns off,
+        // what lies beyond the one before is the next one's alone.
+        std::vector<std::vector<size_t>> turnsInto(segments.size());
+        for (size_t b = 0; b < segments.size(); ++b)
+            for (size_t on = 0; on < segments.size(); ++on) {
+                const V way = segments[b].tail - segments[b].head, next = segments[on].tail - segments[on].head;
+                if (on != b && (segments[on].head - segments[b].tail).length() <= 1e-4f * way.length() && dot(way, next) < 0.7f * way.length() * next.length() && next.length() > 0)
+                    turnsInto[b].push_back(on);
+            }
         const Sight sight(points, triangles);
         const V *place = points.constData();
         std::vector<std::vector<Near>> parts{size_t(mostRuns())};
@@ -1035,7 +1045,9 @@ WeightResult automaticWeights(const PolyMesh &mesh, const QVector<BoneSegment> &
                 distance[size_t(v)] = std::max(least, 1e-4f);
                 const float within = least + 1e-4f * std::abs(least) + 1e-6f;
                 for (size_t b = 0; b < segments.size(); ++b) {
-                    if (away[b] > within)
+                    if (away[b] > within || std::any_of(turnsInto[b].begin(), turnsInto[b].end(), [&](size_t on) {
+                            return away[on] <= within && dot(place[v] - segments[b].tail, segments[b].tail - segments[b].head) > 0;
+                        }))
                         continue;
                     const V to = nearestOnBone(segments[b], place[v]);
                     bool inwards = firstAt[size_t(v)] < firstAt[size_t(v) + 1];

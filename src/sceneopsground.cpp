@@ -971,9 +971,24 @@ private:
         return sole;
     }
 
+    // How much of a foot, of its length, may hang over the edge of a tread: the heel up a
+    // stair and the toes down it, as of anyone who climbs on the balls of their feet.
+    static constexpr double overhang = 0.4;
+    struct Hangs {
+        bool over = false;  // Some of it is over the edge.
+        bool tight = false; // A riser is so near that the calf would touch it.
+    };
+    // So far in from the edge of a foot, towards its middle.
+    static V inwards(const V &p, const V &middle, double by) {
+        V way = middle - p;
+        way.setY(0);
+        return p + way * float(std::min(1.0, by / std::max(1e-9, double(way.length()))));
+    }
+
     // Whether all of a sole is on one level: from the middle of it each place is as high
-    // as the slopes there say, with no riser between.
-    bool isLevel(const QVector<V> &sole, const StepMove &move, double size, size_t frame, double below) const {
+    // as the slopes there say, with no riser between. With hangs, a little of it may be over
+    // lower ground, and whether any is is told there.
+    bool isLevel(const QVector<V> &sole, const StepMove &move, double size, size_t frame, double below, Hangs *hangs = nullptr) const {
         const std::shared_ptr<const Ground> ground = groundAt(frame);
         V middle;
         for (const V &p : sole)
@@ -987,9 +1002,22 @@ private:
             return -(double(spot.normal.x()) * double(by.x()) + double(spot.normal.z()) * double(by.z())) / std::max(0.05, double(spot.normal.y()));
         };
         const Ground::Spot here = at(middle);
-        return here.found() && std::all_of(sole.cbegin(), sole.cend(), [&](const V &p) {
+        if (!here.found())
+            return false;
+        const auto higher = [&](const V &p) {
             const Ground::Spot spot = at(p);
-            return spot.found() && std::abs(spot.height - here.height - (slope(here, p - middle) + slope(spot, p - middle)) / 2) < 0.06 * size;
+            return spot.found() ? spot.height - here.height - (slope(here, p - middle) + slope(spot, p - middle)) / 2 : -std::numeric_limits<double>::infinity();
+        };
+        if (hangs)
+            hangs->tight = std::any_of(sole.cbegin(), sole.cend(), [&](const V &p) { return higher(inwards(p, middle, -0.12 * size)) > 0.06 * size; });
+        return std::all_of(sole.cbegin(), sole.cend(), [&](const V &p) {
+            const double by = higher(p);
+            if (std::abs(by) < 0.06 * size)
+                return true;
+            if (!hangs || by > 0 || !std::isfinite(by))
+                return false;
+            hangs->over = true;
+            return std::abs(higher(inwards(p, middle, overhang * size))) < 0.06 * size;
         });
     }
 
@@ -1003,7 +1031,9 @@ private:
                 return *known;
             const Walk::Step &step = walk->steps[i];
             const StepMove moved = walk->way.between(step.along, step.along + cell * cellOf(*walk));
-            const double is = !isLevel(step.sole, moved, double(m_walkers[step.foot].size), size_t(step.from), m_walkers[step.foot].below(size_t(step.from))) ? 1 : step.over.isEmpty() ? 0 : std::min(0.3, legWrong(step, moved) / walk->size);
+            Hangs hangs;
+            const bool stands = isLevel(step.sole, moved, double(m_walkers[step.foot].size), size_t(step.from), m_walkers[step.foot].below(size_t(step.from)), &hangs);
+            const double is = !stands ? 1 : (hangs.over ? 0.03 : 0) + (hangs.tight ? 0.05 : 0) + (step.over.isEmpty() ? 0 : std::min(0.3, legWrong(step, moved) / walk->size));
             walk->known[i].insert(cell, is);
             return is;
         };
@@ -1181,7 +1211,7 @@ private:
                     continue;
                 if (step.begins)
                     begins << m_first + step.from;
-                else if (const std::pair<double, double> here = roomFor(walk, i, walk.by[i]); here.first < here.second)
+                else if (const std::pair<double, double> here = roomFor(walk, i, walk.by[i]); here.first < (1 - overhang) * here.second)
                     shallow << m_first + step.from, room = here;
                 else
                     bound << m_first + step.from;
@@ -1592,7 +1622,21 @@ private:
         QVector<V> placed = placedBy(walker->points, walker->flat[f]);
         for (V &p : placed)
             p += walker->shift[f];
-        const QVector<V> sole = fewer(soleOf(placed, walker->low[f], walker->size), 60);
+        QVector<V> sole = fewer(soleOf(placed, walker->low[f], walker->size), 60);
+        // What hangs over an edge by a little says nothing of how the rest stands.
+        const auto heightAt = [&](const V &p) {
+            const Ground::Spot spot = groundAt(f)->at(p.x(), p.z(), walker->below(f));
+            return spot.found() ? spot.height : -std::numeric_limits<double>::infinity();
+        };
+        QVector<V> on;
+        V middle;
+        double top = -std::numeric_limits<double>::infinity();
+        for (const V &p : std::as_const(sole))
+            top = std::max(top, heightAt(p)), middle += p / float(sole.size());
+        const auto stands = [&](const V &p) { return heightAt(p) > top - 0.06 * double(walker->size); };
+        std::copy_if(sole.cbegin(), sole.cend(), std::back_inserter(on), stands);
+        if (!walker->rolls && std::all_of(sole.cbegin(), sole.cend(), [&](const V &p) { return stands(p) || stands(inwards(p, middle, overhang * double(walker->size))); }))
+            sole = on;
         const GroundSlope slope = slopeUnder(*groundAt(f), sole, walker->below(f));
         *edge = slope.edge || (slope.found > 0 && slope.found * 2 < sole.size());
         return m_op.value("tilt").toBool() && !walker->rolls ? slope.turn(m_op.value("most").toDouble(35)) : QQuaternion();
@@ -1633,6 +1677,10 @@ private:
             }
         }
         if (count == 0 || below == 0)
+            return {};
+        // One that only hangs over the edge a little stands well where it is.
+        const auto isLow = [&](const V &p) { return double(p.y()) <= double(walker.low[f]) + 0.06 * size; };
+        if (!walker.rolls && std::all_of(points.cbegin(), points.cend(), [&](const V &p) { return !isLow(p) || needs(p) > over || needs(inwards(p, middle / float(sole), overhang * size)) > over; }))
             return {};
         *edge = true;
         V way = middle / float(sole) - above / float(count);
@@ -1780,7 +1828,7 @@ private:
         const int most = held ? 0 : (b - a) / 4;
         if (a < 0 && b >= frames)
             return;
-        const double fast = 0.12 * double(walker->size);
+        const double fast = 0.2 * double(walker->size);
         int waits = std::min(most, walker->waits.value(a)), sooner = std::min(most, walker->sooner.value(b));
         for (;;) {
             const auto [up, down] = archWith(walker, a, b, waits, sooner);
@@ -1833,6 +1881,10 @@ private:
         const double from = begins ? walker->raise[size_t(a)] : walker->raise[size_t(b)], to = ends ? walker->raise[size_t(b)] : from;
         const int first = begins ? a : 0, last = ends ? b : frames - 1;
         Arch over, whole;
+        // How high it was lifted over the level ground, of which it keeps a good part over a stair.
+        double lifted = 0;
+        for (int f = first; f <= last; ++f)
+            lifted = std::max(lifted, double(walker->low[size_t(f)]) - m_level);
         const auto lowAt = [&](int f) { return double(walker->low[size_t(f)]); };
         const auto add = [&](int f, double raise) {
             over.add(f, raise);
@@ -1859,7 +1911,7 @@ private:
             if (const std::optional<double> here = meets(*walker, at, tilt); here && f > first && f < last) {
                 const double more = walker->lift.empty() ? 0 : walker->lift[at];
                 walker->clear[at] = was - *here - more;
-                add(f, *here - was + std::min(was, 0.06 * double(walker->size)) + more);
+                add(f, *here - was + std::min(was, std::max(0.06 * double(walker->size), walker->rolls ? 0.0 : 0.3 * lifted)) + more);
             }
         }
         if (last > first)

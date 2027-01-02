@@ -666,6 +666,7 @@ const QVector<OpSpec> &specs() {
                        {"points", Type::Points2, 1, 0, "the places it walks to, [x, z] each, one after the other, from where it stands"},
                        {"path", Type::Ref, 0, 0, "instead: a curve it walks along, from its start to its end"},
                        {"gait", Type::Text, 0, 0, "walk (default) or trot, which on two legs is a jog"},
+                       {"facing", Type::Number, -360, 360, "which way it faces at rest, in degrees from +Z towards +X; default as its toes point, or as four legs stand"},
                        {"speed", Type::Number, 0.0001, 10000, "units a second; default what is usual for legs that long, in a scene in metres"},
                        {"stride", Type::Number, 0.0001, 10000, "how far each foot goes at a time, which on two legs is two steps; default by its legs and speed. For stairs twice the depth of a tread, so that each step is on the next"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "when it begins; default the scene's first. Keys those have from there on are replaced, earlier ones kept"}},
